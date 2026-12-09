@@ -539,14 +539,17 @@ local function buildAct2RuntimeRouting(mapFolder: Instance)
 			key = "West",
 			relayName = "RZ_PH_Relay_01",
 			doorPos = Vector3.new(-68, -293.2, 124),
-			panelPos = Vector3.new(-68, -296.5, 118.5),
+			-- Panel A sits on the hub side (same side as Console B): the south side is sealed by the collapse
+			panelPos = Vector3.new(-71.6, -296.5, 143),
+			panelYaw = -math.pi / 2, -- face +X (into the corridor)
 			title = "West Routing Panel A — Read code",
 		},
 		{
 			key = "East",
 			relayName = "RZ_PH_Relay_02",
 			doorPos = Vector3.new(68, -293.2, 124),
-			panelPos = Vector3.new(68, -296.5, 118.5),
+			panelPos = Vector3.new(71.6, -296.5, 143),
+			panelYaw = math.pi / 2, -- face -X (into the corridor)
 			title = "East Routing Panel A — Read code",
 		},
 	}
@@ -564,8 +567,9 @@ local function buildAct2RuntimeRouting(mapFolder: Instance)
 		door.Position = spec.doorPos
 		door.Anchored = true
 		door.CanCollide = true
-		door.Material = Enum.Material.CorrodedMetal
-		door.Color = Color3.fromRGB(40, 56, 58)
+		door.Material = Enum.Material.Metal
+		door.MaterialVariant = "RZ_PropDirtySteel"
+		door.Color = Color3.fromRGB(46, 58, 60)
 		door.Parent = folder
 
 		local pfMod = Instance.new("PathfindingModifier")
@@ -594,7 +598,7 @@ local function buildAct2RuntimeRouting(mapFolder: Instance)
 			-- Floor-standing at floor y = -300, front facing player approach (-Z local LookVector)
 			local floorY = -300
 			local standY = floorY + pPart.Size.Y * 0.5
-			panelModel:PivotTo(CFrame.new(spec.panelPos.X, standY, spec.panelPos.Z))
+			panelModel:PivotTo(CFrame.new(spec.panelPos.X, standY, spec.panelPos.Z) * CFrame.Angles(0, spec.panelYaw or 0, 0))
 			panelModel.Parent = folder
 			setModelVisualState(panelModel, Config.Colors.WarnAmber, nil)
 		else

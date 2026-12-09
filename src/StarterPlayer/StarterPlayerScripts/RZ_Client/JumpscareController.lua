@@ -348,31 +348,64 @@ local function playAftershockTail(fearDelta: number, withTinnitus: boolean?)
 	end)
 end
 
--- Preloads any configured JumpscareFlipbooks frame IDs via ContentProvider:PreloadAsync
+-- Preloads any configured JumpscareFlipbooks frame IDs and keeps them GPU-resident.
+-- PreloadAsync alone only downloads; the very first scare still hitched while textures decoded,
+-- so every frame also lives in a near-invisible 2px ImageLabel inside fxGui for the whole session.
+local flipbookWarmLabels: { ImageLabel } = {}
 local function preloadFlipbooksAsync()
 	local fbTable = Config.JumpscareFlipbooks
 	if typeof(fbTable) ~= "table" then return end
+	local warm = Instance.new("Frame")
+	warm.Name = "RZ_FlipbookWarmCache"
+	warm.BackgroundTransparency = 1
+	warm.Size = UDim2.fromOffset(2, 2)
+	warm.Position = UDim2.new(1, -2, 1, -2)
+	warm.ClipsDescendants = false
 	local toLoad: { Instance } = {}
 	for _, entry in pairs(fbTable) do
 		if typeof(entry) == "table" and typeof(entry.frames) == "table" then
 			for _, id in ipairs(entry.frames) do
 				if typeof(id) == "string" and id ~= "" then
 					local il = Instance.new("ImageLabel")
+					il.BackgroundTransparency = 1
+					il.Size = UDim2.fromOffset(2, 2)
+					il.ImageTransparency = 0.99
 					il.Image = id
+					il.Parent = warm
 					table.insert(toLoad, il)
+					table.insert(flipbookWarmLabels, il)
 				end
 			end
 		end
 	end
-	if #toLoad == 0 then return end
+	if #toLoad == 0 then
+		warm:Destroy()
+		return
+	end
+	if fxGui then
+		warm.Parent = fxGui
+	end
 	task.spawn(function()
 		pcall(function()
 			ContentProvider:PreloadAsync(toLoad)
 		end)
-		for _, il in ipairs(toLoad) do
-			il:Destroy()
-		end
 	end)
+end
+
+-- Waits (bounded) until every frame is decoded so the first scare never shows blank frames
+local function waitFlipbookReady(maxWait: number)
+	local t0 = os.clock()
+	while os.clock() - t0 < maxWait do
+		local allLoaded = true
+		for _, il in ipairs(flipbookWarmLabels) do
+			if not il.IsLoaded then
+				allLoaded = false
+				break
+			end
+		end
+		if allLoaded then return end
+		task.wait()
+	end
 end
 
 -- Plays a Blender-rendered jumpscare flipbook if Config.JumpscareFlipbooks[entityKey].frames is non-empty.
@@ -438,6 +471,7 @@ local function playFlipbookScare(entityKey: "Echo" | "Mimic", text: string): boo
 	end
 
 	task.spawn(function()
+		waitFlipbookReady(0.35)
 		for _, frameId in ipairs(frames) do
 			if flipbookToken ~= tok or not flipbookImg then return end
 			flipbookImg.Image = frameId

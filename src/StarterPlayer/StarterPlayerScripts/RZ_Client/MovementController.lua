@@ -203,49 +203,132 @@ function MovementController.Init()
 		return nil
 	end
 
-	local function applyCrouchPose(char: Model, alpha: number)
+	-- Per-character rig cache: leg segment lengths read from the R15 rig attachments + standing HipHeight
+	type RigInfo = { l1: number, l2: number, baseHH: number?, restSpan: number? }
+	local rigInfo: { [Model]: RigInfo } = {}
+	local gaitPhase: { [Model]: number } = {}
+
+	local function attY(part: Instance?, name: string): number?
+		local a = if part then part:FindFirstChild(name) else nil
+		if a and a:IsA("Attachment") then
+			return a.Position.Y
+		end
+		return nil
+	end
+
+	local function getRigInfo(char: Model): RigInfo
+		local info = rigInfo[char]
+		if info then return info end
+		local ul = char:FindFirstChild("LeftUpperLeg")
+		local ll = char:FindFirstChild("LeftLowerLeg")
+		local hipY, kneeY = attY(ul, "LeftHipRigAttachment"), attY(ul, "LeftKneeRigAttachment")
+		local knee2Y, ankleY = attY(ll, "LeftKneeRigAttachment"), attY(ll, "LeftAnkleRigAttachment")
+		local l1 = if hipY and kneeY then math.abs(hipY - kneeY) else 1.0
+		local l2 = if knee2Y and ankleY then math.abs(knee2Y - ankleY) else 1.0
+		info = { l1 = math.max(l1, 0.2), l2 = math.max(l2, 0.2), baseHH = nil, restSpan = nil }
+		rigInfo[char] = info
+		char.AncestryChanged:Connect(function(_, parent)
+			if parent == nil then
+				rigInfo[char] = nil
+				gaitPhase[char] = nil
+			end
+		end)
+		return info
+	end
+
+	-- 2-bone IK in the sagittal plane. fwd = ankle target in front of the hip (studs), down = below the hip.
+	-- Returns hip pitch, knee pitch, ankle pitch (radians) in the same sign convention as the R15 rig
+	-- (+hip = thigh forward, -knee = shin folds back, ankle keeps the foot flat).
+	local function solveLeg(l1: number, l2: number, fwd: number, down: number): (number, number, number)
+		local d = math.clamp(math.sqrt(fwd * fwd + down * down), math.abs(l1 - l2) + 0.01, l1 + l2 - 0.001)
+		local base = math.atan2(fwd, down)
+		local aHip = math.acos(math.clamp((l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), -1, 1))
+		local aShin = math.acos(math.clamp((l2 * l2 + d * d - l1 * l1) / (2 * l2 * d), -1, 1))
+		local thigh = base + aHip -- thigh angle from vertical (forward +)
+		local shin = base - aShin -- shin angle from vertical
+		return thigh, shin - thigh, -shin
+	end
+
+	local CROUCH_EXTRA_ROOT_DROP = 0.15 -- pelvis drop on top of the HipHeight drop
+	local GAIT_STRIDE = 0.42 -- foot travel forward/back while crouch-walking (studs)
+	local GAIT_LIFT = 0.28 -- swing-foot lift (studs)
+	local GAIT_RATE = 1.9 -- phase radians per stud travelled
+
+	local function applyCrouchPose(char: Model, alpha: number, dt: number)
 		if alpha <= 0.005 then return end
 		local lowerTorso = char:FindFirstChild("LowerTorso")
-		if lowerTorso then
-			-- R15 procedural tactical crouch (pelvis drop + forward waist lean + knee/hip bend)
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		local hrp = char:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if lowerTorso and hum and hrp then
+			-- R15 tactical crouch: pelvis drop + IK legs that keep both feet ON the floor, and a procedural
+			-- crouch-walk gait that REPLACES the avatar's own walk legs so every player crouch-walks identically.
+			local info = getRigInfo(char)
 			local rootM = findMotor(char, "LowerTorso", "Root")
 			local waistM = findMotor(char, "UpperTorso", "Waist")
+			local neckM = findMotor(char, "Head", "Neck")
 			local lHip = findMotor(char, "LeftUpperLeg", "LeftHip")
 			local rHip = findMotor(char, "RightUpperLeg", "RightHip")
 			local lKnee = findMotor(char, "LeftLowerLeg", "LeftKnee")
 			local rKnee = findMotor(char, "RightLowerLeg", "RightKnee")
 			local lAnkle = findMotor(char, "LeftFoot", "LeftAnkle")
 			local rAnkle = findMotor(char, "RightFoot", "RightAnkle")
-			local neckM = findMotor(char, "Head", "Neck")
+			local lShoulder = findMotor(char, "LeftUpperArm", "LeftShoulder")
+			local rShoulder = findMotor(char, "RightUpperArm", "RightShoulder")
 
-			if rootM then
-				rootM.Transform = rootM.Transform * CFrame.new(0, -0.55 * alpha, 0)
+			-- Total body drop = HipHeight already removed (server/local) + our extra pelvis drop.
+			local baseHH = info.baseHH or hum.HipHeight
+			local hhDrop = math.max(0, baseHH - hum.HipHeight)
+			local rootDrop = CROUCH_EXTRA_ROOT_DROP * alpha
+			local legLen = info.l1 + info.l2
+			-- restSpan = measured standing hip->ankle height (more exact than l1+l2 for bent idle poses / custom rigs)
+			local span = math.min(info.restSpan or legLen, legLen)
+			local totalDrop = math.min(hhDrop + rootDrop, span * 0.62)
+			local down = span - totalDrop
+
+			-- Gait phase from horizontal ground speed (direction-aware so walking backwards steps backwards)
+			local vel = hrp.AssemblyLinearVelocity
+			local flat = Vector3.new(vel.X, 0, vel.Z)
+			local speed = flat.Magnitude
+			local moving = math.clamp((speed - 0.4) / 2.0, 0, 1)
+			local dir = if speed > 0.4 and flat:Dot(hrp.CFrame.LookVector) < -0.2 then -1 else 1
+			local ph = (gaitPhase[char] or 0) + dt * speed * GAIT_RATE * dir
+			gaitPhase[char] = ph % (math.pi * 2)
+
+			local stride = GAIT_STRIDE * moving
+			local lift = GAIT_LIFT * moving
+			local lFwd = math.sin(ph) * stride + 0.08
+			local rFwd = -math.sin(ph) * stride + 0.08
+			local lDown = down - math.max(0, math.cos(ph)) * lift
+			local rDown = down - math.max(0, -math.cos(ph)) * lift
+
+			local lH, lK, lA = solveLeg(info.l1, info.l2, lFwd, lDown)
+			local rH, rK, rA = solveLeg(info.l1, info.l2, rFwd, rDown)
+
+			local function blend(m: any, target: CFrame)
+				if m then
+					m.Transform = m.Transform:Lerp(target, alpha)
+				end
 			end
+			if rootM then
+				-- Override (not add to) the walk animation's pelvis bob/tilt, otherwise the feet dip into the floor mid-stride
+				rootM.Transform = rootM.Transform:Lerp(CFrame.new(0, -CROUCH_EXTRA_ROOT_DROP, 0), alpha)
+			end
+			blend(lHip, CFrame.Angles(lH, 0, math.rad(-4)))
+			blend(rHip, CFrame.Angles(rH, 0, math.rad(4)))
+			blend(lKnee, CFrame.Angles(lK, 0, 0))
+			blend(rKnee, CFrame.Angles(rK, 0, 0))
+			blend(lAnkle, CFrame.Angles(lA, 0, 0))
+			blend(rAnkle, CFrame.Angles(rA, 0, 0))
+			-- Arms: low ready pose with a small counter-swing in time with the legs
+			blend(lShoulder, CFrame.Angles(math.rad(18) - math.sin(ph) * 0.35 * moving, 0, 0))
+			blend(rShoulder, CFrame.Angles(math.rad(18) + math.sin(ph) * 0.35 * moving, 0, 0))
 			if waistM then
-				waistM.Transform = waistM.Transform * CFrame.Angles(math.rad(-22) * alpha, 0, 0)
+				waistM.Transform = waistM.Transform * CFrame.Angles(math.rad(-20) * alpha, 0, 0)
 			end
 			if neckM then
-				neckM.Transform = neckM.Transform * CFrame.Angles(math.rad(16) * alpha, 0, 0)
+				neckM.Transform = neckM.Transform * CFrame.Angles(math.rad(15) * alpha, 0, 0)
 			end
-			if lHip then
-				lHip.Transform = lHip.Transform * CFrame.Angles(math.rad(56) * alpha, 0, math.rad(-4) * alpha)
-			end
-			if rHip then
-				rHip.Transform = rHip.Transform * CFrame.Angles(math.rad(56) * alpha, 0, math.rad(4) * alpha)
-			end
-			if lKnee then
-				lKnee.Transform = lKnee.Transform * CFrame.Angles(math.rad(-78) * alpha, 0, 0)
-			end
-			if rKnee then
-				rKnee.Transform = rKnee.Transform * CFrame.Angles(math.rad(-78) * alpha, 0, 0)
-			end
-			if lAnkle then
-				lAnkle.Transform = lAnkle.Transform * CFrame.Angles(math.rad(22) * alpha, 0, 0)
-			end
-			if rAnkle then
-				rAnkle.Transform = rAnkle.Transform * CFrame.Angles(math.rad(22) * alpha, 0, 0)
-			end
-		else
+		elseif lowerTorso == nil then
 			-- R6 fallback crouch bend
 			local rootJ = findMotor(char, "HumanoidRootPart", "RootJoint")
 			if rootJ then
@@ -277,8 +360,26 @@ function MovementController.Init()
 			cur += (target - cur) * math.min(1, dt * 12)
 			if cur < 0.004 and target == 0 then cur = 0 end
 			crouchPoseAlpha[p] = cur
+			if cur == 0 and not wantCrouch then
+				-- Remember the standing HipHeight so the crouch IK knows how far the body was lowered
+				local hum = char:FindFirstChildOfClass("Humanoid")
+				local lt = char:FindFirstChild("LowerTorso")
+				if hum and lt then
+					local info = getRigInfo(char)
+					info.baseHH = hum.HipHeight
+					local hipA = lt:FindFirstChild("LeftHipRigAttachment")
+					local foot = char:FindFirstChild("LeftFoot")
+					local ankA = if foot then foot:FindFirstChild("LeftAnkleRigAttachment") else nil
+					if hipA and ankA and hipA:IsA("Attachment") and ankA:IsA("Attachment") then
+						local span = hipA.WorldPosition.Y - ankA.WorldPosition.Y
+						if span > 0.3 then
+							info.restSpan = math.max(info.restSpan or 0, span) -- max: walk cycles briefly bend the knee
+						end
+					end
+				end
+			end
 			if cur > 0.005 then
-				applyCrouchPose(char, cur)
+				applyCrouchPose(char, cur, dt)
 			end
 		end
 	end)
