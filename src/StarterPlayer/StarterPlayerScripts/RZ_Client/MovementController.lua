@@ -48,8 +48,8 @@ function MovementController.GetStamina(): number
 	return stamina
 end
 
-function MovementController.TriggerNoiseLure()
-	if not enabled then return end
+function MovementController.TriggerNoiseLure(allowWhilePaused: boolean?)
+	if not enabled and not allowWhilePaused then return end
 	if localPlayer:GetAttribute("Alive") ~= true or localPlayer:GetAttribute("Hidden") == true then
 		AudioController.PlayUiError()
 		return

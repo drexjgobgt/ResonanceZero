@@ -234,17 +234,17 @@ Config.Acts = {
 	[1] = {
 		title = "RESONANCE ZERO // ACT I: THE QUIET HUM",
 		subtitle = "Tune and stabilize all 3 Acoustic Dampeners. Watch your noise.",
-		radio = "[DISPATCH] 0.0 Hz carrier detected. Tune each Acoustic Dampener to match its target waveform. Wrong locks draw The Echo.",
+		radio = "[NARRATOR] 0.0 Hz carrier detected. Tune each Acoustic Dampener to match its target waveform. Wrong locks draw The Echo.",
 	},
 	[2] = {
 		title = "ACT II // SIGNAL ROUTING",
 		subtitle = "Main corridor collapsed. Read bypass patterns and unlock both Soundproof Relays.",
-		radio = "[DISPATCH] Central South collapsed. Read each Bypass Pattern Panel and input the 4-tone route on its opposite Relay Console. Beware Mimic interference.",
+		radio = "[NARRATOR] Central South collapsed. Read each Bypass Pattern Panel and input the 4-tone route on its opposite Relay Console. Beware Mimic interference.",
 	},
 	[3] = {
 		title = "ACT III // ZERO POINT",
 		subtitle = "Synchronize all 3 Core Phase Consoles, seal blast doors to stall The Echo, and evacuate.",
-		radio = "[ALERT] CORE OVERLOAD. Evacuation lock in 240 seconds. Align all 3 Phase Consoles before their hold windows decay, then reach the East Airlock.",
+		radio = "[NARRATOR] Core overload. Evacuation lock in 240 seconds. Align all 3 Phase Consoles before their hold windows decay, then reach the East Airlock.",
 	},
 }
 

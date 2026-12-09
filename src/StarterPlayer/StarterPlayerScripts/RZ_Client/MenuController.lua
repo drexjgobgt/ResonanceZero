@@ -17,6 +17,7 @@ local PlayerDataSyncRemote = Remotes:WaitForChild("PlayerDataSync") :: RemoteEve
 local UpdateSettingsRemote = Remotes:WaitForChild("UpdateSettings") :: RemoteEvent
 
 local AudioController = require(script.Parent:WaitForChild("AudioController"))
+local CursorController = require(script.Parent:WaitForChild("CursorController"))
 local LightingProfiles = require(script.Parent:WaitForChild("LightingProfiles"))
 
 local MenuController = {}
@@ -488,13 +489,13 @@ function MenuController.SetActive(isActive: boolean)
 	end
 	if isActive then
 		closeAllModals()
-		localPlayer.CameraMode = Enum.CameraMode.Classic
-		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+		CursorController.SetUnlockReason("Menu", true)
 		LightingProfiles.Apply("Menu", false)
 		AudioController.SetZoneAmbience("Menu")
 		startMenuCamera()
 	else
 		closeAllModals()
+		CursorController.SetUnlockReason("Menu", false)
 		if camConn then
 			camConn:Disconnect()
 			camConn = nil

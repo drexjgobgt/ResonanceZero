@@ -6,11 +6,11 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("RZ_Shared")
 
 local AudioController = require(script.Parent:WaitForChild("AudioController"))
+local CursorController = require(script.Parent:WaitForChild("CursorController"))
 local LightingProfiles = require(script.Parent:WaitForChild("LightingProfiles"))
 local JumpscareController = require(script.Parent:WaitForChild("JumpscareController"))
 local MovementController = require(script.Parent:WaitForChild("MovementController"))
@@ -27,6 +27,7 @@ local UiScaleController = require(script.Parent:WaitForChild("UiScaleController"
 local localPlayer = Players.LocalPlayer
 
 AudioController.Init()
+CursorController.Init()
 LightingProfiles.Init()
 JumpscareController.Init()
 MovementController.Init()
@@ -53,12 +54,16 @@ local function applyClientViewState()
 		FlashlightController.SetActive(false)
 		AudioController.SetLockerMuffle(false)
 		EchoClientController.ResetEffects()
-		localPlayer.CameraMode = Enum.CameraMode.Classic
-		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+		CursorController.SetUnlockReason("Menu", true)
+		CursorController.SetUnlockReason("Ending", false)
+		CursorController.SetUnlockReason("Lobby", false)
+		CursorController.SetUnlockReason("Spectating", false)
+		CursorController.SetFirstPersonMatch(false, false)
 		return
 	end
 
 	MenuController.SetActive(false)
+	CursorController.SetUnlockReason("Menu", false)
 
 	if matchState == "Ending" and localPlayer:GetAttribute("InEndingScreen") == true then
 		ChallengeController.Close(false)
@@ -70,8 +75,10 @@ local function applyClientViewState()
 		EchoClientController.ResetEffects()
 		LightingProfiles.Apply("Lobby", false)
 		AudioController.SetZoneAmbience("Lobby")
-		localPlayer.CameraMode = Enum.CameraMode.Classic
-		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+		CursorController.SetUnlockReason("Ending", true)
+		CursorController.SetUnlockReason("Lobby", false)
+		CursorController.SetUnlockReason("Spectating", false)
+		CursorController.SetFirstPersonMatch(false, false)
 	elseif matchState == "Descending" and inMatch then
 		-- Playable 28-30s Opening Lift Scene: players can still move, look around, and use flashlight!
 		ChallengeController.Close(false)
@@ -82,7 +89,10 @@ local function applyClientViewState()
 		AudioController.SetLockerMuffle(false)
 		LightingProfiles.Apply("Map", false)
 		AudioController.SetZoneAmbience("Descending")
-		localPlayer.CameraMode = Enum.CameraMode.LockFirstPerson
+		CursorController.SetUnlockReason("Ending", false)
+		CursorController.SetUnlockReason("Lobby", false)
+		CursorController.SetUnlockReason("Spectating", false)
+		CursorController.SetFirstPersonMatch(true, false)
 	elseif (matchState == "Act1" or matchState == "Act2" or matchState == "Act3") and inMatch then
 		HudController.SetMode("Gameplay")
 		MovementController.SetEnabled(not ChallengeController.IsOpen())
@@ -94,12 +104,19 @@ local function applyClientViewState()
 			LightingProfiles.Apply("Map", false)
 			AudioController.SetZoneAmbience("Map")
 		end
-		if localPlayer:GetAttribute("Spectating") == true or ChallengeController.IsOpen() then
-			localPlayer.CameraMode = Enum.CameraMode.Classic
-			UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+		local isSpec = localPlayer:GetAttribute("Spectating") == true
+		local isAlive = localPlayer:GetAttribute("Alive") == true
+		local isHidden = localPlayer:GetAttribute("Hidden") == true
+		CursorController.SetUnlockReason("Ending", false)
+		CursorController.SetUnlockReason("Lobby", false)
+		CursorController.SetUnlockReason("Spectating", isSpec)
+		if isSpec then
+			CursorController.SetFirstPersonMatch(false, false)
 		else
-			StoreController.Close()
-			localPlayer.CameraMode = Enum.CameraMode.LockFirstPerson
+			if not ChallengeController.IsOpen() then
+				StoreController.Close()
+			end
+			CursorController.SetFirstPersonMatch(true, isAlive and not isHidden)
 		end
 	else
 		ChallengeController.Close(false)
@@ -111,8 +128,10 @@ local function applyClientViewState()
 		EchoClientController.ResetEffects()
 		LightingProfiles.Apply("Lobby", false)
 		AudioController.SetZoneAmbience("Lobby")
-		localPlayer.CameraMode = Enum.CameraMode.Classic
-		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+		CursorController.SetUnlockReason("Ending", false)
+		CursorController.SetUnlockReason("Lobby", true)
+		CursorController.SetUnlockReason("Spectating", false)
+		CursorController.SetFirstPersonMatch(false, false)
 	end
 end
 
@@ -134,10 +153,13 @@ ChallengeController.SetCallbacks(
 		applyClientViewState()
 	end,
 	function()
-		MovementController.TriggerNoiseLure()
+		MovementController.TriggerNoiseLure(true)
 	end,
 	function(msg: string, dur: number)
 		HudController.ShowRadioCaption(msg, dur)
+	end,
+	function(hintText: string)
+		HudController.SetObjectiveStepHint(hintText)
 	end
 )
 
@@ -196,7 +218,7 @@ HudController.SetCallbacks(
 		NoiseMeterController.TriggerPing()
 	end,
 	function()
-		MovementController.TriggerNoiseLure()
+		MovementController.TriggerNoiseLure(true)
 	end,
 	function(tab)
 		StoreController.Open(tab)
@@ -208,8 +230,10 @@ localPlayer:GetAttributeChangedSignal("InMenu"):Connect(applyClientViewState)
 localPlayer:GetAttributeChangedSignal("InMatch"):Connect(applyClientViewState)
 localPlayer:GetAttributeChangedSignal("InEndingScreen"):Connect(applyClientViewState)
 localPlayer:GetAttributeChangedSignal("Spectating"):Connect(applyClientViewState)
+localPlayer:GetAttributeChangedSignal("Alive"):Connect(applyClientViewState)
 localPlayer:GetAttributeChangedSignal("Hidden"):Connect(function()
 	AudioController.SetLockerMuffle(localPlayer:GetAttribute("Hidden") == true)
+	applyClientViewState()
 end)
 
 local lifeLostRemote = ReplicatedStorage:WaitForChild("RZ_Remotes"):WaitForChild("LifeLost", 10)

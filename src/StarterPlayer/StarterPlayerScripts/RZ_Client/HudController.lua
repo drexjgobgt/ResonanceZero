@@ -33,6 +33,13 @@ local lobbyGui: ScreenGui? = nil
 local hudGui: ScreenGui? = nil
 local endGui: ScreenGui? = nil
 local fxGui: ScreenGui? = nil
+local subtitleGui: ScreenGui? = nil
+local subtitleCard: Frame? = nil
+local subtitleAccent: Frame? = nil
+local subtitleStroke: UIStroke? = nil
+local subtitleSpeaker: TextLabel? = nil
+local subtitleBody: TextLabel? = nil
+local objectiveHintLabel: TextLabel? = nil
 local reduceFlashing = false
 local radioToken = 0
 local lastShownAct = 0
@@ -101,65 +108,271 @@ function HudController.SetCallbacks(
 	onOpenStoreTabCb = openStoreTabCb
 end
 
-function HudController.ShowRadioCaption(text: string, duration: number?, silent: boolean?)
-	if not hudGui then return end
-	local bar = hudGui:FindFirstChild("RadioCaptionBar") :: Frame?
-	local lbl = if bar then bar:FindFirstChild("CaptionText") :: TextLabel? else nil
-	if not (bar and lbl) then return end
+local function parseSpeakerAndBody(rawText: string, explicitSpeaker: string?): (string, string, Color3)
+	local speaker = explicitSpeaker or ""
+	local body = rawText
+	if speaker == "" then
+		local bracketTag, rest = string.match(rawText, "^%[([^%]]+)%]%s*(.*)$")
+		if bracketTag and rest and rest ~= "" then
+			speaker = string.upper(bracketTag)
+			body = rest
+		else
+			local colonTag, colonRest = string.match(rawText, "^([A-Za-z0-9 %-#_]+):%s*(.+)$")
+			if colonTag and #colonTag <= 24 and colonRest then
+				speaker = string.upper(colonTag)
+				body = colonRest
+			else
+				speaker = "OPERATOR"
+			end
+		end
+	else
+		speaker = string.upper(speaker)
+	end
 
-	local dur = duration or 6.0
+	local accent = Config.Colors.CyanZero
+	if string.find(speaker, "ALERT") or string.find(speaker, "DISTORTED") or string.find(speaker, "ANOMALY") then
+		accent = Config.Colors.DangerRed
+	elseif string.find(speaker, "STATIC") or string.find(speaker, "TACTICAL") then
+		accent = Config.Colors.WarnAmber
+	elseif string.find(speaker, "NARRATOR") then
+		accent = Color3.fromRGB(232, 212, 162)
+	end
+
+	if string.sub(speaker, -1) ~= ":" then
+		speaker = speaker .. ":"
+	end
+	return speaker, body, accent
+end
+
+local function updateSubtitlePosition()
+	if not subtitleCard then return end
+	local isHidden = localPlayer:GetAttribute("Hidden") == true
+	local isSpec = localPlayer:GetAttribute("Spectating") == true
+	-- Bottom-center in the wide gap between BottomLeftHud & ControlHintsPanel;
+	-- shift cleanly above Btn_ExitHide / SpectatorPanel when either is shown.
+	if isHidden or isSpec then
+		subtitleCard.Position = UDim2.new(0.5, 0, 0.77, 0)
+	else
+		subtitleCard.Position = UDim2.new(0.5, 0, 0.94, 0)
+	end
+end
+
+local function ensureSubtitleUi()
+	local pg = localPlayer:WaitForChild("PlayerGui")
+	local existing = pg:FindFirstChild("RZ_SubtitleGui")
+	if existing and existing:IsA("ScreenGui") then
+		existing:Destroy()
+	end
+
+	local sg = Instance.new("ScreenGui")
+	sg.Name = "RZ_SubtitleGui"
+	sg.DisplayOrder = 45
+	sg.IgnoreGuiInset = false
+	sg.ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets
+	sg.SafeAreaCompatibility = Enum.SafeAreaCompatibility.None
+	sg.ResetOnSpawn = false
+	sg.Enabled = true
+	sg.Parent = pg
+	subtitleGui = sg
+
+	local card = Instance.new("Frame")
+	card.Name = "SubtitleCard"
+	card.AnchorPoint = Vector2.new(0.5, 1)
+	card.Position = UDim2.new(0.5, 0, 0.94, 0)
+	card.Size = UDim2.new(0.46, 0, 0, 0)
+	card.AutomaticSize = Enum.AutomaticSize.Y
+	card.BackgroundColor3 = Config.Colors.InkDark
+	card.BackgroundTransparency = 0.16
+	card.BorderSizePixel = 0
+	card.Active = false
+	card.Interactable = false
+	card.Visible = false
+	card.ZIndex = 46
+	card.Parent = sg
+	subtitleCard = card
+
+	local sizeCon = Instance.new("UISizeConstraint")
+	sizeCon.Name = "SubtitleSizeConstraint"
+	sizeCon.MinSize = Vector2.new(280, 52)
+	sizeCon.MaxSize = Vector2.new(560, 156)
+	sizeCon.Parent = card
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Name = "BorderStroke"
+	stroke.Color = Config.Colors.CyanZero
+	stroke.Thickness = 1.2
+	stroke.Transparency = 0.45
+	stroke.Parent = card
+	subtitleStroke = stroke
+
+	local accentBar = Instance.new("Frame")
+	accentBar.Name = "SpeakerAccent"
+	accentBar.Position = UDim2.fromOffset(0, 0)
+	accentBar.Size = UDim2.new(0, 4, 1, 0)
+	accentBar.BackgroundColor3 = Config.Colors.CyanZero
+	accentBar.BorderSizePixel = 0
+	accentBar.Active = false
+	accentBar.Interactable = false
+	accentBar.ZIndex = 47
+	accentBar.Parent = card
+	subtitleAccent = accentBar
+
+	local content = Instance.new("Frame")
+	content.Name = "Content"
+	content.Position = UDim2.fromOffset(0, 0)
+	content.Size = UDim2.new(1, 0, 0, 0)
+	content.AutomaticSize = Enum.AutomaticSize.Y
+	content.BackgroundTransparency = 1
+	content.Active = false
+	content.Interactable = false
+	content.ZIndex = 47
+	content.Parent = card
+
+	local pad = Instance.new("UIPadding")
+	pad.PaddingLeft = UDim.new(0, 16)
+	pad.PaddingRight = UDim.new(0, 14)
+	pad.PaddingTop = UDim.new(0, 9)
+	pad.PaddingBottom = UDim.new(0, 10)
+	pad.Parent = content
+
+	local list = Instance.new("UIListLayout")
+	list.FillDirection = Enum.FillDirection.Vertical
+	list.HorizontalAlignment = Enum.HorizontalAlignment.Left
+	list.Padding = UDim.new(0, 3)
+	list.SortOrder = Enum.SortOrder.LayoutOrder
+	list.Parent = content
+
+	local spk = Instance.new("TextLabel")
+	spk.Name = "SpeakerTag"
+	spk.Size = UDim2.new(1, 0, 0, 22)
+	spk.BackgroundTransparency = 1
+	spk.Font = Enum.Font.Oswald
+	spk.Text = "OPERATOR:"
+	spk.TextColor3 = Config.Colors.CyanZero
+	spk.TextSize = 20
+	spk.TextStrokeColor3 = Color3.new(0, 0, 0)
+	spk.TextStrokeTransparency = 0.55
+	spk.TextXAlignment = Enum.TextXAlignment.Left
+	spk.LayoutOrder = 1
+	spk.Active = false
+	spk.Interactable = false
+	spk.ZIndex = 48
+	spk.Parent = content
+	subtitleSpeaker = spk
+
+	local body = Instance.new("TextLabel")
+	body.Name = "CaptionText"
+	body.Size = UDim2.new(1, 0, 0, 0)
+	body.AutomaticSize = Enum.AutomaticSize.Y
+	body.BackgroundTransparency = 1
+	body.Font = Enum.Font.ArimoBold
+	body.Text = ""
+	body.TextColor3 = Config.Colors.BoneWhite
+	body.TextSize = 22
+	body.TextStrokeColor3 = Color3.new(0, 0, 0)
+	body.TextStrokeTransparency = 0.50
+	body.TextWrapped = true
+	body.TextXAlignment = Enum.TextXAlignment.Left
+	body.LayoutOrder = 2
+	body.Active = false
+	body.Interactable = false
+	body.ZIndex = 48
+	body.Parent = content
+	subtitleBody = body
+
+	updateSubtitlePosition()
+end
+
+local function showSubtitleInternal(speaker: string, bodyText: string, accent: Color3, duration: number, typewriter: boolean)
+	if not (subtitleCard and subtitleSpeaker and subtitleBody) then
+		ensureSubtitleUi()
+	end
+	if not (subtitleCard and subtitleSpeaker and subtitleBody) then return end
+
+	updateSubtitlePosition()
 	radioToken += 1
 	local tok = radioToken
-	lbl.Text = text
-	bar.Visible = true
+	local reduced = reduceFlashing or GuiService.ReducedMotionEnabled
+
+	subtitleSpeaker.Text = speaker
+	subtitleSpeaker.TextColor3 = accent
+	if subtitleAccent then subtitleAccent.BackgroundColor3 = accent end
+	if subtitleStroke then subtitleStroke.Color = accent end
+
+	subtitleCard.Visible = true
+	subtitleCard.BackgroundTransparency = 1
+	subtitleSpeaker.TextTransparency = 1
+	subtitleBody.TextTransparency = 1
+	if subtitleAccent then subtitleAccent.BackgroundTransparency = 1 end
+	if subtitleStroke then subtitleStroke.Transparency = 1 end
+
+	local fadeInTi = TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	TweenService:Create(subtitleCard, fadeInTi, { BackgroundTransparency = 0.16 }):Play()
+	TweenService:Create(subtitleSpeaker, fadeInTi, { TextTransparency = 0 }):Play()
+	TweenService:Create(subtitleBody, fadeInTi, { TextTransparency = 0 }):Play()
+	if subtitleAccent then
+		TweenService:Create(subtitleAccent, fadeInTi, { BackgroundTransparency = 0 }):Play()
+	end
+	if subtitleStroke then
+		TweenService:Create(subtitleStroke, fadeInTi, { Transparency = 0.45 }):Play()
+	end
+
+	if typewriter and not reduced then
+		subtitleBody.Text = ""
+		task.spawn(function()
+			local len = #bodyText
+			local step = 2
+			for i = 1, len, step do
+				if radioToken ~= tok or not subtitleBody then return end
+				subtitleBody.Text = string.sub(bodyText, 1, math.min(len, i + step - 1))
+				task.wait(0.022)
+			end
+			if radioToken == tok and subtitleBody then
+				subtitleBody.Text = bodyText
+			end
+		end)
+	else
+		subtitleBody.Text = bodyText
+	end
+
+	task.delay(duration, function()
+		if radioToken ~= tok or not subtitleCard then return end
+		local fadeOutTi = TweenInfo.new(0.26, Enum.EasingStyle.Sine, Enum.EasingDirection.In)
+		TweenService:Create(subtitleCard, fadeOutTi, { BackgroundTransparency = 1 }):Play()
+		if subtitleSpeaker then
+			TweenService:Create(subtitleSpeaker, fadeOutTi, { TextTransparency = 1 }):Play()
+		end
+		if subtitleBody then
+			TweenService:Create(subtitleBody, fadeOutTi, { TextTransparency = 1 }):Play()
+		end
+		if subtitleAccent then
+			TweenService:Create(subtitleAccent, fadeOutTi, { BackgroundTransparency = 1 }):Play()
+		end
+		if subtitleStroke then
+			TweenService:Create(subtitleStroke, fadeOutTi, { Transparency = 1 }):Play()
+		end
+		task.delay(0.28, function()
+			if radioToken == tok and subtitleCard then
+				subtitleCard.Visible = false
+			end
+		end)
+	end)
+end
+
+function HudController.ShowRadioCaption(text: string, duration: number?, silent: boolean?)
+	local dur = duration or 6.0
+	local speaker, body, accent = parseSpeakerAndBody(text, nil)
 	if not silent then
 		AudioController.DuckAmbience(dur, 0.55)
 		AudioController.PlayOneShot("RadioStatic", 1.0, 0.50)
 	end
-
-	task.delay(dur, function()
-		if radioToken == tok and bar then
-			bar.Visible = false
-		end
-	end)
+	showSubtitleInternal(speaker, body, accent, dur, true)
 end
 
 function HudController.ShowTypewriterCaption(title: string, transcript: string, holdAfterSec: number?)
-	if not hudGui then return end
-	local bar = hudGui:FindFirstChild("RadioCaptionBar") :: Frame?
-	local lbl = if bar then bar:FindFirstChild("CaptionText") :: TextLabel? else nil
-	if not (bar and lbl) then return end
-
-	radioToken += 1
-	local tok = radioToken
-	local fullText = string.format("[%s] %s", title, transcript)
-	bar.Visible = true
 	AudioController.PlayOneShot("StaticBurst", 1.0, 0.55)
 	AudioController.DuckAmbience(8.5, 0.48)
-
-	if reduceFlashing or GuiService.ReducedMotionEnabled then
-		lbl.Text = fullText
-	else
-		lbl.Text = ""
-		task.spawn(function()
-			local len = #fullText
-			local step = 2
-			for i = 1, len, step do
-				if radioToken ~= tok then return end
-				lbl.Text = string.sub(fullText, 1, math.min(len, i + step - 1))
-				task.wait(0.025)
-			end
-			if radioToken == tok then
-				lbl.Text = fullText
-			end
-		end)
-	end
-
-	task.delay(holdAfterSec or 9.0, function()
-		if radioToken == tok and bar then
-			bar.Visible = false
-		end
-	end)
+	showSubtitleInternal(string.upper(title) .. ":", transcript, Config.Colors.CyanZero, holdAfterSec or 9.0, true)
 end
 
 function HudController.ShowActCard(title: string, subtitle: string, holdSec: number?)
@@ -272,6 +485,7 @@ local function updateHideAndSpectatorUI()
 	else
 		restoreLocalCameraSubject()
 	end
+	updateSubtitlePosition()
 end
 
 function HudController.SetMode(mode: "Menu" | "Lobby" | "Descending" | "Gameplay" | "Ending")
@@ -642,7 +856,7 @@ local function ensureLivesUi()
 		local panel = Instance.new("Frame")
 		panel.Name = "LivesPanel"
 		panel.AnchorPoint = Vector2.new(1, 0)
-		panel.Position = UDim2.new(0.98, 0, 0.03, 110)
+		panel.Position = UDim2.new(0.98, 0, 0.03, 134)
 		panel.Size = UDim2.new(0, 264, 0, 54)
 		panel.BackgroundColor3 = Config.Colors.InkDark
 		panel.BackgroundTransparency = 0.20
@@ -1050,6 +1264,121 @@ local function handleLifeLostEvent(payload: any)
 	end)
 end
 
+local function computeObjectiveStepHint(actNum: number, exitUnlocked: boolean): string
+	local isSolo = Shared:GetAttribute("SoloMode") == true
+	if actNum == 1 then
+		return "HINT: Follow [T] Tuner to Dampeners, match wave & [SPACE] lock. [G] Lure distracts Echo."
+	elseif actNum == 2 then
+		if isSolo then
+			return "HINT: Read Panel A first (deduce [GLITCH] via SUM), then enter 4 tones at Console B."
+		else
+			return "HINT: Read 4 tones at Panel A & tell teammate at Console B (or run there yourself)."
+		end
+	elseif actNum == 3 then
+		if exitUnlocked then
+			return "HINT: Follow [T] Tuner East to the open Airlock and step inside to evacuate!"
+		else
+			return "HINT: Lock needle in cyan zone on all 3 Consoles. Seal Blast Doors to stall Echo."
+		end
+	end
+	return "HINT: Follow [T] Tuner Ping toward the active objective. Keep noise low."
+end
+
+function HudController.SetObjectiveStepHint(hintText: string)
+	if objectiveHintLabel then
+		objectiveHintLabel.Text = hintText
+	end
+end
+
+local function ensureObjectiveHintAndControlsUi()
+	if not hudGui then return end
+	-- Respect Roblox CoreGui top bar on all devices
+	hudGui.IgnoreGuiInset = false
+	hudGui.ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets
+	hudGui.SafeAreaCompatibility = Enum.SafeAreaCompatibility.None
+
+	-- Retire legacy top-left RadioCaptionBar (replaced by bottom-center RZ_SubtitleGui)
+	local oldCaption = hudGui:FindFirstChild("RadioCaptionBar")
+	if oldCaption and oldCaption:IsA("GuiObject") then
+		oldCaption.Visible = false
+	end
+
+	-- Expand ObjectivePanel slightly to host a clean one-line step hint
+	local objPanel = hudGui:FindFirstChild("ObjectivePanel") :: Frame?
+	if objPanel then
+		objPanel.Size = UDim2.new(0.36, 0, 0, 126)
+		local con = objPanel:FindFirstChild("ObjectiveConstraint") :: UISizeConstraint?
+		if con then
+			con.MinSize = Vector2.new(260, 118)
+			con.MaxSize = Vector2.new(430, 138)
+		end
+		local objT = objPanel:FindFirstChild("ObjectiveText") :: TextLabel?
+		if objT then
+			objT.Position = UDim2.new(0, 0, 0, 26)
+			objT.Size = UDim2.new(1, 0, 0, 32)
+		end
+		local existingHint = objPanel:FindFirstChild("StepHint") :: TextLabel?
+		if existingHint then
+			objectiveHintLabel = existingHint
+		else
+			local hLbl = Instance.new("TextLabel")
+			hLbl.Name = "StepHint"
+			hLbl.Position = UDim2.new(0, 0, 0, 58)
+			hLbl.Size = UDim2.new(1, 0, 0, 32)
+			hLbl.BackgroundTransparency = 1
+			hLbl.Font = Enum.Font.Arimo
+			hLbl.Text = "HINT: Follow [T] Tuner to Dampeners, match wave & [SPACE] lock."
+			hLbl.TextColor3 = Config.Colors.WarnAmber
+			hLbl.TextSize = 14
+			hLbl.TextWrapped = true
+			hLbl.TextXAlignment = Enum.TextXAlignment.Left
+			hLbl.TextYAlignment = Enum.TextYAlignment.Top
+			hLbl.ZIndex = 3
+			hLbl.Parent = objPanel
+			objectiveHintLabel = hLbl
+		end
+	end
+
+	-- Add [ALT] FREE CURSOR row to bottom-right ControlHintsPanel
+	local hintsPanel = hudGui:FindFirstChild("ControlHintsPanel") :: Frame?
+	if hintsPanel then
+		hintsPanel.Size = UDim2.new(0, 218, 0, 166)
+		if not hintsPanel:FindFirstChild("Hint_FreeCursor") then
+			local row = Instance.new("Frame")
+			row.Name = "Hint_FreeCursor"
+			row.Size = UDim2.new(1, 0, 0, 20)
+			row.BackgroundTransparency = 1
+			row.ZIndex = 13
+			row.Parent = hintsPanel
+
+			local ic = Instance.new("ImageLabel")
+			ic.Name = "Icon"
+			ic.AnchorPoint = Vector2.new(0, 0.5)
+			ic.Position = UDim2.new(0, 0, 0.5, 0)
+			ic.Size = UDim2.fromOffset(16, 16)
+			ic.BackgroundTransparency = 1
+			ic.Image = Config.Icons.Settings
+			ic.ImageColor3 = Config.Colors.CyanZero
+			ic.ScaleType = Enum.ScaleType.Fit
+			ic.ZIndex = 14
+			ic.Parent = row
+
+			local txt = Instance.new("TextLabel")
+			txt.Name = "TextLabel"
+			txt.Position = UDim2.new(0, 24, 0, 0)
+			txt.Size = UDim2.new(1, -24, 1, 0)
+			txt.BackgroundTransparency = 1
+			txt.Font = Enum.Font.SpecialElite
+			txt.Text = "[ALT] FREE CURSOR"
+			txt.TextColor3 = Config.Colors.CyanZero
+			txt.TextSize = 14
+			txt.TextXAlignment = Enum.TextXAlignment.Left
+			txt.ZIndex = 14
+			txt.Parent = row
+		end
+	end
+end
+
 function HudController.Init()
 	local playerGui = localPlayer:WaitForChild("PlayerGui")
 	lobbyGui = playerGui:WaitForChild("LobbyGui", 10) :: ScreenGui?
@@ -1208,6 +1537,8 @@ function HudController.Init()
 	localPlayer:GetAttributeChangedSignal("Invulnerable"):Connect(refreshLivesPanelStyle)
 	Shared:GetAttributeChangedSignal("Difficulty"):Connect(syncHeartsToAttributes)
 	Shared:GetAttributeChangedSignal("MatchState"):Connect(refreshLivesPanelStyle)
+	ensureSubtitleUi()
+	ensureObjectiveHintAndControlsUi()
 	ensureLivesUi()
 	syncHeartsToAttributes()
 	refreshPhantomBadges()
@@ -1321,6 +1652,9 @@ function HudController.Init()
 			end
 			if objT then
 				objT.Text = tostring(payload.objectiveText or "")
+			end
+			if objectiveHintLabel then
+				objectiveHintLabel.Text = computeObjectiveStepHint(actNum, payload.exitUnlocked == true)
 			end
 			if meta then
 				local logsStr = string.format("TAPES: %d/%d", tonumber(payload.logsFound) or 0, tonumber(payload.logsTotal) or 3)

@@ -350,14 +350,14 @@ local function buildAct2RuntimeRouting(mapFolder: Instance)
 			relayName = "RZ_PH_Relay_01",
 			doorPos = Vector3.new(-68, -293.2, 124),
 			panelPos = Vector3.new(-68, -296.5, 118.5),
-			title = "West Bypass Signal Panel A",
+			title = "West Routing Panel A — Read pattern",
 		},
 		{
 			key = "East",
 			relayName = "RZ_PH_Relay_02",
 			doorPos = Vector3.new(68, -293.2, 124),
 			panelPos = Vector3.new(68, -296.5, 118.5),
-			title = "East Bypass Signal Panel A",
+			title = "East Routing Panel A — Read pattern",
 		},
 	}
 
@@ -422,7 +422,7 @@ local function buildAct2RuntimeRouting(mapFolder: Instance)
 		pLight.Parent = screen
 
 		local pp = Instance.new("ProximityPrompt")
-		pp.ActionText = "Read Signal Pattern"
+		pp.ActionText = "Read 4-Tone Pattern"
 		pp.ObjectText = spec.title
 		pp.HoldDuration = 0.25
 		pp.MaxActivationDistance = 12
@@ -554,9 +554,11 @@ local function triggerAct2Collapse()
 	if relays then
 		for _, relay in ipairs(relays:GetChildren()) do
 			if relay:IsA("Model") and relay.PrimaryPart then
+				local routeKey = if relay.Name == "RZ_PH_Relay_01" then "West" else "East"
 				local pp = relay.PrimaryPart:FindFirstChildOfClass("ProximityPrompt")
 				if pp then
-					pp.ActionText = "Input Signal Sequence"
+					pp.ObjectText = routeKey .. " Routing Console B — Enter pattern"
+					pp.ActionText = "Enter 4-Tone Pattern"
 					pp.HoldDuration = Config.RelayHoldDuration
 					pp.Enabled = true
 				end
@@ -664,7 +666,7 @@ local function buildAct3RuntimeTactical(mapFolder: Instance)
 
 		local pp = Instance.new("ProximityPrompt")
 		pp.ActionText = "Seal Blast Door (10s)"
-		pp.ObjectText = spec.label
+		pp.ObjectText = spec.label .. " — Stall Echo"
 		pp.HoldDuration = 0.2
 		pp.MaxActivationDistance = 12
 		pp.RequiresLineOfSight = false
@@ -705,8 +707,8 @@ local function buildAct3RuntimeTactical(mapFolder: Instance)
 	cLight.Parent = crate
 
 	local cratePrompt = Instance.new("ProximityPrompt")
-	cratePrompt.ActionText = "Take Rescue Lures (+2)"
-	cratePrompt.ObjectText = "Emergency Acoustic Lure Crate"
+	cratePrompt.ActionText = "Take Noise Lures (+2)"
+	cratePrompt.ObjectText = "Noise Lure Crate — Distract Echo"
 	cratePrompt.HoldDuration = 0.2
 	cratePrompt.MaxActivationDistance = 12
 	cratePrompt.RequiresLineOfSight = false
@@ -1279,6 +1281,8 @@ function ObjectiveService.BindMap(mapFolder: Instance, soloMode: boolean?)
 				m:SetAttribute("Completed", false)
 				local pp = m.PrimaryPart:FindFirstChildOfClass("ProximityPrompt")
 				if pp then
+					local baseName = if pp.ObjectText ~= "" then string.gsub(pp.ObjectText, "%s+—.*$", "") else "Acoustic Dampener"
+					pp.ObjectText = baseName .. " — Tune frequency"
 					pp.ActionText = "Tune Frequency"
 					pp.HoldDuration = Config.DampenerHoldDuration
 					pp.Enabled = true
@@ -1299,6 +1303,8 @@ function ObjectiveService.BindMap(mapFolder: Instance, soloMode: boolean?)
 				local routeKey = if m.Name == "RZ_PH_Relay_01" then "West" else "East"
 				local pp = m.PrimaryPart:FindFirstChildOfClass("ProximityPrompt")
 				if pp then
+					pp.ObjectText = routeKey .. " Routing Console B — Enter pattern"
+					pp.ActionText = "Enter 4-Tone Pattern"
 					pp.Enabled = false
 					pp.HoldDuration = Config.RelayHoldDuration
 					table.insert(connections, pp.Triggered:Connect(function(player: Player)
@@ -1320,6 +1326,8 @@ function ObjectiveService.BindMap(mapFolder: Instance, soloMode: boolean?)
 				m:SetAttribute("Completed", false)
 				local pp = m.PrimaryPart:FindFirstChildOfClass("ProximityPrompt")
 				if pp then
+					local baseName = if pp.ObjectText ~= "" then string.gsub(pp.ObjectText, "%s+—.*$", "") else "Core Phase Console"
+					pp.ObjectText = baseName .. " — Align phase"
 					pp.ActionText = "Align Phase"
 					pp.HoldDuration = Config.PhaseHoldDuration
 					pp.Enabled = false

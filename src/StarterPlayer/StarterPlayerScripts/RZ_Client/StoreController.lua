@@ -21,6 +21,7 @@ local PhantomScareFeedbackRemote = Remotes:WaitForChild("PhantomScareFeedback") 
 local OpenLoadoutPanelRemote = Remotes:WaitForChild("OpenLoadoutPanel") :: RemoteEvent
 
 local AudioController = require(script.Parent:WaitForChild("AudioController"))
+local CursorController = require(script.Parent:WaitForChild("CursorController"))
 
 local StoreController = {}
 
@@ -840,6 +841,7 @@ function StoreController.Open(tab: ("STORE" | "LOADOUT" | "PHANTOM")?)
 	activeTab = tab or "STORE"
 	isOpen = true
 	storeGui.Enabled = true
+	CursorController.PushUnlock("Store")
 	StoreController.Refresh()
 
 	local modal = storeGui:FindFirstChild("StoreModal")
@@ -851,6 +853,7 @@ end
 
 function StoreController.Close()
 	isOpen = false
+	CursorController.PopUnlock("Store")
 	if storeGui then
 		storeGui.Enabled = false
 	end
