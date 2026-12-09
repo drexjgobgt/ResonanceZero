@@ -203,3 +203,23 @@ See `ReplicatedStorage.RZ_Shared.AudioIds` (src/ReplicatedStorage/RZ_Shared/Audi
 
 ### ElevenLabs batch 3 (blind Act 1 / sight cutscenes / flipbooks)
 EchoSightAwaken 105672901898319, NarratorEchoCanSee 92812872288315, NarratorEchoFullSight 124184945265774, NarratorEchoBlindTip 89138029990999, EchoBlindListen 119764959933481, EchoJumpscareShriek 91243476628852, MimicJumpscareScream 89864877579609.
+
+## Forma prop replacements for blocky placeholders (Claude)
+Plain box Parts in the Map were swapped for textured Forma meshes. The originals are kept as invisible colliders and tagged with the attribute `RZ_VisualSwap`. The meshes are in `Map.RZ_PropVisuals` and `MapTemplate.RZ_PropVisuals`, are non-collidable, and use RZ_* MaterialVariants. Templates are in `ServerStorage.RZ_Assets`. The GLBs are `assets/forma/RZ_PRP_*_01.glb` (UV versions in `uv/`, previews in `preview/`).
+
+| Model | Asset ID | Replaces |
+|---|---|---|
+| RZ_PRP_OfficeDesk_01 | 125321016231700 | OfficeDeskA/B, RecordsTable |
+| RZ_PRP_ControlConsole_01 | 130033602375936 | SonarDesk, ControlDeskSub |
+| RZ_PRP_LabTable_01 | 107362903523549 | SpecimenTable, Workbench |
+| RZ_PRP_FilingCabinet_01 | 124574766020942 | FilingCab1, ToppledCab_*_Body (4) |
+| RZ_PRP_ShelfRack_01 | 128737963210639 | ArchiveRack x2, StorageRackW x2, RecordsShelf x2, ToolRack |
+| RZ_PRP_ServerRack_01 | 103078360125876 | ServerRackE1/E2 |
+| RZ_PRP_Transformer_01 | 81832874561648 | TransformerA/B |
+| RZ_PRP_Pump_01 | 72518339018285 | PumpUnit |
+| RZ_PRP_SpecimenTank_01 | 128734330130080 | SpecimenChamber |
+| RZ_PRP_BoilerTank_01 | 137334933780262 | BoilerTankA/B (+ saddles); the collider was stretched to 10.6 studs |
+| RZ_PRP_PhaseConsole_01 | 79497374842819 | RZ_PH_PhasePanel_01-03 Primary (StatusCore neon + prompt untouched) |
+| RZ_LBY_Crate_01 (existing) | - | CrateStack1, FallenCrate |
+
+Screenshots: `docs/screenshots/forma_props/`.
