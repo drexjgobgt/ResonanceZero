@@ -108,9 +108,11 @@ Config.FlashlightMaxBattery = 100
 Config.FlashlightDrainPerSec = 1.0
 Config.FlashlightRegenPerSec = 2.5
 Config.FlashlightFlickerThreshold = 20
-Config.FlashlightBrightness = 3.2
-Config.FlashlightRange = 54
-Config.FlashlightAngle = 52
+Config.FlashlightBrightness = 12
+Config.FlashlightRange = 60 -- engine max for SpotLight
+Config.FlashlightAngle = 62
+Config.FlashlightFillBrightness = 1.5 -- local-only soft spill around the player while the beam is on
+Config.FlashlightFillRange = 20
 
 -- Entity: The Echo
 -- PLAYTEST: Echo never chases/captures. Set true only when the owner says publish.

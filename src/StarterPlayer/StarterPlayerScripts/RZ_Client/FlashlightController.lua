@@ -62,6 +62,34 @@ function FlashlightController.Toggle()
 	end
 end
 
+-- Local-only soft spill light so nearby walls/floor read clearly while the beam is on (not replicated)
+local fillLight: PointLight? = nil
+local function updateFillLight(spot: SpotLight?, on: boolean)
+	local char = localPlayer.Character
+	local head = if char then char:FindFirstChild("Head") else nil
+	if not (head and head:IsA("BasePart")) then return end
+	if not (fillLight and fillLight.Parent == head) then
+		local existing = head:FindFirstChild("RZ_FlashlightFill")
+		if existing and existing:IsA("PointLight") then
+			fillLight = existing
+		else
+			local pl = Instance.new("PointLight")
+			pl.Name = "RZ_FlashlightFill"
+			pl.Shadows = false
+			pl.Range = Config.FlashlightFillRange
+			pl.Brightness = Config.FlashlightFillBrightness
+			pl.Enabled = false
+			pl.Parent = head
+			fillLight = pl
+		end
+	end
+	local fl = fillLight :: PointLight
+	fl.Enabled = on and spot ~= nil
+	if spot then
+		fl.Color = spot.Color
+	end
+end
+
 local function findActiveSpotLight(char: Model?): SpotLight?
 	if not char then return nil end
 	local held = char:FindFirstChild("RZ_EquippedFlashlight")
@@ -108,6 +136,7 @@ function FlashlightController.Init()
 			end
 
 			local spot = findActiveSpotLight(localPlayer.Character)
+			updateFillLight(spot, isOn)
 			if spot and isOn then
 				if battery < Config.FlashlightFlickerThreshold then
 					if reduceFlashing then
@@ -122,6 +151,10 @@ function FlashlightController.Init()
 				else
 					spot.Brightness = Config.FlashlightBrightness
 				end
+			end
+
+			if fillLight and spot and isOn then
+				fillLight.Brightness = Config.FlashlightFillBrightness * (spot.Brightness / Config.FlashlightBrightness)
 			end
 
 			if onChangedCb then
