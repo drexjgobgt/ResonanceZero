@@ -191,12 +191,16 @@ function MovementController.Init()
 		end
 	end)
 
-	-- Procedural R15/R6 crouch body animation (runs on Stepped after Animator so it blends cleanly with walk/idle in BOTH Lobby & Match)
-	local function findMotor(char: Model, partName: string, motorName: string): Motor6D?
+	-- Procedural R15/R6 crouch body animation (runs on PreSimulation after Animator so it blends cleanly with walk/idle in BOTH Lobby & Match)
+	-- Avatar Joint Upgrade: R15 joints are AnimationConstraints (not Motor6D); both expose .Transform, so accept either.
+	local function findMotor(char: Model, partName: string, motorName: string): any
 		local part = char:FindFirstChild(partName)
 		if not part then return nil end
 		local m = part:FindFirstChild(motorName)
-		return if (m and m:IsA("Motor6D")) then m else nil
+		if m and (m:IsA("Motor6D") or m:IsA("AnimationConstraint")) then
+			return m
+		end
+		return nil
 	end
 
 	local function applyCrouchPose(char: Model, alpha: number)
@@ -258,7 +262,7 @@ function MovementController.Init()
 		localBaseHipHeight = nil
 	end)
 
-	RunService.Stepped:Connect(function(_t: number, dt: number)
+	RunService.PreSimulation:Connect(function(dt: number)
 		for _, p in ipairs(Players:GetPlayers()) do
 			local char = p.Character
 			if not char then
