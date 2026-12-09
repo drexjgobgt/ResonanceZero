@@ -32,13 +32,25 @@ local pingPulseFrame: Frame? = nil
 local resonatorDistortion = 0
 local echoProximity = 0
 local echoDistance = 999
+local mimicDistance = 999
 local reduceFlashing = false
 local lastPingTime = -999
 local pingHighlightUntil = 0
 local noiseTeaserUntil = 0
+local hudGlitchUntil = 0
+local hudGlitchMessage = ""
 
 function NoiseMeterController.FlashNoiseTeaser(durationSec: number?)
 	noiseTeaserUntil = os.clock() + (durationSec or 1.6)
+end
+
+function NoiseMeterController.SetMimicDistance(distStuds: number)
+	mimicDistance = distStuds
+end
+
+function NoiseMeterController.TriggerHudGlitch(durationSec: number, fakeText: string)
+	hudGlitchUntil = os.clock() + math.clamp(durationSec, 1.0, 6.0)
+	hudGlitchMessage = fakeText
 end
 
 function NoiseMeterController.SetDistortion(distort: number, proximity: number, distStuds: number?)
@@ -301,13 +313,16 @@ function NoiseMeterController.Init()
 				end
 
 				local teaserActive = now <= noiseTeaserUntil
-				local dangerSpike = echoDanger or resonatorDistortion > 0.25 or teaserActive
+				local hudGlitchActive = now <= hudGlitchUntil
+				local mimicAnomaly = mimicDistance <= (Config.MimicTunerDistortRadius or 32)
+				local dangerSpike = echoDanger or resonatorDistortion > 0.25 or teaserActive or hudGlitchActive
 				local pingActive = now <= pingHighlightUntil
-				local displayNorm = if teaserActive then math.max(norm, 0.85) else norm
+				local displayNorm = if teaserActive or hudGlitchActive then math.max(norm, 0.85) else norm
 
 				if hudNoiseBar then
 					local barColor = if noise >= Config.EchoHighNoiseChaseThreshold or dangerSpike
 						then Config.Colors.DangerRed
+						elseif mimicAnomaly then Config.Colors.WarnAmber
 						else Config.Colors.CyanZero
 					TweenService:Create(hudNoiseBar, barTween, {
 						Size = UDim2.fromScale(displayNorm, 1),
@@ -317,12 +332,15 @@ function NoiseMeterController.Init()
 						hudNoiseIcon.ImageColor3 = barColor
 					end
 					if hudTunerIcon then
-						hudTunerIcon.ImageColor3 = if dangerSpike then Config.Colors.DangerRed else Config.Colors.CyanZero
+						hudTunerIcon.ImageColor3 = if dangerSpike then Config.Colors.DangerRed elseif mimicAnomaly then Config.Colors.WarnAmber else Config.Colors.CyanZero
 					end
 				end
 
 				if hudNoiseLabel then
-					if teaserActive then
+					if hudGlitchActive then
+						hudNoiseLabel.Text = hudGlitchMessage
+						hudNoiseLabel.TextColor3 = Config.Colors.DangerRed
+					elseif teaserActive then
 						hudNoiseLabel.Text = "ACOUSTIC SPIKE OUTSIDE // KEEP QUIET!"
 						hudNoiseLabel.TextColor3 = Config.Colors.DangerRed
 					elseif resonatorDistortion > 0.25 then
@@ -331,6 +349,11 @@ function NoiseMeterController.Init()
 					elseif echoDanger then
 						hudNoiseLabel.Text = string.format("ECHO PROXIMITY // %dm  NOISE: %d dB", math.floor(echoDistance), noise)
 						hudNoiseLabel.TextColor3 = Config.Colors.DangerRed
+					elseif mimicAnomaly then
+						-- Subtle Mimic tell: Tuner shows impossible negative/phase-inverted Hz near doppelganger
+						local wrongHz = -((math.floor(phase * 3) % 9) * 0.3 + 0.1)
+						hudNoiseLabel.Text = string.format("TUNER %.1f Hz? // NOISE: %d dB", wrongHz, noise)
+						hudNoiseLabel.TextColor3 = Config.Colors.WarnAmber
 					else
 						hudNoiseLabel.Text = string.format("TUNER %.1f Hz // NOISE: %d dB", objHz, noise)
 						hudNoiseLabel.TextColor3 = if noise >= Config.EchoHighNoiseChaseThreshold then Config.Colors.DangerRed else Config.Colors.CyanZero
@@ -339,10 +362,16 @@ function NoiseMeterController.Init()
 
 				if hudTunerBearing then
 					local cachedSummary = ChallengeController.GetCachedPatternSummary()
-					if echoDanger then
+					if hudGlitchActive then
+						hudTunerBearing.Text = "OBJECTIVE: DO NOT TURN AROUND"
+						hudTunerBearing.TextColor3 = Config.Colors.DangerRed
+					elseif echoDanger then
 						local spikeHz = 12.0 + math.clamp((Config.EchoDangerRadius - echoDistance) / Config.EchoDangerRadius, 0, 1) * 12.0
 						hudTunerBearing.Text = string.format("DANGER: ECHO <40m (%.1f Hz)", spikeHz)
 						hudTunerBearing.TextColor3 = Config.Colors.DangerRed
+					elseif mimicAnomaly then
+						hudTunerBearing.Text = "SIGNAL: PHASE DRIFT DETECTED (0.0 Hz?)"
+						hudTunerBearing.TextColor3 = Config.Colors.WarnAmber
 					elseif cachedSummary then
 						hudTunerBearing.Text = "CACHE: " .. cachedSummary
 						hudTunerBearing.TextColor3 = Config.Colors.WarnAmber
@@ -361,13 +390,19 @@ function NoiseMeterController.Init()
 				end
 
 				if hudTunerStatus then
-					if resonatorDistortion > 0.25 then
+					if hudGlitchActive then
+						hudTunerStatus.Text = "0.0 Hz!"
+						hudTunerStatus.TextColor3 = Config.Colors.DangerRed
+					elseif resonatorDistortion > 0.25 then
 						hudTunerStatus.Text = "ERR Hz"
 						hudTunerStatus.TextColor3 = Config.Colors.DangerRed
 					elseif echoDanger then
 						local spikeHz = 12.0 + math.clamp((Config.EchoDangerRadius - echoDistance) / Config.EchoDangerRadius, 0, 1) * 12.0
 						hudTunerStatus.Text = string.format("%.1f Hz!", spikeHz)
 						hudTunerStatus.TextColor3 = Config.Colors.DangerRed
+					elseif mimicAnomaly then
+						hudTunerStatus.Text = "-0.0 Hz"
+						hudTunerStatus.TextColor3 = Config.Colors.WarnAmber
 					elseif objPos then
 						hudTunerStatus.Text = string.format("%s %.1f", arrow, objHz)
 						hudTunerStatus.TextColor3 = if pingActive then Config.Colors.BoneWhite else Config.Colors.CyanZero

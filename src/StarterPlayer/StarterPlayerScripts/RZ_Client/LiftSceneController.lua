@@ -561,7 +561,13 @@ local function handleLiftPayload(payload: any)
 	elseif phase == "DoorsOpen" then
 		local pos = if typeof(payload.threatPos) == "Vector3" then payload.threatPos else Vector3.new(0, -293, 12)
 		AudioController.PlayKey3D("LiftDoorCreak", pos, 85, 0.95)
+		task.delay(0.6, function()
+			AudioController.PlayKey("LiftArrivalAlert", 1.0, 0.9)
+		end)
 		startCorridorYellowFlicker()
+		if onSubtitleCb then
+			onSubtitleCb("[SYSTEM ALERT] Sub-Level Zero breach doors unsealed. Warning: unidentified biosignature detected ahead.", 7.5)
+		end
 	elseif phase == "Complete" then
 		setBlackoutVeil(false, 0.25)
 		AudioController.SetKeyLoopActive("LiftWinchLoop", false)

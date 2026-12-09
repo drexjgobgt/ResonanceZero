@@ -80,7 +80,7 @@ local currentSpectateTarget: Player? = nil
 
 local onReturnMenuCb: (() -> ())? = nil
 local onLobbyPayloadCb: ((string, boolean, string) -> ())? = nil
-local onDistortionCb: ((number, number, number) -> ())? = nil
+local onDistortionCb: ((number, number, number, number?) -> ())? = nil
 local onFlashlightTapCb: (() -> ())? = nil
 local onTunerTapCb: (() -> ())? = nil
 local onLureTapCb: (() -> ())? = nil
@@ -93,7 +93,7 @@ end
 function HudController.SetCallbacks(
 	returnMenuCb: () -> (),
 	lobbyPayloadCb: (string, boolean, string) -> (),
-	distortionCb: (number, number, number) -> (),
+	distortionCb: (number, number, number, number?) -> (),
 	flashlightTapCb: () -> (),
 	tunerTapCb: () -> (),
 	lureTapCb: () -> (),
@@ -1681,11 +1681,12 @@ function HudController.Init()
 		local intensity = tonumber(payload.intensity) or 0
 		local distort = tonumber(payload.resonatorDistortion) or 0
 		local dist = tonumber(payload.distance) or 999
+		local mimicDist = tonumber(payload.mimicDistance) or 999
 
 		AudioController.UpdateChaseAudio(intensity, distort, dist)
 		JumpscareController.PulseResonatorLights(distort)
 		if onDistortionCb then
-			onDistortionCb(distort, intensity, dist)
+			onDistortionCb(distort, intensity, dist, mimicDist)
 		end
 
 		if typeof(payload.mimicPos) == "Vector3" then

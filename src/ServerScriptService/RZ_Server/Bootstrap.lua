@@ -45,6 +45,7 @@ local HideService = require(script.Parent:WaitForChild("HideService"))
 local JumpscareService = require(script.Parent:WaitForChild("JumpscareService"))
 local ObjectiveService = require(script.Parent:WaitForChild("ObjectiveService"))
 local EntityService = require(script.Parent:WaitForChild("EntityService"))
+local MimicService = require(script.Parent:WaitForChild("MimicService"))
 local MatchService = require(script.Parent:WaitForChild("MatchService"))
 local LobbyService = require(script.Parent:WaitForChild("LobbyService"))
 
@@ -226,6 +227,8 @@ if RunService:IsStudio() then
 				spectating = player:GetAttribute("Spectating"),
 				invulnerable = player:GetAttribute("Invulnerable"),
 				echoChaseEnabled = Config.EchoChaseEnabled == true,
+				mimicAttackEnabled = Config.MimicAttackEnabled == true,
+				mimic = MimicService.GetDebugState(),
 				echoState = echoState,
 				echoPos = echoPos,
 				activeLurePos = lurePos,
@@ -282,6 +285,20 @@ if RunService:IsStudio() then
 		elseif cmd == "SubmitChallenge" and typeof(arg1) == "table" then
 			ObjectiveService.HandleChallengeAction(player, arg1)
 			return { ok = true, objectives = ObjectiveService.GetStudioTestInfo(player) }
+		elseif cmd == "SpawnMimic" then
+			local pos = if typeof(arg1) == "Vector3" then arg1 else nil
+			local autoRev = (arg2 == true)
+			local ok = MimicService.ForceSpawnForTest(player, pos, autoRev)
+			return { ok = ok, mimic = MimicService.GetDebugState() }
+		elseif cmd == "RevealMimic" then
+			local ok = MimicService.ForceRevealForTest(player)
+			return { ok = ok, mimic = MimicService.GetDebugState() }
+		elseif cmd == "DespawnMimic" then
+			MimicService.Despawn()
+			return { ok = true }
+		elseif cmd == "TriggerScare" and typeof(arg1) == "string" then
+			local ok = JumpscareService.ForceScareForTest(player, arg1)
+			return { ok = ok, scareId = arg1 }
 		end
 		return { ok = false, err = "UNKNOWN_CMD" }
 	end

@@ -22,6 +22,7 @@ local MenuController = require(script.Parent:WaitForChild("MenuController"))
 local HudController = require(script.Parent:WaitForChild("HudController"))
 local StoreController = require(script.Parent:WaitForChild("StoreController"))
 local EchoClientController = require(script.Parent:WaitForChild("EchoClientController"))
+local HorrorAtmosphereController = require(script.Parent:WaitForChild("HorrorAtmosphereController"))
 local UiScaleController = require(script.Parent:WaitForChild("UiScaleController"))
 
 local localPlayer = Players.LocalPlayer
@@ -38,6 +39,7 @@ LiftSceneController.Init()
 HudController.Init()
 StoreController.Init()
 EchoClientController.Init()
+HorrorAtmosphereController.Init()
 MenuController.Init()
 UiScaleController.Init()
 
@@ -138,6 +140,15 @@ end
 JumpscareController.SetPhantomCaptionCallback(function(msg: string)
 	HudController.ShowRadioCaption(msg, 7.0)
 end)
+JumpscareController.SetHorrorCallbacks(
+	function(fearDelta: number)
+		HorrorAtmosphereController.AddFearSpike(fearDelta)
+	end,
+	function(dur: number, fakeText: string)
+		NoiseMeterController.TriggerHudGlitch(dur, fakeText)
+		HudController.ShowRadioCaption("[ANOMALY] " .. fakeText, dur, true)
+	end
+)
 
 LiftSceneController.SetCallbacks(
 	function(subtitle: string, dur: number)
@@ -171,6 +182,7 @@ MenuController.SetCallbacks(
 		HudController.SetReduceFlashing(settings.ReduceFlashing)
 		JumpscareController.SetReduceFlashing(settings.ReduceFlashing)
 		EchoClientController.SetReduceFlashing(settings.ReduceFlashing)
+		HorrorAtmosphereController.SetReduceFlashing(settings.ReduceFlashing)
 		LiftSceneController.SetReduceFlashing(settings.ReduceFlashing)
 	end,
 	function()
@@ -207,8 +219,9 @@ HudController.SetCallbacks(
 	function(code: string, isPub: boolean, diff: string)
 		MenuController.SyncSquadInfo(code, isPub, diff)
 	end,
-	function(distort: number, proximity: number, distStuds: number)
+	function(distort: number, proximity: number, distStuds: number, mimicDist: number?)
 		NoiseMeterController.SetDistortion(distort, proximity, distStuds)
+		NoiseMeterController.SetMimicDistance(mimicDist or 999)
 		ChallengeController.SetEchoDistance(distStuds)
 	end,
 	function()

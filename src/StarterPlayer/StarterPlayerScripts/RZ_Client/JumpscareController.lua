@@ -40,6 +40,15 @@ local lockerPeekToken = 0
 local stillSequenceToken = 0
 local beaconToken = 0
 local onPhantomCaptionCb: ((string) -> ())? = nil
+local onFearSpikeCb: ((number) -> ())? = nil
+local onHudGlitchCb: ((number, string) -> ())? = nil
+
+-- Dynamic screen-space distortion refs inside OverlayFxGui
+local chromCyan: ImageLabel? = nil
+local chromRed: ImageLabel? = nil
+local staticBars: { Frame } = {}
+local impactFlash: Frame? = nil
+local lockerEyesFrame: Frame? = nil
 
 function JumpscareController.SetReduceFlashing(val: boolean)
 	reduceFlashing = val
@@ -47,6 +56,11 @@ end
 
 function JumpscareController.SetPhantomCaptionCallback(cb: (string) -> ())
 	onPhantomCaptionCb = cb
+end
+
+function JumpscareController.SetHorrorCallbacks(fearSpikeCb: ((number) -> ())?, hudGlitchCb: ((number, string) -> ())?)
+	onFearSpikeCb = fearSpikeCb
+	onHudGlitchCb = hudGlitchCb
 end
 
 function JumpscareController.IsFovPunchActive(): boolean
@@ -151,14 +165,134 @@ local function triggerCameraShake(strengthRad: number, durationSec: number, fovP
 	end
 end
 
--- Plays a 2-4 frame flash sequence of uploaded CCTV stills layered with 3D scare models.
--- Under Reduce Flashing: shows ONLY a single smooth fade-in still with zero strobe or rapid frame cuts.
+local function ensureDistortionLayers()
+	if not fxGui then return end
+	local js = fxGui:FindFirstChild("JumpscareOverlay") :: Frame?
+	if js then
+		local sImg = js:FindFirstChild("ScareImage") :: ImageLabel?
+		local function ensureChrom(name: string, col: Color3, z: number): ImageLabel
+			local ex = js:FindFirstChild(name)
+			if ex and ex:IsA("ImageLabel") then return ex end
+			local img = Instance.new("ImageLabel")
+			img.Name = name
+			img.AnchorPoint = Vector2.new(0.5, 0.5)
+			img.Position = UDim2.fromScale(0.5, 0.5)
+			img.Size = if sImg then sImg.Size else UDim2.fromScale(1, 1)
+			img.BackgroundTransparency = 1
+			img.ImageColor3 = col
+			img.ImageTransparency = 1
+			img.ScaleType = Enum.ScaleType.Crop
+			img.Visible = false
+			img.ZIndex = z
+			img.Parent = js
+			return img
+		end
+		chromCyan = ensureChrom("ChromaticCyan", Config.Colors.CyanZero, 4)
+		chromRed = ensureChrom("ChromaticRed", Config.Colors.DangerRed, 4)
+
+		local flash = js:FindFirstChild("ImpactFlashFrame") :: Frame?
+		if not flash then
+			flash = Instance.new("Frame")
+			flash.Name = "ImpactFlashFrame"
+			flash.Size = UDim2.fromScale(1, 1)
+			flash.BackgroundColor3 = Config.Colors.DangerRed
+			flash.BackgroundTransparency = 1
+			flash.BorderSizePixel = 0
+			flash.Visible = false
+			flash.ZIndex = 9
+			flash.Parent = js
+		end
+		impactFlash = flash
+
+		local staticHost = js:FindFirstChild("StaticNoiseLayer") :: Frame?
+		if not staticHost then
+			staticHost = Instance.new("Frame")
+			staticHost.Name = "StaticNoiseLayer"
+			staticHost.Size = UDim2.fromScale(1, 1)
+			staticHost.BackgroundTransparency = 1
+			staticHost.BorderSizePixel = 0
+			staticHost.Visible = false
+			staticHost.ZIndex = 8
+			staticHost.Parent = js
+		end
+		table.clear(staticBars)
+		for i = 1, 10 do
+			local bar = staticHost:FindFirstChild("StaticBar_" .. i) :: Frame?
+			if not bar then
+				bar = Instance.new("Frame")
+				bar.Name = "StaticBar_" .. i
+				bar.Size = UDim2.new(1, 0, 0, math.random(2, 7))
+				bar.Position = UDim2.fromScale(0, (i - 0.5) / 10)
+				bar.BackgroundColor3 = if i % 3 == 0 then Config.Colors.BoneWhite else Config.Colors.InkDark
+				bar.BackgroundTransparency = 0.45
+				bar.BorderSizePixel = 0
+				bar.ZIndex = 8
+				bar.Parent = staticHost
+			end
+			table.insert(staticBars, bar)
+		end
+	end
+
+	local vents = fxGui:FindFirstChild("LockerVentsOverlay") :: Frame?
+	if vents then
+		local eyes = vents:FindFirstChild("LockerEyes") :: Frame?
+		if not eyes then
+			eyes = Instance.new("Frame")
+			eyes.Name = "LockerEyes"
+			eyes.AnchorPoint = Vector2.new(0.5, 0.5)
+			eyes.Position = UDim2.fromScale(0.5, 0.48)
+			eyes.Size = UDim2.fromOffset(190, 32)
+			eyes.BackgroundTransparency = 1
+			eyes.Visible = false
+			eyes.ZIndex = 12
+			eyes.Parent = vents
+
+			for _, xPos in ipairs({ 0.24, 0.76 }) do
+				local eye = Instance.new("Frame")
+				eye.Name = if xPos < 0.5 then "EyeL" else "EyeR"
+				eye.AnchorPoint = Vector2.new(0.5, 0.5)
+				eye.Position = UDim2.fromScale(xPos, 0.5)
+				eye.Size = UDim2.fromOffset(26, 8)
+				eye.BackgroundColor3 = Color3.fromRGB(220, 245, 255)
+				eye.BackgroundTransparency = 1
+				eye.BorderSizePixel = 0
+				eye.ZIndex = 13
+				eye.Parent = eyes
+				local c = Instance.new("UICorner")
+				c.CornerRadius = UDim.new(1, 0)
+				c.Parent = eye
+			end
+		end
+		lockerEyesFrame = eyes
+	end
+end
+
+-- Post-scare tinnitus ear-ringing + pounding heartbeat tail + Fear spike
+local function playAftershockTail(fearDelta: number, withTinnitus: boolean?)
+	if onFearSpikeCb then
+		onFearSpikeCb(fearDelta)
+	end
+	local reduced = isReduced()
+	task.delay(0.45, function()
+		AudioController.PlayOneShot("Heartbeat", 1.24, if reduced then 0.52 else 0.76)
+		AudioController.PlayOneShot("HeavyBreathing", 1.06, if reduced then 0.42 else 0.62)
+		if withTinnitus ~= false then
+			-- Subtle ear-ringing tail that fades cleanly
+			AudioController.PlayKey("TinnitusRingTail", 1.0, if reduced then 0.32 else 0.55)
+		end
+	end)
+end
+
+-- Plays a 2-4 frame flash sequence of uploaded CCTV stills layered with chromatic split + CRT static noise.
+-- Under Reduce Flashing: shows ONLY a single smooth fade-in still with zero strobe, chromatic split, or flash.
 local function playScareStillSequence(frames: { string }, text: string, stepSec: number, imageAlpha: number)
 	if not fxGui then return end
+	ensureDistortionLayers()
 	local js = fxGui:FindFirstChild("JumpscareOverlay") :: Frame?
 	if not js then return end
 	local sImg = js:FindFirstChild("ScareImage") :: ImageLabel?
 	local txt = js:FindFirstChild("ScareText") :: TextLabel?
+	local staticHost = js:FindFirstChild("StaticNoiseLayer") :: Frame?
 	if txt then txt.Text = text end
 
 	stillSequenceToken += 1
@@ -168,14 +302,18 @@ local function playScareStillSequence(frames: { string }, text: string, stepSec:
 	js.BackgroundColor3 = Config.Colors.InkDark
 
 	if isReduced() then
-		-- Reduce Flashing variant: single calm fade-in still, no strobe, no white flash
-		js.BackgroundTransparency = 0.50
+		-- Reduce Flashing variant: single calm fade-in still, no strobe, no chromatic split, no flash
+		if chromCyan then chromCyan.Visible = false end
+		if chromRed then chromRed.Visible = false end
+		if staticHost then staticHost.Visible = false end
+		if impactFlash then impactFlash.Visible = false end
+		js.BackgroundTransparency = 0.52
 		if sImg and #frames > 0 then
 			sImg.Image = frames[1]
 			sImg.ImageTransparency = 1
 			sImg.Visible = true
 			TweenService:Create(sImg, TweenInfo.new(0.24, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
-				ImageTransparency = math.clamp(imageAlpha + 0.16, 0.22, 0.72),
+				ImageTransparency = math.clamp(imageAlpha + 0.18, 0.24, 0.72),
 			}):Play()
 		end
 		local totalHold = math.max(0.55, #frames * stepSec)
@@ -200,26 +338,62 @@ local function playScareStillSequence(frames: { string }, text: string, stepSec:
 		return
 	end
 
-	-- Full intensity 2-4 frame CCTV flash sequence
-	js.BackgroundTransparency = 0.34
+	-- Full intensity CCTV flash + chromatic split + static tear lines + brief impact flash
+	js.BackgroundTransparency = 0.30
+	if staticHost then staticHost.Visible = true end
 	task.spawn(function()
 		if sImg and #frames > 0 then
 			sImg.Visible = true
+			if chromCyan then chromCyan.Visible = true end
+			if chromRed then chromRed.Visible = true end
 			for i, imgId in ipairs(frames) do
 				if stillSequenceToken ~= tok then return end
 				sImg.Image = imgId
 				sImg.ImageTransparency = imageAlpha
+
+				-- Chromatic aberration split offset
+				local shiftX = math.random(10, 20) * (if i % 2 == 0 then 1 else -1)
+				local shiftY = math.random(-5, 5)
+				if chromCyan then
+					chromCyan.Image = imgId
+					chromCyan.Position = UDim2.new(0.5, -shiftX, 0.5, shiftY)
+					chromCyan.ImageTransparency = math.clamp(imageAlpha + 0.28, 0.35, 0.78)
+				end
+				if chromRed then
+					chromRed.Image = imgId
+					chromRed.Position = UDim2.new(0.5, shiftX, 0.5, -shiftY)
+					chromRed.ImageTransparency = math.clamp(imageAlpha + 0.24, 0.32, 0.76)
+				end
+
+				-- Jitter CRT static tear bars
+				for _, bar in ipairs(staticBars) do
+					bar.Position = UDim2.fromScale(0, math.random())
+					bar.Size = UDim2.new(1, 0, 0, math.random(2, 10))
+					bar.BackgroundTransparency = 0.35 + math.random() * 0.45
+				end
+
+				-- Brief crimson/ink impact frame accent
+				if impactFlash then
+					impactFlash.Visible = true
+					impactFlash.BackgroundColor3 = if (i % 2 == 1) then Config.Colors.DangerRed else Config.Colors.InkDark
+					impactFlash.BackgroundTransparency = if (i == 1) then 0.45 else 0.78
+				end
+
 				js.BackgroundColor3 = if (i % 2 == 0) then Config.Colors.DangerRed else Config.Colors.InkDark
-				js.BackgroundTransparency = if (i % 2 == 0) then 0.56 else 0.34
+				js.BackgroundTransparency = if (i % 2 == 0) then 0.52 else 0.26
 				task.wait(stepSec)
 			end
 			if stillSequenceToken ~= tok then return end
-			TweenService:Create(sImg, TweenInfo.new(0.32, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+			if impactFlash then impactFlash.Visible = false end
+			if staticHost then staticHost.Visible = false end
+			if chromCyan then chromCyan.Visible = false end
+			if chromRed then chromRed.Visible = false end
+			TweenService:Create(sImg, TweenInfo.new(0.34, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
 				ImageTransparency = 1,
 			}):Play()
 		end
 		js.BackgroundColor3 = Config.Colors.InkDark
-		local tw = TweenService:Create(js, TweenInfo.new(0.34, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+		local tw = TweenService:Create(js, TweenInfo.new(0.36, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
 			BackgroundTransparency = 1,
 		})
 		tw:Play()
@@ -232,32 +406,38 @@ local function playScareStillSequence(frames: { string }, text: string, stepSec:
 	end)
 end
 
--- === 1. ARCHIVE GLASS ===
+-- === 1. ARCHIVE GLASS (build-up -> silence drop -> glass slam + EchoFace + chromatic blitz) ===
 local function playArchiveGlass(payload: any)
-	AudioController.DuckAmbience(2.6, 0.08)
-	AudioController.PlayOneShot("BassRumble", 0.72, 0.55)
+	AudioController.DuckAmbience(3.4, 0.04)
+	AudioController.PlayOneShot("BassRumble", 0.65, 0.50)
 
-	task.delay(1.2, function()
+	-- 0.85s build-up into near-silence vacuum before the slam
+	task.delay(0.85, function()
+		local reduced = isReduced()
 		local cam = workspace.CurrentCamera
 		local face = clonePreparedEchoFace()
 		if face and cam then
 			local spawnPos = if typeof(payload.originPos) == "Vector3"
 				then payload.originPos
-				else (cam.CFrame.Position + cam.CFrame.LookVector * 10)
+				else (cam.CFrame.Position + cam.CFrame.LookVector * 8)
 			face:PivotTo(CFrame.lookAt(spawnPos, cam.CFrame.Position))
 			face.Parent = workspace
 		end
 
-		AudioController.PlayOneShot("JumpscareStinger", 1.0, if isReduced() then 0.50 else 0.76)
-		triggerCameraShake(0.055, 0.55, 11)
+		AudioController.PlayKey("HeavyThudOutside", 1.05, if reduced then 0.55 else 0.82)
+		AudioController.PlayKey("EchoScreech", 1.12, if reduced then 0.48 else 0.78)
+		AudioController.PlayOneShot("CatastropheSting", 1.0, if reduced then 0.42 else 0.74)
+		AudioController.PlayOneShot("StaticBurst", 1.18, if reduced then 0.35 else 0.62)
+		triggerCameraShake(0.068, 0.62, 14)
 		playScareStillSequence(
-			{ Config.ImageAssets.ScareEcho01, Config.ImageAssets.ScareEcho03 },
+			{ Config.ImageAssets.ScareEcho01, Config.ImageAssets.ScareEcho03, Config.ImageAssets.ScareEcho04 },
 			tostring(payload.text or "SIGNAL BEHIND ARCHIVE GLASS"),
-			0.17,
-			0.24
+			0.14,
+			0.22
 		)
+		playAftershockTail(0.42, true)
 
-		task.delay(0.35, function()
+		task.delay(0.48, function()
 			if face and face.Parent then
 				face:Destroy()
 			end
@@ -265,17 +445,24 @@ local function playArchiveGlass(payload: any)
 	end)
 end
 
--- === 2. LOCKER PEEK ===
+-- === 2. LOCKER PEEK (creak -> silence -> heavy breath + glowing eyes peering through slats) ===
 local function playLockerPeek(payload: any)
 	lockerPeekToken += 1
 	local tok = lockerPeekToken
-	local dur = math.clamp(tonumber(payload.duration) or 3.8, 1.5, 5.0)
+	local dur = math.clamp(tonumber(payload.duration) or 3.8, 1.8, 5.0)
+	ensureDistortionLayers()
 
-	AudioController.DuckAmbience(dur, 0.30)
-	AudioController.PlayOneShot("HeavyBreathing", 0.85, 0.72)
+	AudioController.DuckAmbience(dur + 0.6, 0.06)
 	if typeof(payload.originPos) == "Vector3" then
-		AudioController.Play3D("DoorCreak", payload.originPos, 35, 0.65, 0.78)
+		AudioController.Play3D("DoorCreak", payload.originPos, 35, 0.70, 0.72)
 	end
+
+	task.delay(0.45, function()
+		if lockerPeekToken ~= tok then return end
+		AudioController.PlayOneShot("HeavyBreathing", 0.78, 0.78)
+		AudioController.PlayOneShot("MetalGroan", 0.85, 0.50)
+		AudioController.PlayKey("EchoClicks", 0.92, 0.62)
+	end)
 
 	if fxGui then
 		local vents = fxGui:FindFirstChild("LockerVentsOverlay") :: Frame?
@@ -283,32 +470,59 @@ local function playLockerPeek(payload: any)
 			vents.Visible = true
 			vents.BackgroundTransparency = 0.85
 			TweenService:Create(vents, TweenInfo.new(0.45, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
-				BackgroundTransparency = if isReduced() then 0.55 else 0.35,
+				BackgroundTransparency = if isReduced() then 0.52 else 0.28,
 			}):Play()
+
+			if lockerEyesFrame then
+				lockerEyesFrame.Visible = true
+				for _, eye in ipairs(lockerEyesFrame:GetChildren()) do
+					if eye:IsA("Frame") then
+						eye.BackgroundTransparency = 1
+						task.delay(0.65, function()
+							if lockerPeekToken ~= tok then return end
+							TweenService:Create(eye, TweenInfo.new(0.55, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+								BackgroundTransparency = if isReduced() then 0.45 else 0.12,
+							}):Play()
+						end)
+					end
+				end
+			end
 
 			task.delay(dur, function()
 				if lockerPeekToken ~= tok then return end
-				local tw = TweenService:Create(vents, TweenInfo.new(0.5, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+				if lockerEyesFrame then
+					for _, eye in ipairs(lockerEyesFrame:GetChildren()) do
+						if eye:IsA("Frame") then
+							TweenService:Create(eye, TweenInfo.new(0.45, Enum.EasingStyle.Sine, Enum.EasingDirection.In), {
+								BackgroundTransparency = 1,
+							}):Play()
+						end
+					end
+				end
+				local tw = TweenService:Create(vents, TweenInfo.new(0.55, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
 					BackgroundTransparency = 1,
 				})
 				tw:Play()
 				tw.Completed:Connect(function()
 					if lockerPeekToken == tok and vents.BackgroundTransparency >= 0.96 then
 						vents.Visible = false
+						if lockerEyesFrame then lockerEyesFrame.Visible = false end
 					end
 				end)
 			end)
 		end
 	end
-	triggerCameraShake(0.015, 0.8, 0)
+	triggerCameraShake(0.022, 1.1, 0)
+	playAftershockTail(0.32, false)
 end
 
--- === 3. LIGHTS-OUT CORRIDOR (CORE HALL) ===
+-- === 3. LIGHTS-OUT CORRIDOR (CORE HALL: breaker pop -> 0.7s silence -> two-jump closer face rush) ===
 local function playCoreHallLightsOut(payload: any)
-	AudioController.DuckAmbience(3.2, 0.12)
-	AudioController.PlayOneShot("DampenerStabilized", 0.65, 0.70)
+	AudioController.DuckAmbience(3.8, 0.04)
+	AudioController.PlayOneShot("DampenerStabilized", 0.58, 0.72)
 
-	task.delay(0.95, function()
+	task.delay(0.75, function()
+		local reduced = isReduced()
 		local cam = workspace.CurrentCamera
 		local face = clonePreparedEchoFace()
 		if face and cam then
@@ -322,21 +536,34 @@ local function playCoreHallLightsOut(payload: any)
 			end
 			local lookFlat = Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z)
 			if lookFlat.Magnitude < 0.01 then lookFlat = Vector3.new(0, 0, 1) else lookFlat = lookFlat.Unit end
-			local pos = cam.CFrame.Position + lookFlat * 24 + Vector3.new(0, 0.4, 0)
-			face:PivotTo(CFrame.lookAt(pos, cam.CFrame.Position))
+			-- Step 1: appears far down the dark hall (24 studs)
+			local posFar = cam.CFrame.Position + lookFlat * 24 + Vector3.new(0, 0.4, 0)
+			face:PivotTo(CFrame.lookAt(posFar, cam.CFrame.Position))
 			face.Parent = workspace
+
+			-- Step 2: blinks suddenly closer (10 studs) right on the stinger!
+			task.delay(0.28, function()
+				local c2 = workspace.CurrentCamera
+				if face and face.Parent and c2 then
+					local posNear = c2.CFrame.Position + c2.CFrame.LookVector * 9.5 + Vector3.new(0, 0.2, 0)
+					face:PivotTo(CFrame.lookAt(posNear, c2.CFrame.Position))
+				end
+			end)
 		end
 
-		AudioController.PlayOneShot("JumpscareStinger", 0.92, if isReduced() then 0.48 else 0.72)
-		triggerCameraShake(0.042, 0.45, 9)
+		AudioController.PlayOneShot("CatastropheSting", 0.94, if reduced then 0.46 else 0.78)
+		AudioController.PlayKey("EchoScreech", 0.96, if reduced then 0.45 else 0.76)
+		AudioController.PlayOneShot("BassRumble", 0.72, if reduced then 0.40 else 0.72)
+		triggerCameraShake(0.056, 0.58, 12)
 		playScareStillSequence(
-			{ Config.ImageAssets.ScareEcho03, Config.ImageAssets.ScareEcho02 },
+			{ Config.ImageAssets.ScareEcho03, Config.ImageAssets.ScareEcho02, Config.ImageAssets.ScareEcho04 },
 			tostring(payload.text or "POWER FAILURE // CORRIDOR"),
-			0.18,
-			0.30
+			0.15,
+			0.26
 		)
+		playAftershockTail(0.40, true)
 
-		task.delay(0.65, function()
+		task.delay(0.75, function()
 			if face and face.Parent then
 				face:Destroy()
 			end
@@ -344,62 +571,180 @@ local function playCoreHallLightsOut(payload: any)
 	end)
 end
 
--- === 5. CAPTURE SCARE (4-frame Echo still flash layered with 0.6s 3D EchoFace rush) ===
-local function playCaptureScare(payload: any)
-	AudioController.DuckAmbience(2.0, 0.08)
-	AudioController.PlayKey("EchoCaptureRoar", 1.0, if isReduced() then 0.55 else 0.85)
+-- === 4. MIMIC REVEAL SCARE (doppelganger lunge -> distorted face rush + layered screech + tinnitus) ===
+local function playMimicRevealScare(payload: any)
+	local reduced = isReduced()
+	AudioController.DuckAmbience(3.0, 0.04)
 
-	if captureFaceModel and captureFaceModel.Parent then
-		captureFaceModel:Destroy()
-	end
-	local face = clonePreparedEchoFace()
-	if face then
-		captureFaceModel = face
-		captureProgress = 0
-		captureDuration = 0.6
-		face.Parent = workspace
-		ensureCameraLoop()
-	end
+	-- Brief 0.16s silence vacuum then violent hit
+	task.delay(0.16, function()
+		AudioController.PlayKey("EchoScreech", 1.18, if reduced then 0.50 else 0.80)
+		AudioController.PlayOneShot("CatastropheSting", 1.08, if reduced then 0.45 else 0.78)
+		AudioController.PlayOneShot("StaticBurst", 1.24, if reduced then 0.36 else 0.68)
 
-	triggerCameraShake(0.07, 0.65, 14)
-	playScareStillSequence(
-		{
-			Config.ImageAssets.ScareEcho01,
-			Config.ImageAssets.ScareEcho02,
-			Config.ImageAssets.ScareEcho03,
-			Config.ImageAssets.ScareEcho04,
-		},
-		tostring(payload.text or "CAPTURED BY THE ECHO"),
-		0.14,
-		0.22
-	)
-
-	task.delay(0.6, function()
 		if captureFaceModel and captureFaceModel.Parent then
 			captureFaceModel:Destroy()
-			captureFaceModel = nil
 		end
-		if fxGui then
-			local veil = fxGui:FindFirstChild("TransitionVeil") :: Frame?
-			if veil then
-				veil.Visible = true
-				veil.BackgroundTransparency = 1
-				TweenService:Create(veil, TweenInfo.new(0.22, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
-					BackgroundTransparency = 0,
-				}):Play()
-				task.delay(0.45, function()
-					local fadeOut = TweenService:Create(veil, TweenInfo.new(0.55, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
-						BackgroundTransparency = 1,
-					})
-					fadeOut:Play()
-					fadeOut.Completed:Connect(function()
-						if veil.BackgroundTransparency >= 0.98 then
-							veil.Visible = false
-						end
-					end)
-				end)
+		local face = clonePreparedEchoFace()
+		if face then
+			captureFaceModel = face
+			captureProgress = 0
+			captureDuration = 0.52
+			face.Parent = workspace
+			ensureCameraLoop()
+		end
+
+		triggerCameraShake(0.072, 0.65, 16)
+		playScareStillSequence(
+			{
+				Config.ImageAssets.ScareMimic01,
+				Config.ImageAssets.ScareEcho04,
+				Config.ImageAssets.ScareMimic01,
+			},
+			tostring(payload.text or "IT WAS NEVER THEM"),
+			0.13,
+			0.20
+		)
+		playAftershockTail(0.50, true)
+
+		task.delay(0.55, function()
+			if captureFaceModel and captureFaceModel.Parent then
+				captureFaceModel:Destroy()
+				captureFaceModel = nil
 			end
+		end)
+	end)
+end
+
+-- === 5. CAPTURE SCARE (0.22s silence drop -> 4-frame chromatic CCTV blitz + 3D EchoFace rush + tinnitus) ===
+local function playCaptureScare(payload: any)
+	local reduced = isReduced()
+	AudioController.DuckAmbience(2.8, 0.04)
+
+	task.delay(0.22, function()
+		AudioController.PlayKey("EchoCaptureRoar", 1.0, if reduced then 0.55 else 0.82)
+		AudioController.PlayOneShot("CatastropheSting", 0.92, if reduced then 0.45 else 0.76)
+		AudioController.PlayOneShot("BassRumble", 0.72, if reduced then 0.45 else 0.76)
+
+		if captureFaceModel and captureFaceModel.Parent then
+			captureFaceModel:Destroy()
 		end
+		local face = clonePreparedEchoFace()
+		if face then
+			captureFaceModel = face
+			captureProgress = 0
+			captureDuration = 0.58
+			face.Parent = workspace
+			ensureCameraLoop()
+		end
+
+		triggerCameraShake(0.082, 0.70, 17)
+		playScareStillSequence(
+			{
+				Config.ImageAssets.ScareEcho01,
+				Config.ImageAssets.ScareEcho02,
+				Config.ImageAssets.ScareEcho03,
+				Config.ImageAssets.ScareEcho04,
+			},
+			tostring(payload.text or "CAPTURED BY THE ECHO"),
+			0.12,
+			0.20
+		)
+		playAftershockTail(0.55, true)
+
+		task.delay(0.6, function()
+			if captureFaceModel and captureFaceModel.Parent then
+				captureFaceModel:Destroy()
+				captureFaceModel = nil
+			end
+			if fxGui then
+				local veil = fxGui:FindFirstChild("TransitionVeil") :: Frame?
+				if veil then
+					veil.Visible = true
+					veil.BackgroundTransparency = 1
+					TweenService:Create(veil, TweenInfo.new(0.22, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+						BackgroundTransparency = 0,
+					}):Play()
+					task.delay(0.45, function()
+						local fadeOut = TweenService:Create(veil, TweenInfo.new(0.55, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+							BackgroundTransparency = 1,
+						})
+						fadeOut:Play()
+						fadeOut.Completed:Connect(function()
+							if veil.BackgroundTransparency >= 0.98 then
+								veil.Visible = false
+							end
+						end)
+					end)
+				end
+			end
+		end)
+	end)
+end
+
+-- === 7. NEW SCARE: CORRIDOR BLACKOUT + BREATH BEHIND ===
+local function playCorridorBlackoutBreath(payload: any)
+	local reduced = isReduced()
+	-- Lights are dying one by one toward the player on the server; plunge into near-silence first
+	AudioController.DuckAmbience(3.6, 0.04)
+	AudioController.PlayOneShot("BassRumble", 0.60, 0.45)
+	AudioController.PlayKey("BreakerSnapCascade", 1.0, 0.85)
+
+	task.delay(0.95, function()
+		local cam = workspace.CurrentCamera
+		local behindPos = if cam
+			then (cam.CFrame.Position - cam.CFrame.LookVector * 2.4)
+			else (if typeof(payload.originPos) == "Vector3" then payload.originPos else Vector3.zero)
+
+		AudioController.PlayKey3D("BreathRightBehindNeck", behindPos, 28, 0.95)
+		AudioController.PlayKey3D("EchoClicks", behindPos, 35, 0.78, 0.92)
+
+		task.delay(0.55, function()
+			AudioController.PlayOneShot("StaticBurst", 1.15, if reduced then 0.35 else 0.62)
+			AudioController.PlayOneShot("CatastropheSting", 1.12, if reduced then 0.38 else 0.64)
+			triggerCameraShake(0.046, 0.42, 10)
+			playScareStillSequence(
+				{ Config.ImageAssets.ScareEcho02, Config.ImageAssets.ScareEcho04 },
+				tostring(payload.text or "SOMETHING IS RIGHT BEHIND YOU"),
+				0.13,
+				0.34
+			)
+			playAftershockTail(0.38, true)
+		end)
+	end)
+end
+
+-- === 8. NEW SCARE: HUD GLITCH + ECHOED FOOTSTEPS BEHIND YOU ===
+local function playHudGlitchEcho(payload: any)
+	local dur = math.clamp(tonumber(payload.duration) or 3.4, 2.0, 5.0)
+	local fakeText = tostring(payload.text or "WARNING: 1 OPERATOR BEHIND YOU (2m)")
+	local reduced = isReduced()
+
+	AudioController.DuckAmbience(dur, 0.14)
+	AudioController.PlayOneShot("StaticBurst", 1.28, if reduced then 0.38 else 0.58)
+	if onHudGlitchCb then
+		onHudGlitchCb(dur, fakeText)
+	end
+
+	-- 3 accelerating footsteps directly behind the player's back, stopping right at their collar
+	local stepDists = { 10.0, 5.5, 2.0 }
+	for i, distBehind in ipairs(stepDists) do
+		task.delay(0.35 + (i - 1) * 0.42, function()
+			local cam = workspace.CurrentCamera
+			if not cam then return end
+			local pos = cam.CFrame.Position - cam.CFrame.LookVector * distBehind + Vector3.new(0, -1.5, 0)
+			AudioController.Play3D("FootstepConcrete", pos, 32, 0.55 + i * 0.10, 0.96 + i * 0.05)
+		end)
+	end
+
+	task.delay(1.65, function()
+		local cam = workspace.CurrentCamera
+		if cam then
+			local earPos = cam.CFrame.Position - cam.CFrame.LookVector * 1.6 + cam.CFrame.RightVector * 0.8
+			AudioController.PlayKey3D("MimicWhisperHelp", earPos, 28, 0.70, 0.84)
+		end
+		triggerCameraShake(0.024, 0.32, 5)
+		playAftershockTail(0.30, false)
 	end)
 end
 
@@ -447,20 +792,31 @@ function JumpscareController.PlayScare(payload: any)
 		playLockerPeek(payload)
 	elseif id == "CoreHallLightsOut" then
 		playCoreHallLightsOut(payload)
+	elseif id == "Mimic" then
+		playMimicRevealScare(payload)
 	elseif id == "EchoCapture" then
 		playCaptureScare(payload)
 	elseif id == "Phantom" then
 		playPhantomScare(payload)
+	elseif id == "CorridorBlackoutBreath" then
+		playCorridorBlackoutBreath(payload)
+	elseif id == "HallwaySilhouette" then
+		if typeof(payload.originPos) == "Vector3" then
+			JumpscareController.SpawnMimic(payload.originPos, nil)
+		end
+	elseif id == "HudGlitchEcho" then
+		playHudGlitchEcho(payload)
 	else
-		AudioController.DuckAmbience(1.4, 0.2)
+		AudioController.DuckAmbience(1.8, 0.08)
 		AudioController.PlayOneShot("JumpscareStinger", 1.0, if isReduced() then 0.48 else 0.74)
-		triggerCameraShake(0.04, 0.4, 8)
+		triggerCameraShake(0.045, 0.45, 9)
 		playScareStillSequence(
 			{ Config.ImageAssets.ScareEcho01, Config.ImageAssets.ScareEcho04 },
 			tostring(payload.text or "SIGNAL ANOMALY"),
-			0.18,
+			0.16,
 			0.25
 		)
+		playAftershockTail(0.32, false)
 	end
 end
 
@@ -494,6 +850,12 @@ local function buildFacelessR15Dummy(pos: Vector3, lookAtPos: Vector3): Model
 	addPart("UpperTorso", Vector3.new(2.0, 1.4, 1.1), Vector3.new(0, 0.7, 0))
 	local head = addPart("Head", Vector3.new(1.25, 1.25, 1.25), Vector3.new(0, 2.05, 0))
 	head.Shape = Enum.PartType.Ball
+	-- Faint distant pale pinpoint eyes on hallway apparition
+	for _, ex in ipairs({ -0.22, 0.22 }) do
+		local eye = addPart("SilhouetteEye", Vector3.new(0.14, 0.08, 0.08), Vector3.new(ex, 2.15, -0.58))
+		eye.Color = Color3.fromRGB(205, 240, 250)
+		eye.Material = Enum.Material.Neon
+	end
 	addPart("LeftUpperArm", Vector3.new(0.85, 1.15, 0.85), Vector3.new(-1.45, 0.8, 0))
 	addPart("LeftLowerArm", Vector3.new(0.75, 1.1, 0.75), Vector3.new(-1.48, -0.3, 0))
 	addPart("RightUpperArm", Vector3.new(0.85, 1.15, 0.85), Vector3.new(1.45, 0.8, 0))
@@ -552,15 +914,46 @@ function JumpscareController.SpawnMimic(mimicPos: Vector3, onDispelled: (() -> (
 				litSec = math.max(0, litSec - dt * 0.5)
 			end
 
-			if litSec >= Config.MimicDispelHoldSec then
-				AudioController.PlayOneShot("StaticBurst", 1.25, 0.65)
-				triggerCameraShake(0.025, 0.25, 4)
+			local distNow = if (c and dummy.PrimaryPart) then (dummy.PrimaryPart.Position - c.CFrame.Position).Magnitude else 999
+			if litSec >= 0.22 or distNow <= 13.5 then
+				-- Violent vanish when lit by flashlight or approached
+				if dummy.PrimaryPart then
+					local smokeHost = Instance.new("Part")
+					smokeHost.Name = "RZ_SilhouetteVanish"
+					smokeHost.Anchored = true
+					smokeHost.CanCollide = false
+					smokeHost.CanQuery = false
+					smokeHost.CanTouch = false
+					smokeHost.Transparency = 1
+					smokeHost.Size = Vector3.new(1, 1, 1)
+					smokeHost.Position = dummy.PrimaryPart.Position + Vector3.new(0, 1, 0)
+					smokeHost.Parent = workspace
+
+					local pe = Instance.new("ParticleEmitter")
+					pe.Color = ColorSequence.new(Color3.fromRGB(14, 18, 22), Config.Colors.CyanZero)
+					pe.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1.6), NumberSequenceKeypoint.new(1, 0) })
+					pe.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.15), NumberSequenceKeypoint.new(1, 1) })
+					pe.Lifetime = NumberRange.new(0.35, 0.75)
+					pe.Speed = NumberRange.new(3, 9)
+					pe.SpreadAngle = Vector2.new(60, 60)
+					pe.Rate = 0
+					pe.Parent = smokeHost
+					pe:Emit(32)
+					task.delay(1.0, function()
+						if smokeHost.Parent then smokeHost:Destroy() end
+					end)
+				end
+
+				AudioController.PlayOneShot("StaticBurst", 1.30, 0.68)
+				AudioController.Play3D("FootstepConcrete", mimicPos, 45, 0.62, 0.90)
+				triggerCameraShake(0.032, 0.28, 6)
 				playScareStillSequence(
-					{ Config.ImageAssets.ScareMimic01 },
-					"MIMIC SIGNAL DISSOLVED",
-					0.24,
+					{ Config.ImageAssets.ScareEcho03 },
+					"HALLWAY SIGNAL VANISHED",
+					0.16,
 					0.36
 				)
+				playAftershockTail(0.26, false)
 				JumpscareController.ClearMimic()
 				if onDispelled then onDispelled() end
 				return
@@ -661,6 +1054,7 @@ end
 function JumpscareController.Init()
 	local playerGui = localPlayer:WaitForChild("PlayerGui")
 	fxGui = playerGui:WaitForChild("OverlayFxGui", 10) :: ScreenGui?
+	ensureDistortionLayers()
 
 	-- Preload all jumpscare stills in the background so zero frames flash blank
 	task.spawn(function()

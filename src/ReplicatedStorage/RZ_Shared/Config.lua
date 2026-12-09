@@ -47,22 +47,22 @@ Config.LiftBriefingSubtitles = {
 	{
 		t = 8.0,
 		dur = 4.3,
-		text = "[OPERATOR] Team, the main transmitter is locked on an anomalous frequency, zero point zero hertz.",
+		text = "[OPERATOR] Team, the sub-level transmitter locked on zero point zero hertz. Test Group Alpha stopped answering at 03:12.",
 	},
 	{
 		t = 12.5,
 		dur = 4.2,
-		text = "[OPERATOR] Stabilize the three Acoustic Dampeners below before the system locks down completely.",
+		text = "[OPERATOR] Stabilize all three Acoustic Dampeners before the bulkhead seals you inside with whatever is down there.",
 	},
 	{
 		t = 16.9,
 		dur = 2.4,
-		text = "[OPERATOR] Remember protocol: keep your voices low...",
+		text = "[OPERATOR] Keep your voices down. If you hear one of your own calling from the dark, do not answer...",
 	},
 	{
 		t = 19.3,
 		dur = 2.6,
-		text = "[RADIO STATIC] ...0.0 Hz carrier override... signal lost.",
+		text = "[RADIO STATIC] ...0.0 Hz carrier override... extra biosignature detected in Sector 0... signal lost.",
 	},
 }
 
@@ -138,10 +138,19 @@ Config.EchoRepathInterval = 0.45
 Config.LockerPeekTriggerDistance = 24
 Config.LockerPeekEarlyExitWindow = 4.0
 Config.LockerPeekChaseDistance = 15
-Config.MimicIntervalMin = 18
-Config.MimicIntervalMax = 34
+-- PLAYTEST: Mimic reveal scares without taking a life. Set true only when the owner says publish.
+Config.MimicAttackEnabled = false
+Config.MimicIntervalMin = 22
+Config.MimicIntervalMax = 38
 Config.MimicAloneDistance = 40
 Config.MimicDispelHoldSec = 0.5
+Config.MimicRecordInterval = 0.10
+Config.MimicRecordMaxSamples = 120
+Config.MimicRevealCloseDist = 8.5
+Config.MimicRevealStareDist = 28.0
+Config.MimicRevealStareHoldSec = 2.4
+Config.MimicMaxLifetime = 55.0
+Config.MimicTunerDistortRadius = 32.0
 Config.ResonatorRadius = 22
 
 -- Objectives (Sprint 4 Redesign)
@@ -188,7 +197,11 @@ Config.BlastDoorInteractMaxDist = 20
 Config.AudioLogsTotal = 3
 
 -- Jumpscare & Phantom Scare
-Config.JumpscareCooldown = 45.0
+Config.JumpscareCooldown = 60.0
+Config.JumpscareCooldownMin = 60.0
+Config.JumpscareCooldownMax = 90.0
+Config.AmbientScareIntervalMin = 28.0
+Config.AmbientScareIntervalMax = 48.0
 Config.PhantomScareVictimCooldown = 90.0
 Config.PhantomScareMaxPerRound = 3
 Config.PhantomScareSenderCooldown = 3.0
@@ -235,18 +248,18 @@ end
 Config.Acts = {
 	[1] = {
 		title = "RESONANCE ZERO // ACT I: THE QUIET HUM",
-		subtitle = "Tune and stabilize all 3 Acoustic Dampeners. Watch your noise.",
-		radio = "[NARRATOR] 0.0 Hz carrier detected. Tune each Acoustic Dampener to match its target waveform. Wrong locks draw The Echo.",
+		subtitle = "Tune and stabilize all 3 Acoustic Dampeners. Something is listening in the walls.",
+		radio = "[NARRATOR] 0.0 Hz carrier detected. Tune each Acoustic Dampener to match its target waveform. Stay in the light and keep your noise down.",
 	},
 	[2] = {
 		title = "ACT II // SIGNAL ROUTING",
-		subtitle = "Main corridor collapsed. Read bypass patterns and unlock both Soundproof Relays.",
-		radio = "[NARRATOR] Central South collapsed. Read each Bypass Pattern Panel and input the 4-tone route on its opposite Relay Console. Beware Mimic interference.",
+		subtitle = "South hall collapsed. It has learned your faces. Unlock both Soundproof Relays.",
+		radio = "[NARRATOR] Central South collapsed. Read each Bypass Pattern Panel and input the 4-tone route on its opposite Relay Console. Count your squad; it is wearing one of you.",
 	},
 	[3] = {
 		title = "ACT III // ZERO POINT",
-		subtitle = "Synchronize all 3 Core Phase Consoles, seal blast doors to stall The Echo, and evacuate.",
-		radio = "[NARRATOR] Core overload. Evacuation lock in 240 seconds. Align all 3 Phase Consoles before their hold windows decay, then reach the East Airlock.",
+		subtitle = "Core containment failing. Synchronize all 3 Phase Consoles, seal blast doors, and run.",
+		radio = "[NARRATOR] Containment breach. Evacuation lock in 240 seconds. Align all 3 Phase Consoles before their hold windows decay, then reach the East Airlock. Do not look back.",
 	},
 }
 
@@ -303,6 +316,17 @@ Config.AudioAssets = {
 	TunerPing = "rbxassetid://3027984748",
 	FlashlightClick = "rbxassetid://9120093264",
 	PhantomVoice = "rbxassetid://9113586882",
+	-- Horror Atmosphere & Jumpscares v2 (verified Creator Store: ProSoundEffects / APMOfficial)
+	HorrorAirDrone = "rbxassetid://9043358771",
+	WaterDrips = "rbxassetid://9120526794",
+	FluorescentBuzz = "rbxassetid://9112823813",
+	TransformerHum = "rbxassetid://9112889082",
+	MetalGroan = "rbxassetid://9126147789",
+	MetalDrag = "rbxassetid://9114060961",
+	PipeClang = "rbxassetid://9118600231",
+	HollowBoom = "rbxassetid://9116506527",
+	CatastropheSting = "rbxassetid://9048212787",
+	EerieStrings = "rbxassetid://9117323529",
 }
 
 -- Maps every ReplicatedStorage.RZ_Shared.AudioIds key to its fallback + SoundGroup mix profile
@@ -320,6 +344,13 @@ Config.AudioKeyProfiles = {
 	EchoClicks = { fallback = "EchoGroan2", group = "SFX", volume = 0.66, pitch = 1.12, looped = false },
 	EchoCaptureRoar = { fallback = "JumpscareStinger", group = "SFX", volume = 0.78, pitch = 0.95, looped = false },
 	MimicWhisperHelp = { fallback = "PhantomVoice", group = "Voice", volume = 0.74, pitch = 0.94, looped = false },
+	MimicLureComeHere = { fallback = "PhantomVoice", group = "Voice", volume = 0.72, pitch = 1.0, looped = false },
+	MimicLureWaitForMe = { fallback = "PhantomVoice", group = "Voice", volume = 0.72, pitch = 1.0, looped = false },
+	MimicRevealSnarl = { fallback = "JumpscareStinger", group = "SFX", volume = 0.80, pitch = 1.0, looped = false },
+	TinnitusRingTail = { fallback = "ResonanceWhine", group = "SFX", volume = 0.50, pitch = 1.0, looped = false },
+	BreakerSnapCascade = { fallback = "StaticBurst", group = "SFX", volume = 0.78, pitch = 1.0, looped = false },
+	BreathRightBehindNeck = { fallback = "HeavyBreathing", group = "SFX", volume = 0.80, pitch = 1.0, looped = false },
+	LiftArrivalAlert = { fallback = "RadioStatic", group = "Voice", volume = 0.74, pitch = 1.0, looped = false },
 	TuneLock = { fallback = "DampenerStabilized", group = "SFX", volume = 0.72, pitch = 1.05, looped = false },
 	TuneFailSpike = { fallback = "UiError", group = "SFX", volume = 0.76, pitch = 0.78, looped = false },
 	LureBeepLoop = { fallback = "TunerPing", group = "SFX", volume = 0.68, pitch = 0.96, looped = true },

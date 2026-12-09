@@ -22,10 +22,17 @@ local isOn = false
 local battery = Config.FlashlightMaxBattery
 local reduceFlashing = false
 local flickerTimer = 0
+local fearStress = 0
+local entityStress = 0
 local onChangedCb: ((boolean, number) -> ())? = nil
 
 function FlashlightController.SetReduceFlashing(val: boolean)
 	reduceFlashing = val
+end
+
+function FlashlightController.SetFearAndEntityStress(fear: number, entityClose: number)
+	fearStress = math.clamp(fear, 0, 1)
+	entityStress = math.clamp(entityClose, 0, 1)
 end
 
 function FlashlightController.SetCallback(cb: (boolean, number) -> ())
@@ -62,8 +69,11 @@ function FlashlightController.Toggle()
 	end
 end
 
--- Local-only soft spill light so nearby walls/floor read clearly while the beam is on (not replicated)
+-- Local-only soft spill light + volumetric floating dust motes in the flashlight beam (not replicated)
 local fillLight: PointLight? = nil
+local dustAttachment: Attachment? = nil
+local dustEmitter: ParticleEmitter? = nil
+
 local function updateFillLight(spot: SpotLight?, on: boolean)
 	local char = localPlayer.Character
 	local head = if char then char:FindFirstChild("Head") else nil
@@ -87,6 +97,53 @@ local function updateFillLight(spot: SpotLight?, on: boolean)
 	fl.Enabled = on and spot ~= nil
 	if spot then
 		fl.Color = spot.Color
+	end
+
+	-- Volumetric underground dust motes lit by the flashlight cone
+	if not (dustAttachment and dustAttachment.Parent == head) then
+		local exAtt = head:FindFirstChild("RZ_FlashlightDustAtt")
+		if exAtt and exAtt:IsA("Attachment") then
+			dustAttachment = exAtt
+			dustEmitter = exAtt:FindFirstChildOfClass("ParticleEmitter")
+		else
+			local att = Instance.new("Attachment")
+			att.Name = "RZ_FlashlightDustAtt"
+			att.Position = Vector3.new(0, -0.1, -6.0)
+			att.Parent = head
+
+			local pe = Instance.new("ParticleEmitter")
+			pe.Name = "RZ_FlashlightDust"
+			pe.Color = ColorSequence.new(Color3.fromRGB(215, 228, 232))
+			pe.Size = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 0.04),
+				NumberSequenceKeypoint.new(0.5, 0.08),
+				NumberSequenceKeypoint.new(1, 0.02),
+			})
+			pe.Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 1),
+				NumberSequenceKeypoint.new(0.25, 0.62),
+				NumberSequenceKeypoint.new(0.75, 0.68),
+				NumberSequenceKeypoint.new(1, 1),
+			})
+			pe.Lifetime = NumberRange.new(1.8, 3.4)
+			pe.Rate = 11
+			pe.Speed = NumberRange.new(0.15, 0.55)
+			pe.SpreadAngle = Vector2.new(180, 180)
+			pe.LightInfluence = 0.85
+			pe.LightEmission = 0.15
+			pe.Enabled = false
+			pe.Parent = att
+
+			dustAttachment = att
+			dustEmitter = pe
+		end
+	end
+	if dustEmitter then
+		local inPlayable = (localPlayer:GetAttribute("InMatch") == true)
+		dustEmitter.Enabled = on and spot ~= nil and inPlayable
+		if spot then
+			dustEmitter.Color = ColorSequence.new(spot.Color)
+		end
 	end
 end
 
@@ -138,14 +195,30 @@ function FlashlightController.Init()
 			local spot = findActiveSpotLight(localPlayer.Character)
 			updateFillLight(spot, isOn)
 			if spot and isOn then
+				local stress = math.max(entityStress, if fearStress > 0.52 then (fearStress - 0.52) / 0.48 else 0)
 				if battery < Config.FlashlightFlickerThreshold then
 					if reduceFlashing then
-						spot.Brightness = Config.FlashlightBrightness * math.clamp(battery / Config.FlashlightFlickerThreshold, 0.25, 1)
+						spot.Brightness = Config.FlashlightBrightness * math.clamp(battery / Config.FlashlightFlickerThreshold, 0.35, 1)
 					else
 						flickerTimer += dt
 						if flickerTimer >= 0.3 then
 							flickerTimer = 0
 							spot.Brightness = if math.random() < 0.35 then Config.FlashlightBrightness * 0.2 else Config.FlashlightBrightness * 0.85
+						end
+					end
+				elseif stress > 0.15 then
+					if reduceFlashing then
+						-- Smooth, flash-free dim under ReduceFlashing
+						spot.Brightness = Config.FlashlightBrightness * math.clamp(1 - stress * 0.28, 0.65, 1)
+					else
+						flickerTimer += dt
+						local cadence = math.clamp(0.45 - stress * 0.25, 0.16, 0.45)
+						if flickerTimer >= cadence then
+							flickerTimer = 0
+							local chance = math.clamp(0.14 + stress * 0.36, 0.14, 0.50)
+							spot.Brightness = if math.random() < chance
+								then Config.FlashlightBrightness * (0.22 + (1 - stress) * 0.35)
+								else Config.FlashlightBrightness
 						end
 					end
 				else

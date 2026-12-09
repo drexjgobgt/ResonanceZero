@@ -47,8 +47,10 @@ local ambienceDuckMult = 1.0
 local duckToken = 0
 local loopingInstances: { [string]: Sound } = {}
 local activeZone = "Menu"
+local activeAreaKey = ""
 local lowStaminaActive = false
 local chaseIntensityState = 0
+local fearLevelState = 0
 local descentCreakToken = 0
 local klaxonToken = 0
 
@@ -525,14 +527,73 @@ local function applyZoneAcoustics(zone: string)
 	end
 end
 
+-- Per-room acoustic reverb/EQ zone presets (Hallway / Cavern / StoneRoom)
+function AudioController.SetRoomAcoustics(areaKey: string)
+	if activeZone ~= "Map" and activeZone ~= "Act3" then return end
+	local sfxGrp = busGroups.SFX
+	local rev = if sfxGrp then sfxGrp:FindFirstChild("ZoneReverb") else nil
+	if areaKey == "Area_Engine" or areaKey == "Area_Core" then
+		SoundService.AmbientReverb = Enum.ReverbType.Hangar
+		if rev and rev:IsA("ReverbSoundEffect") then
+			rev.Enabled = true
+			rev.DecayTime = 2.55
+			rev.WetLevel = -7.5
+		end
+	elseif areaKey == "Area_Hub" then
+		SoundService.AmbientReverb = Enum.ReverbType.Hallway
+		if rev and rev:IsA("ReverbSoundEffect") then
+			rev.Enabled = true
+			rev.DecayTime = 1.35
+			rev.WetLevel = -10.5
+		end
+	else
+		SoundService.AmbientReverb = Enum.ReverbType.StoneRoom
+		if rev and rev:IsA("ReverbSoundEffect") then
+			rev.Enabled = true
+			rev.DecayTime = 1.80
+			rev.WetLevel = -10.0
+		end
+	end
+end
+
+-- Layered per-area horror ambience bed (stacks subtly over LowHum)
+function AudioController.SetAreaAmbience(areaKey: string)
+	if activeZone ~= "Map" and activeZone ~= "Act3" then
+		activeAreaKey = ""
+		AudioController.SetLoopActive("HorrorAirDrone", false)
+		AudioController.SetLoopActive("TransformerHum", false)
+		AudioController.SetLoopActive("WaterDrips", false)
+		return
+	end
+	if activeAreaKey == areaKey then return end
+	activeAreaKey = areaKey
+
+	AudioController.SetRoomAcoustics(areaKey)
+	AudioController.SetLoopActive("HorrorAirDrone", true, if areaKey == "Area_Core" then 0.95 else 0.72)
+	AudioController.SetLoopActive("TransformerHum", areaKey == "Area_Engine", 0.75)
+	AudioController.SetLoopActive("WaterDrips", areaKey == "Area_Sonar" or areaKey == "Area_Archive", 0.80)
+end
+
 local function updateBreathingState()
-	local active = (lowStaminaActive or chaseIntensityState > 0.45) and (activeZone == "Map" or activeZone == "Act3" or activeZone == "Lobby")
+	local active = (lowStaminaActive or chaseIntensityState > 0.45 or fearLevelState > 0.52) and (activeZone == "Map" or activeZone == "Act3" or activeZone == "Lobby")
 	if active then
-		local vol = if chaseIntensityState > 0.45 then math.clamp(chaseIntensityState, 0.35, 0.95) else 0.52
-		local pitch = if chaseIntensityState > 0.45 then 1.08 else 0.94
+		local drive = math.max(chaseIntensityState, fearLevelState)
+		local vol = if drive > 0.45 then math.clamp(drive * 0.88, 0.30, 0.88) else 0.48
+		local pitch = if drive > 0.55 then (0.98 + drive * 0.16) else 0.94
 		AudioController.SetLoopActive("HeavyBreathing", true, vol, pitch)
 	else
 		AudioController.SetLoopActive("HeavyBreathing", false)
+	end
+end
+
+function AudioController.SetFearAudio(fear: number)
+	local f = math.clamp(fear, 0, 1)
+	fearLevelState = f
+	updateBreathingState()
+	-- Drive fear heartbeat when Echo chase heartbeat is not actively overriding it
+	if Config.EchoChaseEnabled ~= true or chaseIntensityState <= 0.08 then
+		local hbDrive = if f > 0.32 then math.clamp((f - 0.32) / 0.68, 0, 1) else 0
+		AudioController.UpdateHeartbeat(hbDrive * 0.88, f > 0.82)
 	end
 end
 
@@ -550,7 +611,12 @@ function AudioController.SetZoneAmbience(zone: string)
 	klaxonToken += 1
 
 	if zone == "Menu" then
+		activeAreaKey = ""
+		fearLevelState = 0
 		AudioController.SetLoopActive("LowHum", true, 0.8)
+		AudioController.SetLoopActive("HorrorAirDrone", false)
+		AudioController.SetLoopActive("TransformerHum", false)
+		AudioController.SetLoopActive("WaterDrips", false)
 		AudioController.SetLoopActive("ResonanceWhine", false)
 		AudioController.SetLoopActive("AlarmLoop", false)
 		AudioController.SetKeyLoopActive("CoreAlarmLoop", false)
@@ -560,7 +626,12 @@ function AudioController.SetZoneAmbience(zone: string)
 		AudioController.SetLoopActive("HeavyBreathing", false)
 		AudioController.SetChaseDroneLevel(0)
 	elseif zone == "Lobby" then
+		activeAreaKey = ""
+		fearLevelState = 0
 		AudioController.SetLoopActive("LowHum", true, 0.35)
+		AudioController.SetLoopActive("HorrorAirDrone", false)
+		AudioController.SetLoopActive("TransformerHum", false)
+		AudioController.SetLoopActive("WaterDrips", false)
 		AudioController.SetLoopActive("ResonanceWhine", false)
 		AudioController.SetLoopActive("AlarmLoop", false)
 		AudioController.SetKeyLoopActive("CoreAlarmLoop", false)
@@ -570,19 +641,23 @@ function AudioController.SetZoneAmbience(zone: string)
 		AudioController.SetChaseDroneLevel(0)
 		updateBreathingState()
 	elseif zone == "Descending" then
+		activeAreaKey = ""
 		AudioController.SetLoopActive("LowHum", true, 0.65)
+		AudioController.SetLoopActive("HorrorAirDrone", true, 0.45)
 		AudioController.SetKeyLoopActive("CoreAlarmLoop", false)
 		AudioController.SetLoopActive("AlarmLoop", false)
 		-- Winch loop is started/stopped precisely by LiftSceneController
 	elseif zone == "Map" then
-		AudioController.SetLoopActive("LowHum", true, 0.95)
+		AudioController.SetLoopActive("LowHum", true, 0.88)
+		AudioController.SetLoopActive("HorrorAirDrone", true, 0.72)
 		AudioController.SetLoopActive("ElevatorDescent", false)
 		AudioController.SetKeyLoopActive("LiftWinchLoop", false)
 		AudioController.SetLoopActive("AlarmLoop", false)
 		AudioController.SetKeyLoopActive("CoreAlarmLoop", false)
 	elseif zone == "Act3" then
-		AudioController.SetLoopActive("LowHum", true, 1.0)
-		AudioController.SetKeyLoopActive("CoreAlarmLoop", true, 0.80)
+		AudioController.SetLoopActive("LowHum", true, 0.95)
+		AudioController.SetLoopActive("HorrorAirDrone", true, 0.95)
+		AudioController.SetKeyLoopActive("CoreAlarmLoop", true, 0.76)
 		local tok = klaxonToken
 		task.spawn(function()
 			while klaxonToken == tok do

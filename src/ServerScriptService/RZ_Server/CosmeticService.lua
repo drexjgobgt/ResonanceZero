@@ -278,6 +278,130 @@ function CosmeticService.ApplyAll(player: Player)
 	CosmeticService.ApplyHeadgear(player)
 end
 
+-- Copies a player's equipped cosmetic flashlight & headgear onto an NPC doppelganger (Mimic v2).
+-- When isMimic == true, shifts the beam tint slightly sickly green-pale and disables CastShadow as subtle tells.
+function CosmeticService.ApplyCosmeticsToModel(model: Model, sourcePlayer: Player, isMimic: boolean?)
+	if not (model and model.Parent and sourcePlayer and sourcePlayer.Parent == Players) then return end
+	local hum = model:FindFirstChildOfClass("Humanoid")
+	local hrp = model:FindFirstChild("HumanoidRootPart")
+	local hand = model:FindFirstChild("RightHand") or model:FindFirstChild("Right Arm")
+
+	local equipped = DataService.GetEquipped(sourcePlayer)
+
+	-- 1) Flashlight visual + SpotLight
+	local desiredFl = equipped.flashlight
+	local flSpec = flashlightCatalogById[desiredFl]
+	if not flSpec or not ownsCosmetic(sourcePlayer, flSpec) then
+		desiredFl = "FL_Standard"
+		flSpec = flashlightCatalogById[desiredFl]
+	end
+	local baseColor = if flSpec and flSpec.beamPreview then flSpec.beamPreview else Color3.fromRGB(232, 238, 245)
+	local tplFl = findFlashlightTemplate(desiredFl)
+	local isOn = sourcePlayer:GetAttribute("FlashlightOn") == true
+
+	if tplFl and hand and hand:IsA("BasePart") and hrp and hrp:IsA("BasePart") then
+		local clone = tplFl:Clone()
+		clone.Name = "RZ_EquippedFlashlight"
+		clone:SetAttribute("SkinId", desiredFl)
+		for _, d in ipairs(clone:GetDescendants()) do
+			if d:IsA("BasePart") then
+				d.Anchored = false
+				d.CanCollide = false
+				d.CanQuery = false
+				d.CanTouch = false
+				d.Massless = true
+				if isMimic then
+					d.CastShadow = false
+				end
+			end
+		end
+
+		local handle = clone.PrimaryPart or clone:FindFirstChild("Handle")
+		if handle and handle:IsA("BasePart") then
+			clone.PrimaryPart = handle
+			clone:PivotTo(CFrame.new(hand.Position + hrp.CFrame.LookVector * 0.3) * hrp.CFrame.Rotation)
+			local weld = Instance.new("WeldConstraint")
+			weld.Name = "RZ_GripWeld"
+			weld.Part0 = hand
+			weld.Part1 = handle
+			weld.Parent = handle
+
+			local beamColorAttr = clone:GetAttribute("BeamColor")
+			local beamColor = if typeof(beamColorAttr) == "Color3" then beamColorAttr else baseColor
+			if isMimic then
+				-- Subtle Mimic tell: beam tint is slightly sickly pale green-cyan and dimmer
+				beamColor = beamColor:Lerp(Color3.fromRGB(152, 236, 178), 0.44)
+			end
+
+			local lens = handle:FindFirstChild("Lens")
+			local lightParent: Instance = if (lens and lens:IsA("Attachment")) then lens else handle
+			local spot = Instance.new("SpotLight")
+			spot.Name = "RZ_Flashlight"
+			spot.Face = Enum.NormalId.Front
+			spot.Color = beamColor
+			spot.Brightness = if isMimic then Config.FlashlightBrightness * 0.82 else Config.FlashlightBrightness
+			spot.Range = Config.FlashlightRange
+			spot.Angle = Config.FlashlightAngle
+			spot.Shadows = not (isMimic == true)
+			spot.Enabled = isOn
+			spot.Parent = lightParent
+
+			clone.Parent = model
+		else
+			clone:Destroy()
+		end
+	end
+
+	-- 2) Headgear Accessory
+	local desiredHg = equipped.headgear
+	local hgSpec = headgearCatalogById[desiredHg]
+	if hum and hgSpec and desiredHg ~= "None" and ownsCosmetic(sourcePlayer, hgSpec) then
+		local hideOwn = DataService.GetHideAvatarHeadgear(sourcePlayer)
+		setAvatarHeadAccessoriesHidden(model, hideOwn)
+		local tplHg = findHeadgearTemplate(desiredHg)
+		if tplHg then
+			local clone = tplHg:Clone()
+			clone:SetAttribute("RZ_CosmeticHeadgear", true)
+			clone:SetAttribute("SkinId", desiredHg)
+			local handle = clone:FindFirstChild("Handle")
+			if handle and handle:IsA("BasePart") then
+				local relCFrames: { { part: BasePart, rel: CFrame } } = {}
+				for _, d in ipairs(clone:GetDescendants()) do
+					if d:IsA("BasePart") and d ~= handle then
+						table.insert(relCFrames, {
+							part = d,
+							rel = handle.CFrame:Inverse() * d.CFrame,
+						})
+					end
+				end
+				for _, d in ipairs(clone:GetDescendants()) do
+					if d:IsA("WeldConstraint") then
+						d:Destroy()
+					elseif d:IsA("BasePart") then
+						d.Anchored = false
+						d.CanCollide = false
+						d.CanQuery = false
+						d.CanTouch = false
+						d.Massless = true
+						if isMimic then
+							d.CastShadow = false
+						end
+					end
+				end
+				for _, entry in ipairs(relCFrames) do
+					local w = Instance.new("Weld")
+					w.Name = "RZ_HeadgearWeld"
+					w.Part0 = handle
+					w.Part1 = entry.part
+					w.C0 = entry.rel
+					w.Parent = handle
+				end
+			end
+			hum:AddAccessory(clone)
+		end
+	end
+end
+
 function CosmeticService.SetFlashlightEnabled(player: Player, enabled: boolean)
 	player:SetAttribute("FlashlightOn", enabled)
 	local char = player.Character

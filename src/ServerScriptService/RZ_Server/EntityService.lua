@@ -17,6 +17,7 @@ local LifeLostRemote = Remotes:WaitForChild("LifeLost", 10) :: RemoteEvent?
 local NoiseService = require(script.Parent:WaitForChild("NoiseService"))
 local HideService = require(script.Parent:WaitForChild("HideService"))
 local JumpscareService = require(script.Parent:WaitForChild("JumpscareService"))
+local MimicService = require(script.Parent:WaitForChild("MimicService"))
 
 local EntityService = {}
 
@@ -57,12 +58,14 @@ end
 
 function EntityService.SetAct(act: number)
 	currentAct = act
+	MimicService.SetAct(act)
 end
 
 function EntityService.UnregisterPlayer(player: Player)
 	lastLockerPeekTarget[player] = nil
 	capturingPlayers[player] = nil
 	invulnTokens[player] = nil
+	MimicService.UnregisterPlayer(player)
 end
 
 function EntityService.GetEchoDebugState(): (string, Vector3?)
@@ -404,6 +407,13 @@ local function capturePlayer(victim: Player): (boolean, string?)
 	end
 end
 
+function EntityService.CapturePlayerFromMimic(victim: Player): (boolean, string?)
+	if Config.MimicAttackEnabled ~= true then
+		return false, "MIMIC_ATTACK_DISABLED"
+	end
+	return capturePlayer(victim)
+end
+
 function EntityService.SimulateCaptureForTest(victim: Player): (boolean, string?)
 	if not RunService:IsStudio() then
 		return false, "NOT_STUDIO"
@@ -504,6 +514,7 @@ function EntityService.SpawnForMatch(mapFolder: Instance)
 	if echoRoot and echoHum then
 		configureEchoHumanoid(echoHum, echoRoot)
 	end
+	MimicService.SpawnForMatch(mapFolder)
 
 	-- Shared mover state written by brain loop, consumed by dedicated Heartbeat mover
 	local goalPos: Vector3? = nil
@@ -986,7 +997,6 @@ function EntityService.SpawnForMatch(mapFolder: Instance)
 	end)
 
 	task.spawn(function()
-		local nextMimicTime = os.clock() + math.random(Config.MimicIntervalMin, Config.MimicIntervalMax)
 		local lastResonatorBurst: { [Player]: number } = {}
 
 		while activeToken == token do
@@ -994,11 +1004,7 @@ function EntityService.SpawnForMatch(mapFolder: Instance)
 			if not echoRoot then continue end
 			local now = os.clock()
 			local playersList = Players:GetPlayers()
-
-			local doMimic = currentAct >= 2 and now >= nextMimicTime
-			if doMimic then
-				nextMimicTime = now + math.random(Config.MimicIntervalMin, Config.MimicIntervalMax)
-			end
+			local mimicWorldPos = MimicService.GetMimicPosition()
 
 			for _, player in ipairs(playersList) do
 				if player:GetAttribute("Alive") ~= true then continue end
@@ -1018,29 +1024,14 @@ function EntityService.SpawnForMatch(mapFolder: Instance)
 					NoiseService.AddBurst(player, Config.NoiseResonatorBurst, pRoot.Position)
 				end
 
-				local mimicPos: Vector3? = nil
-				if doMimic and player:GetAttribute("Hidden") ~= true then
-					local alone = true
-					for _, other in ipairs(playersList) do
-						if other ~= player and other:GetAttribute("Alive") == true then
-							local oRoot = getPlayerRoot(other)
-							if oRoot and (oRoot.Position - pRoot.Position).Magnitude <= Config.MimicAloneDistance then
-								alone = false
-								break
-							end
-						end
-					end
-					if alone then
-						mimicPos = computeSafeMimicPos(pRoot)
-					end
-				end
+				local mimicDist = if mimicWorldPos then math.floor((pRoot.Position - mimicWorldPos).Magnitude + 0.5) else 999
 
 				ChaseCueRemote:FireClient(player, {
 					state = echoState,
 					intensity = intensity,
 					distance = math.floor(dist + 0.5),
 					resonatorDistortion = distort,
-					mimicPos = mimicPos,
+					mimicDistance = mimicDist,
 				})
 			end
 		end
@@ -1049,6 +1040,7 @@ end
 
 function EntityService.Despawn()
 	activeToken += 1
+	MimicService.Despawn()
 	if moverConn then
 		moverConn:Disconnect()
 		moverConn = nil
@@ -1087,6 +1079,11 @@ function EntityService.Despawn()
 end
 
 function EntityService.Init()
+	MimicService.Init()
+	MimicService.SetAttackCallback(function(victim: Player)
+		EntityService.CapturePlayerFromMimic(victim)
+	end)
+
 	HideService.SetEchoSightCallback(function(player: Player)
 		return EntityService.CanSeePlayer(player)
 	end)

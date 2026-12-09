@@ -25,6 +25,14 @@ return {
 	CoreAlarmLoop = "rbxassetid://106603900851094",
 	BlastDoorSlam = "rbxassetid://103241874696258",
 	SoundproofDoorUnlock = "rbxassetid://131205720504373",
+	-- Horror sprint (Mimic v2 / jumpscares v2)
+	MimicRevealSnarl = "rbxassetid://81044650740541",
+	MimicLureComeHere = "rbxassetid://96980827596785",
+	MimicLureWaitForMe = "rbxassetid://92016477180159",
+	TinnitusRingTail = "rbxassetid://100819477053525",
+	BreakerSnapCascade = "rbxassetid://115546891867265",
+	BreathRightBehindNeck = "rbxassetid://93295002894471",
+	LiftArrivalAlert = "rbxassetid://74046007089239",
 	-- Narrator
 	NarratorAct1 = "rbxassetid://120469695359234",
 	NarratorAct2 = "rbxassetid://96074897528515",

@@ -28,6 +28,11 @@ SFX = [
     ("CoreAlarmLoop", "Industrial facility emergency alarm klaxon wailing in a large concrete chamber", 5, True),
     ("BlastDoorSlam", "Massive blast door slamming shut with a deep hydraulic boom and metallic reverb", 3, False),
     ("SoundproofDoorUnlock", "Heavy airtight door seal releasing with a pressurized hiss and a mechanical latch clunk", 2.5, False),
+    # Horror sprint (Mimic v2 / jumpscares v2)
+    ("MimicRevealSnarl", "Wet bone cracking neck twist layered with a distorted human voice morphing into a demonic shriek, horror creature reveal", 1.8, False),
+    ("TinnitusRingTail", "High pitched ear ringing tinnitus after an explosion, soft decay, muffled slow heartbeat underneath", 3, False),
+    ("BreakerSnapCascade", "Heavy industrial electrical relay snapping off followed by a glass light bulb popping, lights dying in a corridor", 1.5, False),
+    ("BreathRightBehindNeck", "Very close cold wet exhale right behind the listener's ear in dead silence, followed by a subtle click in the throat, binaural, creepy", 2, False),
 ]
 
 TTS = [
@@ -40,6 +45,9 @@ TTS = [
     ("NarratorAct1_raw", "JBFqnCBsd6RMkjVDRZzb", "Act one. The Quiet Hum.", 0.6, 0.3),
     ("NarratorAct2_raw", "JBFqnCBsd6RMkjVDRZzb", "Act two. Acoustic Distortion.", 0.6, 0.3),
     ("NarratorAct3_raw", "JBFqnCBsd6RMkjVDRZzb", "Act three. Zero Point.", 0.6, 0.3),
+    ("MimicLureComeHere_raw", "N2lVS1w4EtoT3dr4eOWO", "Hey... over here... I found the panel... come look.", 0.25, 0.5),
+    ("MimicLureWaitForMe_raw", "N2lVS1w4EtoT3dr4eOWO", "Wait! Don't leave me in the dark!", 0.3, 0.6),
+    ("LiftArrivalAlert_raw", "onwK4e9ZLuTAKqWW03F9", "Sub-level zero breach doors unsealed. Warning. Unidentified biosignature detected ahead.", 0.7, 0.1),
 ]
 
 def post(url, payload):
