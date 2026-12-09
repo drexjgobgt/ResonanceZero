@@ -1,0 +1,32 @@
+-- AudioIds: ElevenLabs-generated audio uploaded to Roblox (creator 7765872429).
+-- Empty string = caller falls back to Config.Sounds.
+return {
+	-- Lift opening
+	LiftDoorClank = "rbxassetid://81586001124560",
+	LiftWinchLoop = "rbxassetid://97749709598723",
+	RadioBriefing = "rbxassetid://110182537925392",
+	RadioStaticCut = "rbxassetid://131952750433359",
+	LiftJolt = "rbxassetid://79297826955972",
+	MetalScrapeOutside = "rbxassetid://110147686250170",
+	HeavyThudOutside = "rbxassetid://113699216763001",
+	LiftDoorCreak = "rbxassetid://135086488478414",
+	-- The Echo
+	EchoScreech = "rbxassetid://104548009172770",
+	EchoBreathLoop = "rbxassetid://86203713998424",
+	EchoClicks = "rbxassetid://131332881001364",
+	EchoCaptureRoar = "rbxassetid://77635353384975",
+	-- The Mimic
+	MimicWhisperHelp = "rbxassetid://87586676503874",
+	-- Objectives
+	TuneLock = "rbxassetid://120530126397339",
+	TuneFailSpike = "rbxassetid://101813037409915",
+	LureBeepLoop = "rbxassetid://122399807222602",
+	LureThrow = "rbxassetid://113514286896518",
+	CoreAlarmLoop = "rbxassetid://106603900851094",
+	BlastDoorSlam = "rbxassetid://103241874696258",
+	SoundproofDoorUnlock = "rbxassetid://131205720504373",
+	-- Narrator
+	NarratorAct1 = "rbxassetid://120469695359234",
+	NarratorAct2 = "rbxassetid://96074897528515",
+	NarratorAct3 = "rbxassetid://105012432653464",
+}

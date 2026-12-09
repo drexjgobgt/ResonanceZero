@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="256" height="256"><g fill="#FFFFFF" stroke="none">
+      <defs>
+        <mask id="cass">
+          <rect x="10" y="22" width="76" height="52" rx="5" fill="#FFFFFF"/>
+          <circle cx="31" cy="46" r="9" fill="#000000"/>
+          <circle cx="65" cy="46" r="9" fill="#000000"/>
+          <rect x="42" y="40" width="12" height="12" fill="#000000"/>
+          <polygon points="24,74 30,62 66,62 72,74" fill="#000000"/>
+        </mask>
+      </defs>
+      <rect x="10" y="22" width="76" height="52" rx="5" mask="url(#cass)"/>
+      <circle cx="31" cy="46" r="3.5"/>
+      <circle cx="65" cy="46" r="3.5"/>
+    </g></svg>

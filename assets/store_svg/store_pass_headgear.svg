@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" fill="#0B0C0D"/>
+  <circle cx="256" cy="256" r="228" fill="#121417" stroke="#E0A844" stroke-width="14"/>
+  <circle cx="256" cy="256" r="198" fill="none" stroke="#E6E1D3" stroke-width="4" stroke-opacity="0.45"/>
+  <g transform="translate(116, 80)">
+    <path d="M140,34 C76,34 38,80 38,142 L38,194 C38,244 82,278 140,278 C198,278 242,244 242,194 L242,142 C242,80 204,34 140,34 Z" fill="#E6E1D3"/>
+    <circle cx="96" cy="146" r="32" fill="#0B0C0D"/>
+    <circle cx="184" cy="146" r="32" fill="#0B0C0D"/>
+    <circle cx="96" cy="146" r="22" fill="#7FD6E8" fill-opacity="0.75"/>
+    <circle cx="184" cy="146" r="22" fill="#7FD6E8" fill-opacity="0.75"/>
+    <rect x="108" y="196" width="64" height="58" rx="14" fill="#0B0C0D"/>
+    <circle cx="62" cy="222" r="26" fill="#E0A844" stroke="#0B0C0D" stroke-width="8"/>
+    <circle cx="218" cy="222" r="26" fill="#E0A844" stroke="#0B0C0D" stroke-width="8"/>
+  </g>
+  <rect x="122" y="360" width="268" height="54" rx="6" fill="#0B0C0D" stroke="#E0A844" stroke-width="4"/>
+  <text x="256" y="397" text-anchor="middle" font-family="Impact, Arial Black, sans-serif" font-size="28" fill="#E6E1D3" letter-spacing="2">HEADGEAR PACK</text>
+</svg>

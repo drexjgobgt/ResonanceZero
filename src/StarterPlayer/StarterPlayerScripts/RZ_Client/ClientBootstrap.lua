@@ -1,0 +1,225 @@
+--!strict
+-- StarterPlayerScripts.RZ_Client.ClientBootstrap
+-- Single client entry point (Sprint 4): coordinates Menu, Lobby, Playable Lift Scene,
+-- Objective Challenges, Store/Loadout/PhantomScare, Responsive UIScale, Gameplay, Lighting, Audio,
+-- Jumpscares, Movement, Flashlight, Tuner, EchoClientController, and HUD.
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+
+local Shared = ReplicatedStorage:WaitForChild("RZ_Shared")
+
+local AudioController = require(script.Parent:WaitForChild("AudioController"))
+local LightingProfiles = require(script.Parent:WaitForChild("LightingProfiles"))
+local JumpscareController = require(script.Parent:WaitForChild("JumpscareController"))
+local MovementController = require(script.Parent:WaitForChild("MovementController"))
+local FlashlightController = require(script.Parent:WaitForChild("FlashlightController"))
+local ChallengeController = require(script.Parent:WaitForChild("ChallengeController"))
+local NoiseMeterController = require(script.Parent:WaitForChild("NoiseMeterController"))
+local LiftSceneController = require(script.Parent:WaitForChild("LiftSceneController"))
+local MenuController = require(script.Parent:WaitForChild("MenuController"))
+local HudController = require(script.Parent:WaitForChild("HudController"))
+local StoreController = require(script.Parent:WaitForChild("StoreController"))
+local EchoClientController = require(script.Parent:WaitForChild("EchoClientController"))
+local UiScaleController = require(script.Parent:WaitForChild("UiScaleController"))
+
+local localPlayer = Players.LocalPlayer
+
+AudioController.Init()
+LightingProfiles.Init()
+JumpscareController.Init()
+MovementController.Init()
+FlashlightController.Init()
+ChallengeController.Init()
+NoiseMeterController.Init()
+LiftSceneController.Init()
+HudController.Init()
+StoreController.Init()
+EchoClientController.Init()
+MenuController.Init()
+UiScaleController.Init()
+
+local function applyClientViewState()
+	local inMenu = localPlayer:GetAttribute("InMenu") == true
+	local matchState = tostring(Shared:GetAttribute("MatchState") or "Lobby")
+	local inMatch = localPlayer:GetAttribute("InMatch") == true
+
+	if inMenu then
+		ChallengeController.Close(false)
+		MenuController.SetActive(true)
+		HudController.SetMode("Menu")
+		MovementController.SetEnabled(false)
+		FlashlightController.SetActive(false)
+		AudioController.SetLockerMuffle(false)
+		EchoClientController.ResetEffects()
+		localPlayer.CameraMode = Enum.CameraMode.Classic
+		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+		return
+	end
+
+	MenuController.SetActive(false)
+
+	if matchState == "Ending" and localPlayer:GetAttribute("InEndingScreen") == true then
+		ChallengeController.Close(false)
+		StoreController.Close()
+		HudController.SetMode("Ending")
+		MovementController.SetEnabled(false)
+		FlashlightController.SetActive(false)
+		AudioController.SetLockerMuffle(false)
+		EchoClientController.ResetEffects()
+		LightingProfiles.Apply("Lobby", false)
+		AudioController.SetZoneAmbience("Lobby")
+		localPlayer.CameraMode = Enum.CameraMode.Classic
+		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+	elseif matchState == "Descending" and inMatch then
+		-- Playable 28-30s Opening Lift Scene: players can still move, look around, and use flashlight!
+		ChallengeController.Close(false)
+		StoreController.Close()
+		HudController.SetMode("Descending")
+		MovementController.SetEnabled(true)
+		FlashlightController.SetActive(true)
+		AudioController.SetLockerMuffle(false)
+		LightingProfiles.Apply("Map", false)
+		AudioController.SetZoneAmbience("Descending")
+		localPlayer.CameraMode = Enum.CameraMode.LockFirstPerson
+	elseif (matchState == "Act1" or matchState == "Act2" or matchState == "Act3") and inMatch then
+		HudController.SetMode("Gameplay")
+		MovementController.SetEnabled(not ChallengeController.IsOpen())
+		FlashlightController.SetActive(true)
+		if matchState == "Act3" then
+			LightingProfiles.Apply("Act3", false)
+			AudioController.SetZoneAmbience("Act3")
+		else
+			LightingProfiles.Apply("Map", false)
+			AudioController.SetZoneAmbience("Map")
+		end
+		if localPlayer:GetAttribute("Spectating") == true or ChallengeController.IsOpen() then
+			localPlayer.CameraMode = Enum.CameraMode.Classic
+			UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+		else
+			StoreController.Close()
+			localPlayer.CameraMode = Enum.CameraMode.LockFirstPerson
+		end
+	else
+		ChallengeController.Close(false)
+		HudController.SetMode("Lobby")
+		MovementController.SetEnabled(true)
+		FlashlightController.SetActive(true)
+		FlashlightController.ResetBattery()
+		AudioController.SetLockerMuffle(false)
+		EchoClientController.ResetEffects()
+		LightingProfiles.Apply("Lobby", false)
+		AudioController.SetZoneAmbience("Lobby")
+		localPlayer.CameraMode = Enum.CameraMode.Classic
+		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+	end
+end
+
+JumpscareController.SetPhantomCaptionCallback(function(msg: string)
+	HudController.ShowRadioCaption(msg, 7.0)
+end)
+
+LiftSceneController.SetCallbacks(
+	function(subtitle: string, dur: number)
+		HudController.ShowRadioCaption(subtitle, dur, true)
+	end,
+	function(dur: number)
+		NoiseMeterController.FlashNoiseTeaser(dur)
+	end
+)
+
+ChallengeController.SetCallbacks(
+	function(_opened: boolean)
+		applyClientViewState()
+	end,
+	function()
+		MovementController.TriggerNoiseLure()
+	end,
+	function(msg: string, dur: number)
+		HudController.ShowRadioCaption(msg, dur)
+	end
+)
+
+MenuController.SetCallbacks(
+	function(settings)
+		MovementController.SetReducedMotion(settings.ReduceFlashing)
+		FlashlightController.SetReduceFlashing(settings.ReduceFlashing)
+		NoiseMeterController.SetReduceFlashing(settings.ReduceFlashing)
+		HudController.SetReduceFlashing(settings.ReduceFlashing)
+		JumpscareController.SetReduceFlashing(settings.ReduceFlashing)
+		EchoClientController.SetReduceFlashing(settings.ReduceFlashing)
+		LiftSceneController.SetReduceFlashing(settings.ReduceFlashing)
+	end,
+	function()
+		StoreController.Close()
+		MenuController.SetActive(false)
+		HudController.SetMode("Lobby")
+	end,
+	function(title: string, transcript: string)
+		HudController.ShowTypewriterCaption(title, transcript, 8.5)
+	end,
+	function()
+		StoreController.Open("STORE")
+	end
+)
+
+MovementController.SetCallbacks(
+	function(staminaNorm: number)
+		HudController.UpdateStamina(staminaNorm)
+	end,
+	function(cooldownSec: number)
+		HudController.UpdateLureCooldown(cooldownSec)
+	end
+)
+
+FlashlightController.SetCallback(function(isOn: boolean, battery: number)
+	HudController.UpdateFlashlight(isOn, battery)
+end)
+
+HudController.SetCallbacks(
+	function()
+		StoreController.Close()
+		MenuController.SetActive(true)
+	end,
+	function(code: string, isPub: boolean, diff: string)
+		MenuController.SyncSquadInfo(code, isPub, diff)
+	end,
+	function(distort: number, proximity: number, distStuds: number)
+		NoiseMeterController.SetDistortion(distort, proximity, distStuds)
+		ChallengeController.SetEchoDistance(distStuds)
+	end,
+	function()
+		FlashlightController.Toggle()
+	end,
+	function()
+		NoiseMeterController.TriggerPing()
+	end,
+	function()
+		MovementController.TriggerNoiseLure()
+	end,
+	function(tab)
+		StoreController.Open(tab)
+	end
+)
+
+Shared:GetAttributeChangedSignal("MatchState"):Connect(applyClientViewState)
+localPlayer:GetAttributeChangedSignal("InMenu"):Connect(applyClientViewState)
+localPlayer:GetAttributeChangedSignal("InMatch"):Connect(applyClientViewState)
+localPlayer:GetAttributeChangedSignal("InEndingScreen"):Connect(applyClientViewState)
+localPlayer:GetAttributeChangedSignal("Spectating"):Connect(applyClientViewState)
+localPlayer:GetAttributeChangedSignal("Hidden"):Connect(function()
+	AudioController.SetLockerMuffle(localPlayer:GetAttribute("Hidden") == true)
+end)
+
+local lifeLostRemote = ReplicatedStorage:WaitForChild("RZ_Remotes"):WaitForChild("LifeLost", 10)
+if lifeLostRemote and lifeLostRemote:IsA("RemoteEvent") then
+	lifeLostRemote.OnClientEvent:Connect(function()
+		if ChallengeController.IsOpen() then
+			ChallengeController.Close(false)
+		end
+	end)
+end
+
+applyClientViewState()
+print("[Resonance Zero] ClientBootstrap (Sprint 4) initialized cleanly.")

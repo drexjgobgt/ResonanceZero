@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+        <rect width="512" height="512" fill="#0B0C0D"/>
+        <circle cx="256" cy="256" r="228" fill="#121417" stroke="#7FD6E8" stroke-width="14"/>
+        <circle cx="256" cy="256" r="198" fill="none" stroke="#C8372D" stroke-width="6" stroke-dasharray="18 10"/>
+        <g transform="translate(116, 86) scale(2.9)">
+          <path d="M48,10 C27,10 18,26 18,46 L18,84 L30,74 L40,84 L48,74 L56,84 L66,74 L78,84 L78,46 C78,26 69,10 48,10 Z" fill="#E6E1D3"/>
+          <circle cx="36" cy="42" r="7" fill="#0B0C0D"/>
+          <circle cx="60" cy="42" r="7" fill="#0B0C0D"/>
+          <circle cx="36" cy="42" r="3" fill="#7FD6E8"/>
+          <circle cx="60" cy="42" r="3" fill="#7FD6E8"/>
+          <ellipse cx="48" cy="59" rx="6" ry="8" fill="#C8372D"/>
+        </g>
+        <rect x="176" y="360" width="160" height="56" rx="6" fill="#0B0C0D" stroke="#7FD6E8" stroke-width="4"/>
+        <text x="256" y="401" text-anchor="middle" font-family="Impact, Arial Black, sans-serif" font-size="38" fill="#E6E1D3" letter-spacing="3">1 TOKEN</text>
+      </svg>

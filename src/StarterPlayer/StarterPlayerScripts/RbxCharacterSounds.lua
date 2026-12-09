@@ -1,0 +1,1 @@
+-- Disabled default character sounds: Resonance Zero plays custom 3D material/speed footsteps via AudioController.

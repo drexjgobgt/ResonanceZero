@@ -1,0 +1,581 @@
+--!strict
+-- ServerScriptService.RZ_Server.MatchService
+-- Orchestrates MatchState transitions: Lobby -> Countdown -> Descending (28.8s playable lift scene) -> Act1..3 -> Ending -> Lobby
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local ServerStorage = game:GetService("ServerStorage")
+local TweenService = game:GetService("TweenService")
+
+local Shared = ReplicatedStorage:WaitForChild("RZ_Shared")
+local Config = require(Shared:WaitForChild("Config"))
+local Remotes = ReplicatedStorage:WaitForChild("RZ_Remotes")
+local MatchEndRemote = Remotes:WaitForChild("MatchEnd") :: RemoteEvent
+local ChaseCueRemote = Remotes:WaitForChild("ChaseCue") :: RemoteEvent
+local LiftSequenceRemote = Remotes:WaitForChild("LiftSequence", 10) :: RemoteEvent?
+
+local NoiseService = require(script.Parent:WaitForChild("NoiseService"))
+local HideService = require(script.Parent:WaitForChild("HideService"))
+local JumpscareService = require(script.Parent:WaitForChild("JumpscareService"))
+local ObjectiveService = require(script.Parent:WaitForChild("ObjectiveService"))
+local EntityService = require(script.Parent:WaitForChild("EntityService"))
+local DataService = require(script.Parent:WaitForChild("DataService"))
+local PhantomScareService = require(script.Parent:WaitForChild("PhantomScareService"))
+
+local MatchService = {}
+
+local activeParticipants: { Player } = {}
+local matchStartTime = 0
+local matchToken = 0
+local onLobbyResetCb: (() -> ())? = nil
+local studioFastLift = false
+
+function MatchService.SetLobbyResetCallback(fn: () -> ())
+	onLobbyResetCb = fn
+end
+
+function MatchService.SetStudioFastLift(enabled: boolean)
+	if RunService:IsStudio() then
+		studioFastLift = enabled
+	end
+end
+
+function MatchService.GetState(): string
+	return tostring(Shared:GetAttribute("MatchState") or "Lobby")
+end
+
+function MatchService.GetParticipants(): { Player }
+	return activeParticipants
+end
+
+local function setState(newState: string, actNum: number?)
+	Shared:SetAttribute("MatchState", newState)
+	if actNum ~= nil then
+		Shared:SetAttribute("CurrentAct", actNum)
+	end
+end
+
+local function fireLiftEvent(participants: { Player }, payload: { [string]: any })
+	if not LiftSequenceRemote then
+		LiftSequenceRemote = Remotes:FindFirstChild("LiftSequence") :: RemoteEvent?
+	end
+	if not LiftSequenceRemote then return end
+	for _, p in ipairs(participants) do
+		if p.Parent == Players then
+			LiftSequenceRemote:FireClient(p, payload)
+		end
+	end
+end
+
+local function setLobbyElevatorDoors(closed: boolean, cutWhiteLight: boolean?)
+	local lobby = workspace:FindFirstChild("Lobby")
+	local cab = if lobby then lobby:FindFirstChild("RZ_PH_ElevatorCab") else nil
+	if not cab then return end
+
+	local leftDoor = cab:FindFirstChild("ElevatorDoorLeft")
+	local rightDoor = cab:FindFirstChild("ElevatorDoorRight")
+	local lampPart = cab:FindFirstChild("ElevatorLightPart")
+	local lampLight = if lampPart then lampPart:FindFirstChildOfClass("PointLight") else nil
+
+	local ti = TweenInfo.new(1.5, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut)
+	if leftDoor and leftDoor:IsA("BasePart") then
+		local targetX = if closed then -6 else -15
+		TweenService:Create(leftDoor, ti, { Position = Vector3.new(targetX, leftDoor.Position.Y, leftDoor.Position.Z) }):Play()
+	end
+	if rightDoor and rightDoor:IsA("BasePart") then
+		local targetX = if closed then 6 else 15
+		TweenService:Create(rightDoor, ti, { Position = Vector3.new(targetX, rightDoor.Position.Y, rightDoor.Position.Z) }):Play()
+	end
+	if lampPart and lampPart:IsA("BasePart") then
+		if cutWhiteLight then
+			lampPart.Color = Color3.fromRGB(28, 12, 12)
+		else
+			lampPart.Color = if closed then Config.Colors.DangerRed else Color3.fromRGB(120, 215, 235)
+		end
+	end
+	if lampLight then
+		if cutWhiteLight then
+			lampLight.Enabled = false
+		else
+			lampLight.Enabled = true
+			lampLight.Color = if closed then Config.Colors.DangerRed else Color3.fromRGB(120, 215, 235)
+		end
+	end
+end
+
+-- Creates runtime-only heavy steel doors across the Map LiftArrival south exit (Z=12)
+-- without modifying Edit-mode Map/MapTemplate geometry.
+local function createRuntimeArrivalDoors(mapFolder: Instance): (BasePart?, BasePart?)
+	local runtimeFolder = mapFolder:FindFirstChild("RZ_RuntimeInteractive")
+	if not runtimeFolder then
+		runtimeFolder = Instance.new("Folder")
+		runtimeFolder.Name = "RZ_RuntimeInteractive"
+		runtimeFolder.Parent = mapFolder
+	end
+	local existing = runtimeFolder:FindFirstChild("ArrivalLiftDoors")
+	if existing then existing:Destroy() end
+
+	local container = Instance.new("Model")
+	container.Name = "ArrivalLiftDoors"
+	container.Parent = runtimeFolder
+
+	local function makeLeaf(name: string, xPos: number): Part
+		local p = Instance.new("Part")
+		p.Name = name
+		p.Size = Vector3.new(6.1, 12.2, 1.0)
+		p.Position = Vector3.new(xPos, -293.8, 12.0)
+		p.Anchored = true
+		p.CanCollide = true
+		p.Material = Enum.Material.DiamondPlate
+		p.Color = Color3.fromRGB(48, 52, 56)
+		p.Parent = container
+		return p
+	end
+
+	local leftLeaf = makeLeaf("ArrivalDoorLeft", -3.05)
+	local rightLeaf = makeLeaf("ArrivalDoorRight", 3.05)
+	return leftLeaf, rightLeaf
+end
+
+-- Slowly grinds the arrival doors open with a jammed stutter before sliding wide open
+local function openRuntimeArrivalDoors(leftLeaf: BasePart?, rightLeaf: BasePart?, token: number, scale: number)
+	if not (leftLeaf and rightLeaf and leftLeaf.Parent and rightLeaf.Parent) then return end
+
+	-- Step 1: crack open slightly and jam
+	local tiCrack = TweenInfo.new(0.65 * scale, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	TweenService:Create(leftLeaf, tiCrack, { Position = Vector3.new(-4.3, leftLeaf.Position.Y, leftLeaf.Position.Z) }):Play()
+	TweenService:Create(rightLeaf, tiCrack, { Position = Vector3.new(4.3, rightLeaf.Position.Y, rightLeaf.Position.Z) }):Play()
+	task.wait(0.85 * scale)
+	if matchToken ~= token then return end
+
+	-- Step 2: small stutter twitch then grind wide open
+	local tiStutter = TweenInfo.new(0.22 * scale, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
+	TweenService:Create(leftLeaf, tiStutter, { Position = Vector3.new(-4.0, leftLeaf.Position.Y, leftLeaf.Position.Z) }):Play()
+	TweenService:Create(rightLeaf, tiStutter, { Position = Vector3.new(4.0, rightLeaf.Position.Y, rightLeaf.Position.Z) }):Play()
+	task.wait(0.28 * scale)
+	if matchToken ~= token then return end
+
+	leftLeaf.CanCollide = false
+	rightLeaf.CanCollide = false
+	local tiWide = TweenInfo.new(1.55 * scale, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
+	TweenService:Create(leftLeaf, tiWide, { Position = Vector3.new(-9.6, leftLeaf.Position.Y, leftLeaf.Position.Z) }):Play()
+	TweenService:Create(rightLeaf, tiWide, { Position = Vector3.new(9.6, rightLeaf.Position.Y, rightLeaf.Position.Z) }):Play()
+end
+
+local function resetMapFromTemplate(): Instance?
+	local templates = ServerStorage:FindFirstChild("RZ_Templates")
+	local mapTemplate = if templates then templates:FindFirstChild("MapTemplate") else nil
+	if not mapTemplate then
+		warn("[MatchService] MapTemplate missing in ServerStorage.RZ_Templates")
+		return workspace:FindFirstChild("Map")
+	end
+
+	local oldMap = workspace:FindFirstChild("Map")
+	if oldMap then
+		oldMap:Destroy()
+	end
+	local freshMap = mapTemplate:Clone()
+	freshMap.Name = "Map"
+	freshMap.Parent = workspace
+	return freshMap
+end
+
+local function teleportPlayerToCFrame(player: Player, cf: CFrame)
+	local char = player.Character
+	local hrp = if char then char:FindFirstChild("HumanoidRootPart") else nil
+	local hum = if char then char:FindFirstChildOfClass("Humanoid") else nil
+	if hrp and hrp:IsA("BasePart") then
+		hrp.Anchored = false
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		hrp.CFrame = cf
+	end
+	if hum then
+		hum.WalkSpeed = Config.WalkSpeed
+	end
+end
+
+local function getMaxLivesForDifficulty(): number
+	local diff = tostring(Shared:GetAttribute("Difficulty") or "Standard")
+	return if diff == "Hardcore" then Config.LivesHardcore else Config.LivesStandard
+end
+
+function MatchService.TeleportToLobby(player: Player)
+	local maxLives = getMaxLivesForDifficulty()
+	player:SetAttribute("Alive", false)
+	player:SetAttribute("InMatch", false)
+	player:SetAttribute("Spectating", false)
+	player:SetAttribute("Extracted", false)
+	player:SetAttribute("Ready", false)
+	player:SetAttribute("MaxLives", maxLives)
+	player:SetAttribute("Lives", maxLives)
+	player:SetAttribute("Invulnerable", false)
+	HideService.ExitHide(player, true)
+	NoiseService.ResetPlayer(player)
+
+	local offsetX = math.random(-8, 8)
+	local offsetZ = math.random(12, 22)
+	teleportPlayerToCFrame(player, CFrame.new(offsetX, 4.5, offsetZ) * CFrame.Angles(0, math.pi, 0))
+end
+
+function MatchService.ReturnPlayerToLobby(player: Player)
+	MatchService.TeleportToLobby(player)
+	if MatchService.GetState() == "Ending" then
+		local stillInEnding = false
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p:GetAttribute("InEndingScreen") == true and p ~= player then
+				stillInEnding = true
+				break
+			end
+		end
+		player:SetAttribute("InEndingScreen", false)
+		if not stillInEnding then
+			MatchService.FinishResetToLobby()
+		end
+	end
+end
+
+function MatchService.FinishResetToLobby()
+	if MatchService.GetState() == "Lobby" then return end
+	matchToken += 1
+	EntityService.Despawn()
+	NoiseService.ClearWorldNoise()
+	ObjectiveService.Cleanup()
+	HideService.ReleaseAll()
+	JumpscareService.Reset()
+	PhantomScareService.ResetRoundCounts()
+
+	for _, p in ipairs(Players:GetPlayers()) do
+		p:SetAttribute("InEndingScreen", false)
+		if p:GetAttribute("InMatch") == true or p:GetAttribute("Alive") == true or p:GetAttribute("Spectating") == true then
+			MatchService.TeleportToLobby(p)
+		end
+	end
+	table.clear(activeParticipants)
+	setLobbyElevatorDoors(false, false)
+	setState("Lobby", 0)
+	Shared:SetAttribute("SoloMode", false)
+	if onLobbyResetCb then
+		onLobbyResetCb()
+	end
+end
+
+function MatchService.EndMatch(result: "Victory" | "TrueEnding" | "Defeat")
+	local st = MatchService.GetState()
+	if st == "Ending" or st == "Lobby" then return end
+	matchToken += 1
+	local token = matchToken
+
+	setState("Ending", 0)
+	EntityService.Despawn()
+	NoiseService.ClearWorldNoise()
+	HideService.ReleaseAll()
+	JumpscareService.Reset()
+	PhantomScareService.ResetRoundCounts()
+
+	local survivors: { string } = {}
+	for _, p in ipairs(activeParticipants) do
+		if p.Parent == Players and p:GetAttribute("Alive") == true then
+			if result ~= "Defeat" then
+				table.insert(survivors, p.DisplayName)
+			end
+		end
+	end
+
+	local logsFound = ObjectiveService.GetLogsFound()
+	local durationSec = math.max(1, math.floor(os.clock() - matchStartTime))
+	ObjectiveService.Cleanup()
+
+	local endingTitle = "SIGNAL LOST"
+	local endingSummary = "No technicians reached the surface airlock before evacuation lock."
+	if result == "TrueEnding" then
+		endingTitle = "NULL RESONANCE ERASED // TRUE ENDING"
+		endingSummary = "Phase Reset succeeded with all 3 field tapes recovered. Test Group Alpha's acoustic imprint has been purged from Sector 0."
+	elseif result == "Victory" then
+		endingTitle = "EVACUATION COMPLETE"
+		endingSummary = "Surviving technicians sealed the Core and reached the surface. Some field recordings remain underground."
+	end
+
+	local payload = {
+		result = result,
+		endingTitle = endingTitle,
+		endingSummary = endingSummary,
+		survivors = survivors,
+		totalPlayers = math.max(1, #activeParticipants),
+		logsFound = logsFound,
+		logsTotal = Config.AudioLogsTotal,
+		durationSec = durationSec,
+	}
+
+	local won = (result ~= "Defeat")
+	for _, p in ipairs(activeParticipants) do
+		if p.Parent == Players then
+			DataService.RecordMatchEnd(p, won, durationSec)
+			p:SetAttribute("InEndingScreen", true)
+			p:SetAttribute("Alive", false)
+			p:SetAttribute("Spectating", false)
+			p:SetAttribute("Invulnerable", false)
+			ChaseCueRemote:FireClient(p, {
+				state = "Patrol",
+				intensity = 0,
+				distance = 999,
+				resonatorDistortion = 0,
+			})
+			MatchEndRemote:FireClient(p, payload)
+		end
+	end
+
+	task.defer(function()
+		resetMapFromTemplate()
+	end)
+
+	task.delay(Config.EndScreenReturnDelay, function()
+		if matchToken == token and MatchService.GetState() == "Ending" then
+			MatchService.FinishResetToLobby()
+		end
+	end)
+end
+
+function MatchService.CheckAllEliminated()
+	local st = MatchService.GetState()
+	if st ~= "Act1" and st ~= "Act2" and st ~= "Act3" then return end
+
+	local aliveCount = 0
+	for _, p in ipairs(activeParticipants) do
+		if p.Parent == Players and p:GetAttribute("Alive") == true then
+			aliveCount += 1
+		end
+	end
+
+	if aliveCount <= 0 then
+		MatchService.EndMatch("Defeat")
+	else
+		ObjectiveService.CheckExtractionAfterCasualty()
+	end
+end
+
+function MatchService.StartDescent(readyPlayers: { Player })
+	if MatchService.GetState() ~= "Lobby" and MatchService.GetState() ~= "Countdown" then
+		return
+	end
+	matchToken += 1
+	local token = matchToken
+
+	activeParticipants = {}
+	for _, p in ipairs(readyPlayers) do
+		if p.Parent == Players then
+			table.insert(activeParticipants, p)
+		end
+	end
+	if #activeParticipants == 0 then
+		setState("Lobby", 0)
+		return
+	end
+
+	local isSolo = (#activeParticipants == 1)
+	Shared:SetAttribute("SoloMode", isSolo)
+	local startStock = if isSolo then Config.LureStockSolo else Config.LureStockCoop
+	local startLives = getMaxLivesForDifficulty()
+
+	setState("Descending", 0)
+
+	local lobby = workspace:FindFirstChild("Lobby")
+	local lobbyCab = if lobby then lobby:FindFirstChild("RZ_PH_ElevatorCab") else nil
+	for idx, p in ipairs(activeParticipants) do
+		p:SetAttribute("InMenu", false)
+		p:SetAttribute("InMatch", true)
+		p:SetAttribute("Ready", false)
+		p:SetAttribute("Alive", true)
+		p:SetAttribute("Spectating", false)
+		p:SetAttribute("Extracted", false)
+		p:SetAttribute("MaxLives", startLives)
+		p:SetAttribute("Lives", startLives)
+		p:SetAttribute("Invulnerable", false)
+		NoiseService.ResetPlayer(p)
+		NoiseService.SetLureStock(p, startStock)
+
+		local slot = if lobbyCab then lobbyCab:FindFirstChild("Slot" .. math.min(idx, 6)) else nil
+		if slot and slot:IsA("BasePart") then
+			-- Face +Z (toward the elevator doors)
+			teleportPlayerToCFrame(p, CFrame.lookAt(slot.Position + Vector3.new(0, 3.2, 0), slot.Position + Vector3.new(0, 3.2, 10)))
+		end
+	end
+
+	-- Prepare fresh Map & closed Arrival Lift Doors in background while lift ride plays in Lobby cab
+	local freshMap = resetMapFromTemplate()
+	local leftArrivalDoor, rightArrivalDoor = nil, nil
+	if freshMap then
+		leftArrivalDoor, rightArrivalDoor = createRuntimeArrivalDoors(freshMap)
+	end
+
+	local scale = if (RunService:IsStudio() and studioFastLift) then 0.12 else 1.0
+	local tl = Config.LiftTimeline
+
+	local function waitUntil(targetSec: number): boolean
+		local targetReal = targetSec * scale
+		local nowElapsed = os.clock() - matchStartTime
+		local delta = targetReal - nowElapsed
+		if delta > 0 then
+			task.wait(delta)
+		end
+		return matchToken == token
+	end
+
+	matchStartTime = os.clock()
+
+	-- 00:00 - 00:08: Steel doors close, white cab light out, emergency red lights in, winch drone, floor count
+	setLobbyElevatorDoors(true, true)
+	fireLiftEvent(activeParticipants, { phase = "DoorsClose" })
+
+	task.spawn(function()
+		for _, step in ipairs(tl.FloorSteps) do
+			if not waitUntil(step.t) then return end
+			fireLiftEvent(activeParticipants, { phase = "FloorUpdate", floorLabel = step.label })
+		end
+
+		-- 00:08 - 00:19.2: Operator radio briefing through cab speaker + accessible subtitles
+		for idx, line in ipairs(Config.LiftBriefingSubtitles) do
+			if not waitUntil(line.t) then return end
+			if idx == #Config.LiftBriefingSubtitles then
+				fireLiftEvent(activeParticipants, {
+					phase = "RadioCut",
+					subtitle = line.text,
+					duration = line.dur,
+				})
+			else
+				fireLiftEvent(activeParticipants, {
+					phase = "BriefingLine",
+					subtitle = line.text,
+					duration = line.dur,
+					playAudio = (idx == 1),
+				})
+			end
+		end
+
+		-- 00:20.5: Violent jolt, lift stops
+		if not waitUntil(tl.JoltAt) then return end
+		fireLiftEvent(activeParticipants, { phase = "Jolt" })
+
+		-- 00:21.5: Blackout (1.5-2s)
+		if not waitUntil(tl.BlackoutAt) then return end
+		fireLiftEvent(activeParticipants, { phase = "Blackout" })
+
+		-- 00:21.9: Seamless teleport from Lobby cab to Map cab preserving relative offset & facing orientation
+		if not waitUntil(tl.TeleportAt) then return end
+		local connected: { Player } = {}
+		for _, p in ipairs(activeParticipants) do
+			if p.Parent == Players then
+				table.insert(connected, p)
+			end
+		end
+		activeParticipants = connected
+		if #activeParticipants == 0 then
+			MatchService.FinishResetToLobby()
+			return
+		end
+
+		local arch = if freshMap then freshMap:FindFirstChild("Architecture") else nil
+		local arrival = if arch then arch:FindFirstChild("LiftArrival") else nil
+		local mapCab = if arrival then arrival:FindFirstChild("RZ_PH_MapElevatorCab") else nil
+		local lobbyPrim = if lobbyCab then lobbyCab:FindFirstChild("Primary") else nil
+		local mapPrim = if mapCab then mapCab:FindFirstChild("Primary") else nil
+
+		local lobbyOrigin = if (lobbyPrim and lobbyPrim:IsA("BasePart")) then lobbyPrim.CFrame else CFrame.new(0, 0, -37)
+		local mapOrigin = if (mapPrim and mapPrim:IsA("BasePart")) then mapPrim.CFrame else CFrame.new(0, -299.9, -2)
+
+		for idx, p in ipairs(activeParticipants) do
+			local char = p.Character
+			local hrp = if char then char:FindFirstChild("HumanoidRootPart") else nil
+			if hrp and hrp:IsA("BasePart") then
+				local rel = lobbyOrigin:ToObjectSpace(hrp.CFrame)
+				local clampedX = math.clamp(rel.Position.X, -7.2, 7.2)
+				local clampedZ = math.clamp(rel.Position.Z, -5.0, 5.0)
+				local rotOnly = rel - rel.Position
+				local destCf = mapOrigin * CFrame.new(clampedX, 3.2, clampedZ) * rotOnly
+				teleportPlayerToCFrame(p, destCf)
+			else
+				local slot = if mapCab then mapCab:FindFirstChild("SpawnSlot" .. math.min(idx, 6)) else nil
+				local targetPos = if (slot and slot:IsA("BasePart")) then slot.Position + Vector3.new(0, 2.5, 0) else Vector3.new(0, -296.5, 0)
+				teleportPlayerToCFrame(p, CFrame.lookAt(targetPos, targetPos + Vector3.new(0, 0, 10)))
+			end
+		end
+		-- Restore Lobby cab doors/lights cleanly for other lobby players
+		setLobbyElevatorDoors(false, false)
+
+		-- 00:22.4: Metal scrape + heavy thud outside the closed arrival doors
+		if not waitUntil(tl.OutsideThreatAt) then return end
+		fireLiftEvent(activeParticipants, {
+			phase = "OutsideThreat",
+			threatPos = Vector3.new(0, -294, 15),
+		})
+
+		-- 00:23.4: HUD Noise Meter flashes red briefly as a mechanic teaser
+		if not waitUntil(tl.NoiseTeaserAt) then return end
+		fireLiftEvent(activeParticipants, { phase = "NoiseTeaser" })
+
+		-- 00:25.0: Emergency lights restore inside Map cab
+		if not waitUntil(tl.EmergencyRestoreAt) then return end
+		fireLiftEvent(activeParticipants, { phase = "EmergencyRestore" })
+
+		-- 00:25.5: Arrival doors grind open slowly onto foggy corridor + flickering yellow light
+		if not waitUntil(tl.ArrivalDoorsOpenAt) then return end
+		fireLiftEvent(activeParticipants, {
+			phase = "DoorsOpen",
+			threatPos = Vector3.new(0, -293, 12),
+		})
+		openRuntimeArrivalDoors(leftArrivalDoor, rightArrivalDoor, token, scale)
+
+		-- 00:28.8: Act 1 begins seamlessly! Players walk straight out.
+		if not waitUntil(tl.Act1StartAt) then return end
+		fireLiftEvent(activeParticipants, { phase = "Complete" })
+
+		matchStartTime = os.clock()
+		PhantomScareService.ResetRoundCounts()
+		setState("Act1", 1)
+
+		if freshMap then
+			HideService.BindMap(freshMap)
+			JumpscareService.BindMap(freshMap)
+			ObjectiveService.BindMap(freshMap, isSolo)
+			EntityService.SpawnForMatch(freshMap)
+		end
+	end)
+end
+
+function MatchService.HandlePlayerLeaving(player: Player)
+	local idx = table.find(activeParticipants, player)
+	if idx then
+		table.remove(activeParticipants, idx)
+		MatchService.CheckAllEliminated()
+	end
+end
+
+function MatchService.Init()
+	ObjectiveService.SetCallbacks(
+		function(nextAct: number)
+			setState("Act" .. tostring(nextAct), nextAct)
+			EntityService.SetAct(nextAct)
+			-- Replenish Noise Lure stock on act progression
+			local bonus = if nextAct == 2 then Config.LureAct2Bonus elseif nextAct == 3 then Config.LureAct3Bonus else 0
+			if bonus > 0 then
+				for _, p in ipairs(activeParticipants) do
+					if p.Parent == Players and p:GetAttribute("Alive") == true then
+						NoiseService.AddLureStock(p, bonus)
+					end
+				end
+			end
+		end,
+		function(isTrueEnding: boolean)
+			MatchService.EndMatch(if isTrueEnding then "TrueEnding" else "Victory")
+		end,
+		function()
+			MatchService.EndMatch("Defeat")
+		end
+	)
+
+	EntityService.SetCaptureCallback(function(_victim: Player)
+		MatchService.CheckAllEliminated()
+	end)
+end
+
+return MatchService

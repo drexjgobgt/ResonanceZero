@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" fill="#0B0C0D"/>
+  <circle cx="256" cy="256" r="228" fill="#121417" stroke="#7FD6E8" stroke-width="14"/>
+  <circle cx="256" cy="256" r="198" fill="none" stroke="#E6E1D3" stroke-width="4" stroke-opacity="0.45"/>
+  <g transform="translate(96, 86) scale(3.3)">
+    <g transform="rotate(-32 42 54)">
+      <rect x="12" y="42" width="38" height="20" rx="3" fill="#E6E1D3"/>
+      <polygon points="52,36 66,30 66,74 52,68" fill="#E6E1D3"/>
+    </g>
+    <polygon points="62,28 88,14 84,26 65,34" fill="#7FD6E8"/>
+    <polygon points="68,40 90,38 90,48 68,46" fill="#FFE4B4"/>
+    <polygon points="66,53 86,62 80,71 62,59" fill="#7FD6E8"/>
+  </g>
+  <rect x="112" y="358" width="288" height="54" rx="6" fill="#0B0C0D" stroke="#7FD6E8" stroke-width="4"/>
+  <text x="256" y="395" text-anchor="middle" font-family="Impact, Arial Black, sans-serif" font-size="26" fill="#E6E1D3" letter-spacing="2">FLASHLIGHT SKINS</text>
+</svg>

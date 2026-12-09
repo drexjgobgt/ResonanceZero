@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="256" height="256"><g fill="#FFFFFF" stroke="none">
+      <defs>
+        <mask id="lck">
+          <rect x="22" y="10" width="52" height="76" rx="3" fill="#FFFFFF"/>
+          <rect x="30" y="19" width="36" height="5" fill="#000000"/>
+          <rect x="30" y="28" width="36" height="5" fill="#000000"/>
+          <rect x="30" y="37" width="36" height="5" fill="#000000"/>
+          <rect x="61" y="48" width="6" height="16" rx="2" fill="#000000"/>
+          <rect x="30" y="72" width="36" height="5" fill="#000000"/>
+        </mask>
+      </defs>
+      <rect x="22" y="10" width="52" height="76" rx="3" mask="url(#lck)"/>
+    </g></svg>

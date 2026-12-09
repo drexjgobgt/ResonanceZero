@@ -1,0 +1,325 @@
+--!strict
+-- ServerScriptService.RZ_Server.Bootstrap
+-- Single server entry point (Sprint 4): centrally creates Sprint 4 remotes in RZ_Remotes,
+-- wires DataService, MonetizationService, CosmeticService, PhantomScareService,
+-- NoiseService, ObjectiveService, MatchService, EntityService, and Studio-only test hooks.
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+
+local Shared = ReplicatedStorage:WaitForChild("RZ_Shared")
+local Config = require(Shared:WaitForChild("Config"))
+local Remotes = ReplicatedStorage:WaitForChild("RZ_Remotes")
+
+local function ensureRemote(name: string, className: "RemoteEvent" | "RemoteFunction"): Instance
+	local existing = Remotes:FindFirstChild(name)
+	if existing and existing.ClassName == className then
+		return existing
+	end
+	if existing then existing:Destroy() end
+	local r = Instance.new(className)
+	r.Name = name
+	r.Parent = Remotes
+	return r
+end
+
+-- Central Sprint 4 remote registration (all client-to-server contracts live in RZ_Remotes)
+local ObjectiveChallengeRemote = ensureRemote("ObjectiveChallenge", "RemoteEvent") :: RemoteEvent
+local _LiftSequenceRemote = ensureRemote("LiftSequence", "RemoteEvent") :: RemoteEvent
+local _AudioCueRemote = ensureRemote("AudioCue", "RemoteEvent") :: RemoteEvent
+local _LifeLostRemote = ensureRemote("LifeLost", "RemoteEvent") :: RemoteEvent
+
+local MenuActionRemote = Remotes:WaitForChild("MenuAction") :: RemoteEvent
+local FlashlightToggleRemote = Remotes:WaitForChild("FlashlightToggle") :: RemoteEvent
+local InteractRemote = Remotes:WaitForChild("Interact") :: RemoteEvent
+local UpdateSettingsRemote = Remotes:WaitForChild("UpdateSettings") :: RemoteEvent
+local WorldSfxRemote = Remotes:WaitForChild("WorldSfx") :: RemoteEvent
+
+local DataService = require(script.Parent:WaitForChild("DataService"))
+local MonetizationService = require(script.Parent:WaitForChild("MonetizationService"))
+local CosmeticService = require(script.Parent:WaitForChild("CosmeticService"))
+local PhantomScareService = require(script.Parent:WaitForChild("PhantomScareService"))
+local NoiseService = require(script.Parent:WaitForChild("NoiseService"))
+local HideService = require(script.Parent:WaitForChild("HideService"))
+local JumpscareService = require(script.Parent:WaitForChild("JumpscareService"))
+local ObjectiveService = require(script.Parent:WaitForChild("ObjectiveService"))
+local EntityService = require(script.Parent:WaitForChild("EntityService"))
+local MatchService = require(script.Parent:WaitForChild("MatchService"))
+local LobbyService = require(script.Parent:WaitForChild("LobbyService"))
+
+local rateBuckets: { [Player]: { [string]: number } } = {}
+
+local function checkRate(player: Player, key: string, cooldown: number): boolean
+	local now = os.clock()
+	local bucket = rateBuckets[player]
+	if not bucket then
+		bucket = {}
+		rateBuckets[player] = bucket
+	end
+	local last = bucket[key] or 0
+	if now - last < cooldown then
+		return false
+	end
+	bucket[key] = now
+	return true
+end
+
+local function onCharacterAdded(player: Player, char: Model)
+	local hum = char:WaitForChild("Humanoid", 5) :: Humanoid?
+	if hum then
+		hum.WalkSpeed = Config.WalkSpeed
+		hum.JumpPower = 0
+		hum.JumpHeight = 0
+	end
+	char:WaitForChild("HumanoidRootPart", 5)
+	task.wait(0.15)
+	if player.Parent ~= Players or player.Character ~= char then return end
+	CosmeticService.ApplyAll(player)
+	CosmeticService.SetFlashlightEnabled(player, false)
+end
+
+local function onPlayerAdded(player: Player)
+	player:SetAttribute("InMenu", true)
+	player:SetAttribute("Ready", false)
+	player:SetAttribute("Alive", false)
+	player:SetAttribute("Hidden", false)
+	player:SetAttribute("InMatch", false)
+	player:SetAttribute("Spectating", false)
+	player:SetAttribute("Extracted", false)
+	player:SetAttribute("MaxLives", Config.LivesStandard)
+	player:SetAttribute("Lives", Config.LivesStandard)
+	player:SetAttribute("Invulnerable", false)
+	player:SetAttribute("FlashlightOn", false)
+	player:SetAttribute("PhantomTokens", 0)
+	player:SetAttribute("Equipped_Flashlight", "FL_Standard")
+	player:SetAttribute("Equipped_Headgear", "None")
+	player:SetAttribute("AllowPlayerScares", true)
+	player:SetAttribute("HideAvatarHeadgear", true)
+	NoiseService.RegisterPlayer(player)
+	MonetizationService.RegisterPlayer(player)
+
+	task.spawn(DataService.LoadPlayer, player)
+
+	player.CharacterAdded:Connect(function(char: Model)
+		onCharacterAdded(player, char)
+	end)
+	if player.Character then
+		task.spawn(onCharacterAdded, player, player.Character)
+	end
+
+	task.delay(0.4, function()
+		if player.Parent == Players then
+			LobbyService.Broadcast()
+		end
+	end)
+end
+
+local function onPlayerRemoving(player: Player)
+	rateBuckets[player] = nil
+	NoiseService.UnregisterPlayer(player)
+	HideService.UnregisterPlayer(player)
+	JumpscareService.UnregisterPlayer(player)
+	PhantomScareService.UnregisterPlayer(player)
+	CosmeticService.UnregisterPlayer(player)
+	MonetizationService.UnregisterPlayer(player)
+	ObjectiveService.UnregisterPlayer(player)
+	EntityService.UnregisterPlayer(player)
+	LobbyService.RemovePlayer(player)
+	MatchService.HandlePlayerLeaving(player)
+	DataService.OnPlayerRemoving(player)
+end
+
+MenuActionRemote.OnServerEvent:Connect(function(player: Player, action: unknown, arg1: unknown, arg2: unknown)
+	if not checkRate(player, "MenuAction", Config.RemoteRateLimits.MenuAction) then return end
+	if typeof(action) ~= "string" or #action > 32 then return end
+
+	if action == "EnterLobby" then
+		LobbyService.AddPlayerToLobby(player)
+		MatchService.TeleportToLobby(player)
+		LobbyService.AddPlayerToLobby(player)
+	elseif action == "ReturnToMenu" then
+		player:SetAttribute("InMenu", true)
+		LobbyService.RemovePlayer(player)
+	elseif action == "ReturnToLobby" then
+		MatchService.ReturnPlayerToLobby(player)
+		LobbyService.AddPlayerToLobby(player)
+	elseif action == "SetSquadSettings" then
+		local pub = if typeof(arg1) == "boolean" then arg1 else nil
+		local diff = if typeof(arg2) == "string" and (arg2 == "Standard" or arg2 == "Hardcore") then arg2 else nil
+		LobbyService.SetSquadSettings(pub, diff)
+	end
+end)
+
+UpdateSettingsRemote.OnServerEvent:Connect(function(player: Player, rawSettings: unknown)
+	if not checkRate(player, "UpdateSettings", Config.RemoteRateLimits.UpdateSettings) then return end
+	if typeof(rawSettings) ~= "table" then return end
+	DataService.UpdateSettings(player, rawSettings)
+	CosmeticService.ApplyHeadgear(player)
+end)
+
+FlashlightToggleRemote.OnServerEvent:Connect(function(player: Player, enabled: unknown)
+	if not checkRate(player, "FlashlightToggle", Config.RemoteRateLimits.FlashlightToggle) then return end
+	if typeof(enabled) ~= "boolean" then return end
+	if player:GetAttribute("InMenu") == true then return end
+	CosmeticService.SetFlashlightEnabled(player, enabled :: boolean)
+	NoiseService.AddBurst(player, Config.NoiseFlashlightClick)
+end)
+
+InteractRemote.OnServerEvent:Connect(function(player: Player, action: unknown, arg1: unknown)
+	if not checkRate(player, "Interact", Config.RemoteRateLimits.Interact) then return end
+	if typeof(action) ~= "string" or #action > 32 then return end
+	if action == "NoiseLure" then
+		local aimDir = if typeof(arg1) == "Vector3" then arg1 else nil
+		NoiseService.SpawnNoiseLure(player, aimDir)
+	elseif action == "TunerPing" then
+		if player:GetAttribute("InMenu") == true or player:GetAttribute("Hidden") == true then return end
+		if not checkRate(player, "TunerPing", Config.TunerPingCooldown - 0.3) then return end
+		local char = player.Character
+		local hrp = if char then char:FindFirstChild("HumanoidRootPart") else nil
+		if hrp and hrp:IsA("BasePart") then
+			NoiseService.AddBurst(player, Config.NoiseTunerPingBurst, hrp.Position)
+			WorldSfxRemote:FireAllClients({
+				soundName = "TunerPing",
+				position = hrp.Position,
+				maxDist = 55,
+				volume = 0.6,
+				pitch = 1.08,
+			})
+		end
+	end
+end)
+
+ObjectiveChallengeRemote.OnServerEvent:Connect(function(player: Player, payload: unknown)
+	ObjectiveService.HandleChallengeAction(player, payload)
+end)
+
+-- Studio-only server test hook (NEVER created in live production servers)
+if RunService:IsStudio() then
+	local function handleStudioTest(player: Player, cmd: unknown, arg1: unknown, arg2: unknown)
+		if not RunService:IsStudio() then return { ok = false, err = "NOT_STUDIO" } end
+		if typeof(cmd) ~= "string" then return { ok = false, err = "BAD_CMD" } end
+
+		if cmd == "SetFastLift" then
+			MatchService.SetStudioFastLift(arg1 == true)
+			return { ok = true }
+		elseif cmd == "EnterLobbyAndStart" then
+			LobbyService.AddPlayerToLobby(player)
+			MatchService.TeleportToLobby(player)
+			LobbyService.AddPlayerToLobby(player)
+			MatchService.StartDescent({ player })
+			return { ok = true, state = MatchService.GetState() }
+		elseif cmd == "GetState" then
+			local info = ObjectiveService.GetStudioTestInfo(player)
+			local lurePos, lureLvl = NoiseService.GetActiveLure()
+			local echoState, echoPos = EntityService.GetEchoDebugState()
+			return {
+				ok = true,
+				matchState = MatchService.GetState(),
+				difficulty = Shared:GetAttribute("Difficulty"),
+				soloMode = Shared:GetAttribute("SoloMode") == true,
+				lureStock = NoiseService.GetLureStock(player),
+				noise = player:GetAttribute("Noise"),
+				lives = player:GetAttribute("Lives"),
+				maxLives = player:GetAttribute("MaxLives"),
+				alive = player:GetAttribute("Alive"),
+				spectating = player:GetAttribute("Spectating"),
+				invulnerable = player:GetAttribute("Invulnerable"),
+				echoChaseEnabled = Config.EchoChaseEnabled == true,
+				echoState = echoState,
+				echoPos = echoPos,
+				activeLurePos = lurePos,
+				activeLureLvl = lureLvl,
+				objectives = info,
+			}
+		elseif cmd == "SetDifficulty" and typeof(arg1) == "string" then
+			if arg1 ~= "Standard" and arg1 ~= "Hardcore" then
+				return { ok = false, err = "BAD_DIFFICULTY" }
+			end
+			LobbyService.SetSquadSettings(nil, arg1)
+			return { ok = true, difficulty = Shared:GetAttribute("Difficulty") }
+		elseif cmd == "ReturnToLobby" then
+			MatchService.ReturnPlayerToLobby(player)
+			LobbyService.AddPlayerToLobby(player)
+			return { ok = true, matchState = MatchService.GetState() }
+		elseif cmd == "SimulateCapture" then
+			local ok, reason = EntityService.SimulateCaptureForTest(player)
+			return {
+				ok = ok,
+				reason = reason,
+				lives = player:GetAttribute("Lives"),
+				maxLives = player:GetAttribute("MaxLives"),
+				alive = player:GetAttribute("Alive"),
+				invulnerable = player:GetAttribute("Invulnerable"),
+			}
+		elseif cmd == "TeleportTo" and typeof(arg1) == "Vector3" then
+			local char = player.Character
+			local hrp = if char then char:FindFirstChild("HumanoidRootPart") else nil
+			if hrp and hrp:IsA("BasePart") then
+				hrp.CFrame = CFrame.new(arg1)
+				return { ok = true }
+			end
+			return { ok = false, err = "NO_HRP" }
+		elseif cmd == "StartDampener" and typeof(arg1) == "string" then
+			local ok = ObjectiveService.StartDampenerTuning(player, arg1)
+			return { ok = ok, objectives = ObjectiveService.GetStudioTestInfo(player) }
+		elseif cmd == "ReadPattern" and typeof(arg1) == "string" then
+			local ok = ObjectiveService.ReadAct2Pattern(player, arg1)
+			return { ok = ok, objectives = ObjectiveService.GetStudioTestInfo(player) }
+		elseif cmd == "StartRouting" and typeof(arg1) == "string" then
+			local ok = ObjectiveService.StartAct2RoutingConsole(player, arg1)
+			return { ok = ok, objectives = ObjectiveService.GetStudioTestInfo(player) }
+		elseif cmd == "StartPhase" and typeof(arg1) == "string" then
+			local ok = ObjectiveService.StartAct3PhaseAlign(player, arg1)
+			return { ok = ok, objectives = ObjectiveService.GetStudioTestInfo(player) }
+		elseif cmd == "TriggerBlastDoor" and typeof(arg1) == "string" then
+			local ok, reason = ObjectiveService.TriggerBlastDoor(player, arg1)
+			return { ok = ok, reason = reason }
+		elseif cmd == "ThrowLure" then
+			local aim = if typeof(arg1) == "Vector3" then arg1 else nil
+			local ok, reason = NoiseService.SpawnNoiseLure(player, aim)
+			return { ok = ok, reason = reason, stock = NoiseService.GetLureStock(player) }
+		elseif cmd == "SubmitChallenge" and typeof(arg1) == "table" then
+			ObjectiveService.HandleChallengeAction(player, arg1)
+			return { ok = true, objectives = ObjectiveService.GetStudioTestInfo(player) }
+		end
+		return { ok = false, err = "UNKNOWN_CMD" }
+	end
+
+	local testHook = ensureRemote("StudioTestHook", "RemoteFunction") :: RemoteFunction
+	testHook.OnServerInvoke = handleStudioTest
+
+	local ServerStorage = game:GetService("ServerStorage")
+	local existingBind = ServerStorage:FindFirstChild("RZ_StudioTest")
+	if existingBind then existingBind:Destroy() end
+	local bindable = Instance.new("BindableFunction")
+	bindable.Name = "RZ_StudioTest"
+	bindable.OnInvoke = handleStudioTest
+	bindable.Parent = ServerStorage
+end
+
+DataService.Init()
+MonetizationService.Init()
+CosmeticService.Init()
+PhantomScareService.Init()
+NoiseService.Init()
+HideService.Init()
+JumpscareService.Init()
+EntityService.Init()
+MatchService.Init()
+LobbyService.Init()
+
+LobbyService.SetStartDescentCallback(function(readyPlayers: { Player })
+	MatchService.StartDescent(readyPlayers)
+end)
+MatchService.SetLobbyResetCallback(function()
+	LobbyService.OnReturnedToLobby()
+end)
+
+Players.PlayerAdded:Connect(onPlayerAdded)
+Players.PlayerRemoving:Connect(onPlayerRemoving)
+for _, p in ipairs(Players:GetPlayers()) do
+	task.spawn(onPlayerAdded, p)
+end
+
+print("[Resonance Zero] Server Bootstrap (Sprint 4) initialized cleanly.")

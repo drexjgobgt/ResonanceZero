@@ -1,0 +1,482 @@
+--!strict
+-- ReplicatedStorage.RZ_Shared.Config
+-- Centralized tuning values and constants for Resonance Zero (Sprint 4)
+
+local RunService = game:GetService("RunService")
+
+local Config = {}
+
+-- Match & Lobby
+Config.MinPlayers = if RunService:IsStudio() then 1 else 4
+Config.MaxPlayers = 6
+Config.CountdownNormal = 10
+Config.CountdownFull = 3
+Config.DescentDuration = 29.0
+Config.EndScreenReturnDelay = 20
+
+-- Player Lives (Hearts)
+Config.LivesStandard = 3
+Config.LivesHardcore = 2
+Config.LifeLostRespawnDelay = 1.8
+Config.LifeLostInvulnDuration = 4.0
+
+-- Opening Lift Scene Timeline (seconds from Descent start)
+Config.LiftTimeline = {
+	DoorCloseAt = 0.0,
+	LightsCutAt = 1.6,
+	FloorSteps = {
+		{ t = 0.8, label = "B1" },
+		{ t = 3.0, label = "B2" },
+		{ t = 5.4, label = "B3" },
+		{ t = 7.4, label = "SUB-LEVEL ZERO" },
+	},
+	RadioStartAt = 8.0,
+	RadioCutAt = 19.2,
+	JoltAt = 20.5,
+	BlackoutAt = 21.5,
+	TeleportAt = 21.9,
+	OutsideThreatAt = 22.4,
+	NoiseTeaserAt = 23.4,
+	EmergencyRestoreAt = 25.0,
+	ArrivalDoorsOpenAt = 25.5,
+	Act1StartAt = 28.8,
+}
+
+-- Accessible Subtitles for the Opening Lift Radio Briefing (no em dashes per antislop R-02)
+Config.LiftBriefingSubtitles = {
+	{
+		t = 8.0,
+		dur = 4.3,
+		text = "[OPERATOR] Team, the main transmitter is locked on an anomalous frequency, zero point zero hertz.",
+	},
+	{
+		t = 12.5,
+		dur = 4.2,
+		text = "[OPERATOR] Stabilize the three Acoustic Dampeners below before the system locks down completely.",
+	},
+	{
+		t = 16.9,
+		dur = 2.4,
+		text = "[OPERATOR] Remember protocol: keep your voices low...",
+	},
+	{
+		t = 19.3,
+		dur = 2.6,
+		text = "[RADIO STATIC] ...0.0 Hz carrier override... signal lost.",
+	},
+}
+
+-- Movement & Stamina
+Config.WalkSpeed = 12
+Config.SprintSpeed = 20
+Config.CrouchSpeed = 6
+Config.StaminaMax = 100
+Config.StaminaDrainPerSec = 20
+Config.StaminaRegenPerSec = 15
+Config.StaminaRegenDelay = 1.0
+Config.StaminaLowBreathThreshold = 30
+Config.CameraBobFrequencyWalk = 7.5
+Config.CameraBobFrequencySprint = 12.0
+Config.CameraBobAmplitudeWalk = 0.14
+Config.CameraBobAmplitudeSprint = 0.28
+Config.CameraTiltMaxDeg = 2.2
+Config.CrouchCameraOffsetY = -1.6
+
+-- Noise (Server-Authoritative) & Noise Lure
+Config.NoiseSampleInterval = 0.25
+Config.NoiseMax = 100
+Config.NoiseDecayPerSec = 12
+Config.NoiseSprintGainPerSec = 42
+Config.NoiseWalkGainPerSec = 10
+Config.NoiseCrouchGainPerSec = 0.5
+Config.NoiseInteractBurst = 25
+Config.NoiseResonatorBurst = 30
+Config.NoiseFlashlightClick = 4
+Config.NoiseTunerPingBurst = 8
+Config.NoiseLureBurst = 82
+Config.NoiseLureDuration = 7.0
+Config.NoiseLureCooldown = 8.0
+Config.NoiseLureMaxRange = 42
+Config.LureStockSolo = 5
+Config.LureStockCoop = 3
+Config.LureAct2Bonus = 1
+Config.LureAct3Bonus = 2
+Config.TunerPingCooldown = 2.5
+
+-- Flashlight (identical gameplay stats for every cosmetic skin; beam tint only)
+Config.FlashlightMaxBattery = 100
+Config.FlashlightDrainPerSec = 1.0
+Config.FlashlightRegenPerSec = 2.5
+Config.FlashlightFlickerThreshold = 20
+Config.FlashlightBrightness = 3.2
+Config.FlashlightRange = 54
+Config.FlashlightAngle = 52
+
+-- Entity: The Echo
+-- PLAYTEST: Echo never chases/captures. Set true only when the owner says publish.
+Config.EchoChaseEnabled = false
+Config.EchoPatrolSpeed = 10
+Config.EchoInvestigateSpeed = 14
+Config.EchoChaseSpeed = 22
+Config.EchoAct3ChaseSpeed = 24
+Config.EchoHighNoiseBoostThreshold = 70
+Config.EchoHighNoiseSpeedBonus = 4
+Config.EchoHearRadius = 80
+Config.EchoLureHearRadius = 140
+Config.EchoHearThreshold = 22
+Config.EchoHighNoiseChaseThreshold = 72
+Config.EchoSightRange = 40
+Config.EchoDangerRadius = 40
+Config.EchoSightAngleDeg = 85
+Config.EchoCaptureRange = 4.2
+Config.EchoLostTrackDuration = 8.0
+Config.EchoRepathInterval = 0.45
+
+-- Locker Peek & Mimic & Resonator
+Config.LockerPeekTriggerDistance = 24
+Config.LockerPeekEarlyExitWindow = 4.0
+Config.LockerPeekChaseDistance = 15
+Config.MimicIntervalMin = 18
+Config.MimicIntervalMax = 34
+Config.MimicAloneDistance = 40
+Config.MimicDispelHoldSec = 0.5
+Config.ResonatorRadius = 22
+
+-- Objectives (Sprint 4 Redesign)
+Config.DampenersTotal = 3
+Config.DampenerHoldDuration = 0.35
+Config.TuneWindowCoop = 22.0
+Config.TuneWindowSolo = 28.0
+Config.TuneMinSolveSec = 0.55
+Config.TuneFreqMin = 1.0
+Config.TuneFreqMax = 9.0
+Config.TuneFreqTol = 0.45
+Config.TunePhaseTol = 24
+Config.TuneFailNoiseBurst = 68
+Config.TuneAbortNoiseBurst = 12
+Config.TuneInteractMaxDist = 20
+
+Config.RelaysTotal = 2
+Config.RelayHoldDuration = 0.35
+Config.RoutePatternLength = 4
+Config.RouteTones = { "LOW", "MID", "HIGH", "ZERO" }
+Config.RouteToneHz = {
+	LOW = 1.4,
+	MID = 4.2,
+	HIGH = 7.8,
+	ZERO = 0.0,
+}
+Config.RouteSoloCacheDuration = 38.0
+Config.RouteFailNoiseBurst = 58
+Config.RouteInteractMaxDist = 20
+
+Config.PhasePanelsTotal = 3
+Config.PhaseHoldDuration = 0.35
+Config.PhaseHoldWindowCoop = 18.0
+Config.PhaseHoldWindowSolo = 26.0
+Config.PhaseAlignTol = 18
+Config.PhaseMinSolveSec = 0.35
+Config.PhaseFailNoiseBurst = 60
+Config.Act3EscapeDuration = 240
+
+Config.BlastDoorSealDuration = 10.0
+Config.BlastDoorCooldown = 20.0
+Config.BlastDoorInteractMaxDist = 20
+
+Config.AudioLogsTotal = 3
+
+-- Jumpscare & Phantom Scare
+Config.JumpscareCooldown = 45.0
+Config.PhantomScareVictimCooldown = 90.0
+Config.PhantomScareMaxPerRound = 3
+Config.PhantomScareSenderCooldown = 3.0
+
+-- Security / Rate Limits (seconds)
+Config.RemoteRateLimits = {
+	MenuAction = 0.4,
+	LobbyReady = 0.3,
+	Interact = 0.35,
+	FlashlightToggle = 0.2,
+	HideRequest = 0.4,
+	MovementState = 0.08,
+	UpdateSettings = 0.4,
+	StoreAction = 0.6,
+	EquipCosmetic = 0.3,
+	PhantomScare = 1.0,
+	ObjectiveChallenge = 0.25,
+	BlastDoor = 0.5,
+}
+
+-- Fresh per-player default settings factory (never share one mutable table)
+function Config.GetDefaultSettings()
+	return {
+		Sensitivity = 1.0,
+		MasterVolume = 0.85,
+		SfxVolume = 0.85,
+		AmbienceVolume = 0.80,
+		GraphicsLow = false,
+		ReduceFlashing = false,
+		AllowPlayerScares = true,
+		HideAvatarHeadgear = true,
+	}
+end
+
+-- Fresh per-player default equipped cosmetics factory
+function Config.GetDefaultEquipped()
+	return {
+		flashlight = "FL_Standard",
+		headgear = "None",
+	}
+end
+
+-- Act Metadata (no em dashes per antislop R-02)
+Config.Acts = {
+	[1] = {
+		title = "RESONANCE ZERO // ACT I: THE QUIET HUM",
+		subtitle = "Tune and stabilize all 3 Acoustic Dampeners. Watch your noise.",
+		radio = "[DISPATCH] 0.0 Hz carrier detected. Tune each Acoustic Dampener to match its target waveform. Wrong locks draw The Echo.",
+	},
+	[2] = {
+		title = "ACT II // SIGNAL ROUTING",
+		subtitle = "Main corridor collapsed. Read bypass patterns and unlock both Soundproof Relays.",
+		radio = "[DISPATCH] Central South collapsed. Read each Bypass Pattern Panel and input the 4-tone route on its opposite Relay Console. Beware Mimic interference.",
+	},
+	[3] = {
+		title = "ACT III // ZERO POINT",
+		subtitle = "Synchronize all 3 Core Phase Consoles, seal blast doors to stall The Echo, and evacuate.",
+		radio = "[ALERT] CORE OVERLOAD. Evacuation lock in 240 seconds. Align all 3 Phase Consoles before their hold windows decay, then reach the East Airlock.",
+	},
+}
+
+-- Hidden Audio Logs (for True Ending; no em dashes)
+Config.AudioLogs = {
+	{
+		id = "LOG_01",
+		title = "TAPE #01: DR. VANCE (INTAKE)",
+		transcript = "Day 14. The sub-bass array hit 0.0 Hz at 03:12. It is not silence; it is an inverse standing wave. Something inside the chamber answered back.",
+	},
+	{
+		id = "LOG_02",
+		title = "TAPE #02: TECH KIRA (SONAR)",
+		transcript = "It copies our footsteps. It copied Marcus's voice from the dark hall. Do not run. If you stay still and crouch, the Echo passes right by.",
+	},
+	{
+		id = "LOG_03",
+		title = "TAPE #03: DIRECTOR ORLOV (CORE)",
+		transcript = "We did not summon a creature. The facility recorded every scream of Test Group Alpha and condensed them into acoustic mass. Phase Reset is the only way to erase it.",
+	},
+}
+
+-- Fallback Audio Asset IDs (verified Creator Store IDs stored in SoundService.RZ_Audio)
+Config.AudioAssets = {
+	LowHum = "rbxassetid://9112795400",
+	RadioStatic = "rbxassetid://9118026602",
+	StaticBurst = "rbxassetid://9117060042",
+	FootstepConcrete = "rbxassetid://87061775498714",
+	FootstepMetal = "rbxassetid://9125818616",
+	FootstepGrate = "rbxassetid://140728903346385",
+	EchoFootstep = "rbxassetid://9114166413",
+	EchoGroan = "rbxassetid://9114628620",
+	EchoGroan2 = "rbxassetid://9114628818",
+	EchoIdleDrone = "rbxassetid://1843821319",
+	Heartbeat = "rbxassetid://9043365842",
+	HeavyBreathing = "rbxassetid://9120494643",
+	BassRumble = "rbxassetid://9119414082",
+	ResonanceWhine = "rbxassetid://9114244841",
+	ElevatorDescent = "rbxassetid://9038876468",
+	LiftCreak = "rbxassetid://9116770610",
+	DoorCreak = "rbxassetid://9116800105",
+	DoorHydraulic = "rbxassetid://9125925576",
+	DampenerHum = "rbxassetid://9119414082",
+	DampenerStabilized = "rbxassetid://9125925375",
+	RelayPowerUp = "rbxassetid://9125925349",
+	PhasePanelClunk = "rbxassetid://9119727134",
+	JumpscareStinger = "rbxassetid://9043354616",
+	AlarmLoop = "rbxassetid://7084812679",
+	Act3Klaxon = "rbxassetid://9114024787",
+	UiClick = "rbxassetid://9120093264",
+	UiHover = "rbxassetid://9119717523",
+	UiError = "rbxassetid://87047730068459",
+	CountdownBeep = "rbxassetid://89182888669872",
+	TunerPing = "rbxassetid://3027984748",
+	FlashlightClick = "rbxassetid://9120093264",
+	PhantomVoice = "rbxassetid://9113586882",
+}
+
+-- Maps every ReplicatedStorage.RZ_Shared.AudioIds key to its fallback + SoundGroup mix profile
+Config.AudioKeyProfiles = {
+	LiftDoorClank = { fallback = "DoorHydraulic", group = "SFX", volume = 0.72, pitch = 0.84, looped = false },
+	LiftWinchLoop = { fallback = "ElevatorDescent", group = "Ambience", volume = 0.56, pitch = 0.92, looped = true },
+	RadioBriefing = { fallback = "RadioStatic", group = "Voice", volume = 0.76, pitch = 1.0, looped = false },
+	RadioStaticCut = { fallback = "StaticBurst", group = "Voice", volume = 0.70, pitch = 0.96, looped = false },
+	LiftJolt = { fallback = "BassRumble", group = "SFX", volume = 0.78, pitch = 0.76, looped = false },
+	MetalScrapeOutside = { fallback = "LiftCreak", group = "SFX", volume = 0.72, pitch = 0.72, looped = false },
+	HeavyThudOutside = { fallback = "BassRumble", group = "SFX", volume = 0.78, pitch = 0.62, looped = false },
+	LiftDoorCreak = { fallback = "DoorCreak", group = "SFX", volume = 0.70, pitch = 0.85, looped = false },
+	EchoScreech = { fallback = "EchoGroan", group = "SFX", volume = 0.78, pitch = 1.18, looped = false },
+	EchoBreathLoop = { fallback = "EchoIdleDrone", group = "SFX", volume = 0.44, pitch = 0.95, looped = true },
+	EchoClicks = { fallback = "EchoGroan2", group = "SFX", volume = 0.66, pitch = 1.12, looped = false },
+	EchoCaptureRoar = { fallback = "JumpscareStinger", group = "SFX", volume = 0.78, pitch = 0.95, looped = false },
+	MimicWhisperHelp = { fallback = "PhantomVoice", group = "Voice", volume = 0.74, pitch = 0.94, looped = false },
+	TuneLock = { fallback = "DampenerStabilized", group = "SFX", volume = 0.72, pitch = 1.05, looped = false },
+	TuneFailSpike = { fallback = "UiError", group = "SFX", volume = 0.76, pitch = 0.78, looped = false },
+	LureBeepLoop = { fallback = "TunerPing", group = "SFX", volume = 0.68, pitch = 0.96, looped = true },
+	LureThrow = { fallback = "StaticBurst", group = "SFX", volume = 0.62, pitch = 1.20, looped = false },
+	CoreAlarmLoop = { fallback = "AlarmLoop", group = "Music", volume = 0.56, pitch = 1.0, looped = true },
+	BlastDoorSlam = { fallback = "PhasePanelClunk", group = "SFX", volume = 0.78, pitch = 0.70, looped = false },
+	SoundproofDoorUnlock = { fallback = "DoorHydraulic", group = "SFX", volume = 0.74, pitch = 1.04, looped = false },
+	NarratorAct1 = { fallback = "RadioStatic", group = "Voice", volume = 0.75, pitch = 1.0, looped = false },
+	NarratorAct2 = { fallback = "RadioStatic", group = "Voice", volume = 0.75, pitch = 1.0, looped = false },
+	NarratorAct3 = { fallback = "RadioStatic", group = "Voice", volume = 0.75, pitch = 1.0, looped = false },
+}
+
+-- World Anchors (canonical coordinates)
+Config.WorldOrigins = {
+	MenuScene = Vector3.new(0, 500, 0),
+	Lobby = Vector3.new(0, 0, 0),
+	Map = Vector3.new(0, -300, 0),
+}
+
+-- Visual Palette (authoritative DESIGN.md: Ink #0B0C0D, Bone #E6E1D3, Cyan #7FD6E8, Danger #C8372D)
+Config.Colors = {
+	InkDark = Color3.fromRGB(11, 12, 13),
+	InkPanel = Color3.fromRGB(18, 20, 23),
+	BoneWhite = Color3.fromRGB(230, 225, 211),
+	BoneMuted = Color3.fromRGB(162, 158, 146),
+	CyanZero = Color3.fromRGB(127, 214, 232),
+	DangerRed = Color3.fromRGB(200, 55, 45),
+	WarnAmber = Color3.fromRGB(224, 168, 68),
+}
+
+-- Uploaded Image Asset IDs (Open Cloud Image assets, see docs/IMAGES.md)
+Config.ImageAssets = {
+	ScareEcho01 = "rbxassetid://83802878991149",
+	ScareEcho02 = "rbxassetid://117024017619519",
+	ScareEcho03 = "rbxassetid://109048642408811",
+	ScareEcho04 = "rbxassetid://88653208219977",
+	ScareMimic01 = "rbxassetid://100391146188078",
+	DocMissionDossier = "rbxassetid://105569046056932",
+	DocAudioLogCard = "rbxassetid://101946643658033",
+	DocCaseFile = "rbxassetid://101836654511276",
+	UiHudGrungePanel = "rbxassetid://96306246462303",
+}
+
+-- 256px White Industrial Stencil Icon Set (recolor via ImageColor3)
+Config.Icons = {
+	FlashlightOn = "rbxassetid://105241050918609",
+	FlashlightOff = "rbxassetid://119839173412928",
+	Lure = "rbxassetid://75588625616200",
+	Tuner = "rbxassetid://110443171294144",
+	Stamina = "rbxassetid://125487731779358",
+	Noise = "rbxassetid://95788355868835",
+	Crouch = "rbxassetid://70810539902162",
+	Sprint = "rbxassetid://71898046336076",
+	Interact = "rbxassetid://90320941906969",
+	Hide = "rbxassetid://105671784938257",
+	Tape = "rbxassetid://93633119098603",
+	Objective = "rbxassetid://71990356880493",
+	Spectate = "rbxassetid://115221189327199",
+	Shop = "rbxassetid://87015630894948",
+	Settings = "rbxassetid://110688197731208",
+	Squad = "rbxassetid://86603089174470",
+	Ghost = "rbxassetid://83283272836558",
+	Skins = "rbxassetid://78576097098121",
+	Play = "rbxassetid://105945039256057",
+	Manual = "rbxassetid://119216954751905",
+	Video = "rbxassetid://80882807699897",
+	Accessibility = "rbxassetid://136995289814760",
+}
+
+-- Monetization: Developer Products (live prices are ALWAYS fetched via GetProductInfoAsync on client)
+Config.Products = {
+	PhantomScare1 = {
+		id = 3741690273,
+		name = "Phantom Scare (1 Token)",
+		tokens = 1,
+		description = "Grants 1 cosmetic Phantom Scare token. Haunt a living teammate while spectating, or another player in the Lobby.",
+		icon = "rbxassetid://96909074901410",
+		order = 1,
+	},
+	PhantomScare5 = {
+		id = 3741690288,
+		name = "Phantom Scare Pack (5 Tokens)",
+		tokens = 5,
+		description = "Grants 5 cosmetic Phantom Scare tokens. Respects Reduce Flashing, victim opt-out, and 90s cooldown.",
+		icon = "rbxassetid://133653633780263",
+		order = 2,
+	},
+}
+
+-- Monetization: Game Passes (permanent cosmetic unlocks; live prices fetched via GetProductInfoAsync on client)
+Config.Passes = {
+	FlashlightSkins = {
+		id = 2114075096,
+		name = "Flashlight Skins Pack",
+		description = "Permanently unlocks Military, Vintage, and Echo-Touched flashlight skins with custom beam tints. Cosmetic only.",
+		icon = "rbxassetid://70954766777680",
+		order = 1,
+	},
+	OperatorHeadgear = {
+		id = 2114309145,
+		name = "Operator Headgear Pack",
+		description = "Permanently unlocks Gas Mask and Hard Hat cosmetic headgear. Equip anytime from Lobby lockers or Store.",
+		icon = "rbxassetid://116980994484966",
+		order = 2,
+	},
+}
+
+-- Cosmetic Loadout Catalog (all cosmetic-only; zero gameplay stat differences)
+Config.Cosmetics = {
+	Flashlights = {
+		{
+			id = "FL_Standard",
+			displayName = "Standard Issue",
+			note = "Neutral white facility torch (Free)",
+			passKey = nil,
+			beamPreview = Color3.fromRGB(232, 238, 245),
+		},
+		{
+			id = "FL_Military",
+			displayName = "Military Tactical",
+			note = "Warm amber beam tint",
+			passKey = "FlashlightSkins",
+			beamPreview = Color3.fromRGB(255, 228, 180),
+		},
+		{
+			id = "FL_Vintage",
+			displayName = "Vintage Brass",
+			note = "Aged golden filament tint",
+			passKey = "FlashlightSkins",
+			beamPreview = Color3.fromRGB(255, 206, 140),
+		},
+		{
+			id = "FL_EchoTouched",
+			displayName = "Echo-Touched",
+			note = "0.0 Hz cyan resonance tint",
+			passKey = "FlashlightSkins",
+			beamPreview = Color3.fromRGB(150, 232, 245),
+		},
+	},
+	Headgear = {
+		{
+			id = "None",
+			displayName = "None",
+			note = "Standard operator head (Free)",
+			passKey = nil,
+		},
+		{
+			id = "HG_GasMask",
+			displayName = "Respirator Gas Mask",
+			note = "Sealed subterranean face mask",
+			passKey = "OperatorHeadgear",
+		},
+		{
+			id = "HG_HardHat",
+			displayName = "Sector 0 Hard Hat",
+			note = "Reinforced technician helmet",
+			passKey = "OperatorHeadgear",
+		},
+	},
+}
+
+return Config

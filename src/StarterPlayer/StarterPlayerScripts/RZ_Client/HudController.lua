@@ -1,0 +1,1413 @@
+--!strict
+-- StarterPlayerScripts.RZ_Client.HudController
+-- Wires LobbyGui, GameplayHudGui, OverlayFxGui, EndScreenGui, Spectator Cycling, Typewriter Captions, and Jumpscare routing
+
+local GuiService = game:GetService("GuiService")
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+
+local Shared = ReplicatedStorage:WaitForChild("RZ_Shared")
+local Config = require(Shared:WaitForChild("Config"))
+local Remotes = ReplicatedStorage:WaitForChild("RZ_Remotes")
+
+local LobbyReadyRemote = Remotes:WaitForChild("LobbyReady") :: RemoteEvent
+local LobbyStateRemote = Remotes:WaitForChild("LobbyState") :: RemoteEvent
+local ObjectiveStateRemote = Remotes:WaitForChild("ObjectiveState") :: RemoteEvent
+local ChaseCueRemote = Remotes:WaitForChild("ChaseCue") :: RemoteEvent
+local JumpscareRemote = Remotes:WaitForChild("Jumpscare") :: RemoteEvent
+local MatchEndRemote = Remotes:WaitForChild("MatchEnd") :: RemoteEvent
+local HideRequestRemote = Remotes:WaitForChild("HideRequest") :: RemoteEvent
+local MenuActionRemote = Remotes:WaitForChild("MenuAction") :: RemoteEvent
+local AudioLogCollectedRemote = Remotes:WaitForChild("AudioLogCollected") :: RemoteEvent
+local LifeLostRemote = Remotes:WaitForChild("LifeLost", 10) :: RemoteEvent?
+
+local AudioController = require(script.Parent:WaitForChild("AudioController"))
+local JumpscareController = require(script.Parent:WaitForChild("JumpscareController"))
+
+local HudController = {}
+
+local localPlayer = Players.LocalPlayer
+local lobbyGui: ScreenGui? = nil
+local hudGui: ScreenGui? = nil
+local endGui: ScreenGui? = nil
+local fxGui: ScreenGui? = nil
+local reduceFlashing = false
+local radioToken = 0
+local lastShownAct = 0
+local lastCountdownBeep = -1
+
+-- Player Lives (Hearts) HUD & animation state
+type HeartSlotRef = {
+	slot: Frame,
+	inner: Frame,
+	popScale: UIScale,
+	outline: TextLabel,
+	leftHalf: Frame,
+	leftGlyph: TextLabel,
+	rightHalf: Frame,
+	rightGlyph: TextLabel,
+	crack: Frame,
+	animating: boolean,
+}
+local livesPanel: Frame? = nil
+local livesStroke: UIStroke? = nil
+local livesModeLabel: TextLabel? = nil
+local heartsRow: Frame? = nil
+local heartSlots: { HeartSlotRef } = {}
+local lifeBanner: Frame? = nil
+local lifeBannerScale: UIScale? = nil
+local lifeBannerTitle: TextLabel? = nil
+local lifeBannerSub: TextLabel? = nil
+local lifePulseFrame: Frame? = nil
+local lifePulseEdges: { Frame } = {}
+local lifeBannerToken = 0
+local lifePulseToken = 0
+local builtMaxLives = 0
+local currentHudMode = "Menu"
+
+-- Spectator state
+local spectateIndex = 1
+local currentSpectateTarget: Player? = nil
+
+local onReturnMenuCb: (() -> ())? = nil
+local onLobbyPayloadCb: ((string, boolean, string) -> ())? = nil
+local onDistortionCb: ((number, number, number) -> ())? = nil
+local onFlashlightTapCb: (() -> ())? = nil
+local onTunerTapCb: (() -> ())? = nil
+local onLureTapCb: (() -> ())? = nil
+local onOpenStoreTabCb: (("STORE" | "LOADOUT" | "PHANTOM") -> ())? = nil
+
+function HudController.SetReduceFlashing(val: boolean)
+	reduceFlashing = val
+end
+
+function HudController.SetCallbacks(
+	returnMenuCb: () -> (),
+	lobbyPayloadCb: (string, boolean, string) -> (),
+	distortionCb: (number, number, number) -> (),
+	flashlightTapCb: () -> (),
+	tunerTapCb: () -> (),
+	lureTapCb: () -> (),
+	openStoreTabCb: (("STORE" | "LOADOUT" | "PHANTOM") -> ())?
+)
+	onReturnMenuCb = returnMenuCb
+	onLobbyPayloadCb = lobbyPayloadCb
+	onDistortionCb = distortionCb
+	onFlashlightTapCb = flashlightTapCb
+	onTunerTapCb = tunerTapCb
+	onLureTapCb = lureTapCb
+	onOpenStoreTabCb = openStoreTabCb
+end
+
+function HudController.ShowRadioCaption(text: string, duration: number?, silent: boolean?)
+	if not hudGui then return end
+	local bar = hudGui:FindFirstChild("RadioCaptionBar") :: Frame?
+	local lbl = if bar then bar:FindFirstChild("CaptionText") :: TextLabel? else nil
+	if not (bar and lbl) then return end
+
+	local dur = duration or 6.0
+	radioToken += 1
+	local tok = radioToken
+	lbl.Text = text
+	bar.Visible = true
+	if not silent then
+		AudioController.DuckAmbience(dur, 0.55)
+		AudioController.PlayOneShot("RadioStatic", 1.0, 0.50)
+	end
+
+	task.delay(dur, function()
+		if radioToken == tok and bar then
+			bar.Visible = false
+		end
+	end)
+end
+
+function HudController.ShowTypewriterCaption(title: string, transcript: string, holdAfterSec: number?)
+	if not hudGui then return end
+	local bar = hudGui:FindFirstChild("RadioCaptionBar") :: Frame?
+	local lbl = if bar then bar:FindFirstChild("CaptionText") :: TextLabel? else nil
+	if not (bar and lbl) then return end
+
+	radioToken += 1
+	local tok = radioToken
+	local fullText = string.format("[%s] %s", title, transcript)
+	bar.Visible = true
+	AudioController.PlayOneShot("StaticBurst", 1.0, 0.55)
+	AudioController.DuckAmbience(8.5, 0.48)
+
+	if reduceFlashing or GuiService.ReducedMotionEnabled then
+		lbl.Text = fullText
+	else
+		lbl.Text = ""
+		task.spawn(function()
+			local len = #fullText
+			local step = 2
+			for i = 1, len, step do
+				if radioToken ~= tok then return end
+				lbl.Text = string.sub(fullText, 1, math.min(len, i + step - 1))
+				task.wait(0.025)
+			end
+			if radioToken == tok then
+				lbl.Text = fullText
+			end
+		end)
+	end
+
+	task.delay(holdAfterSec or 9.0, function()
+		if radioToken == tok and bar then
+			bar.Visible = false
+		end
+	end)
+end
+
+function HudController.ShowActCard(title: string, subtitle: string, holdSec: number?)
+	if not fxGui then return end
+	local card = fxGui:FindFirstChild("ActTitleCard") :: Frame?
+	if not card then return end
+	local tLbl = card:FindFirstChild("ActTitle") :: TextLabel?
+	local sLbl = card:FindFirstChild("ActSubtitle") :: TextLabel?
+	if tLbl then tLbl.Text = title end
+	if sLbl then sLbl.Text = subtitle end
+
+	card.Visible = true
+	card.BackgroundTransparency = 1
+	TweenService:Create(card, TweenInfo.new(0.45, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+		BackgroundTransparency = 0.25,
+	}):Play()
+
+	task.delay(holdSec or 3.0, function()
+		local tw = TweenService:Create(card, TweenInfo.new(0.6, Enum.EasingStyle.Sine, Enum.EasingDirection.In), {
+			BackgroundTransparency = 1,
+		})
+		tw:Play()
+		tw.Completed:Connect(function()
+			if card.BackgroundTransparency >= 0.98 then
+				card.Visible = false
+			end
+		end)
+	end)
+end
+
+-- === Spectator Camera & Controls ===
+local function getAliveTeammates(): { Player }
+	local alive: { Player } = {}
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= localPlayer and p:GetAttribute("Alive") == true then
+			table.insert(alive, p)
+		end
+	end
+	return alive
+end
+
+local function applySpectatorTarget(delta: number)
+	if localPlayer:GetAttribute("Spectating") ~= true then return end
+	local cam = workspace.CurrentCamera
+	local alive = getAliveTeammates()
+
+	local specPanel = if hudGui then hudGui:FindFirstChild("SpectatorPanel") else nil
+	local targetLbl = if specPanel then specPanel:FindFirstChild("TargetLabel") :: TextLabel? else nil
+
+	if #alive == 0 then
+		currentSpectateTarget = nil
+		if targetLbl then
+			targetLbl.Text = "NO ALIVE TEAMMATES REMAINING"
+		end
+		if cam then
+			cam.CameraType = Enum.CameraType.Custom
+		end
+		return
+	end
+
+	spectateIndex = ((spectateIndex - 1 + delta) % #alive) + 1
+	local target = alive[spectateIndex]
+	currentSpectateTarget = target
+
+	if targetLbl then
+		targetLbl.Text = string.format("SPECTATING: %s (%d/%d)", target.DisplayName, spectateIndex, #alive)
+	end
+
+	if cam and target.Character then
+		local hum = target.Character:FindFirstChildOfClass("Humanoid")
+		if hum then
+			cam.CameraType = Enum.CameraType.Custom
+			cam.CameraSubject = hum
+		end
+	end
+end
+
+local function restoreLocalCameraSubject()
+	currentSpectateTarget = nil
+	local cam = workspace.CurrentCamera
+	local char = localPlayer.Character
+	local hum = if char then char:FindFirstChildOfClass("Humanoid") else nil
+	if cam and hum then
+		cam.CameraSubject = hum
+	end
+end
+
+local function updateHideAndSpectatorUI()
+	if not hudGui then return end
+	local isHidden = localPlayer:GetAttribute("Hidden") == true
+	local isSpec = localPlayer:GetAttribute("Spectating") == true
+
+	local exitBtn = hudGui:FindFirstChild("Btn_ExitHide") :: TextButton?
+	if exitBtn then
+		exitBtn.Visible = isHidden
+	end
+
+	local oldBanner = hudGui:FindFirstChild("SpectatorBanner") :: TextLabel?
+	if oldBanner then
+		oldBanner.Visible = false
+	end
+
+	local specPanel = hudGui:FindFirstChild("SpectatorPanel") :: Frame?
+	if specPanel then
+		specPanel.Visible = isSpec
+	end
+
+	if isSpec then
+		applySpectatorTarget(0)
+	else
+		restoreLocalCameraSubject()
+	end
+end
+
+function HudController.SetMode(mode: "Menu" | "Lobby" | "Descending" | "Gameplay" | "Ending")
+	if lobbyGui then lobbyGui.Enabled = (mode == "Lobby") end
+	if hudGui then
+		currentHudMode = mode
+		hudGui.Enabled = (mode == "Descending" or mode == "Gameplay")
+		local objPanel = hudGui:FindFirstChild("ObjectivePanel") :: Frame?
+		if objPanel then objPanel.Visible = (mode == "Gameplay") end
+		local hints = hudGui:FindFirstChild("ControlHints") :: GuiObject?
+		if hints then hints.Visible = false end
+		local hintsPanel = hudGui:FindFirstChild("ControlHintsPanel") :: GuiObject?
+		if hintsPanel then hintsPanel.Visible = (mode == "Gameplay") end
+		if livesPanel then
+			local st = tostring(Shared:GetAttribute("MatchState") or "Lobby")
+			local inAct = (st == "Act1" or st == "Act2" or st == "Act3")
+			livesPanel.Visible = (mode == "Gameplay" and inAct)
+		end
+	end
+	if endGui then endGui.Enabled = (mode == "Ending") end
+
+	if mode == "Lobby" or mode == "Menu" or mode == "Ending" then
+		lastShownAct = 0
+		restoreLocalCameraSubject()
+		if lifeBanner then lifeBanner.Visible = false end
+		if lifePulseFrame then lifePulseFrame.Visible = false end
+		if fxGui then
+			local v = fxGui:FindFirstChild("ChaseVignette") :: Frame?
+			if v then v.BackgroundTransparency = 1 end
+		end
+	end
+	updateHideAndSpectatorUI()
+end
+
+function HudController.UpdateStamina(norm: number)
+	if not hudGui then return end
+	local bl = hudGui:FindFirstChild("BottomLeftHud")
+	local bg = if bl then bl:FindFirstChild("StaminaBarBg") else nil
+	local fill = if bg then bg:FindFirstChild("StaminaBarFill") :: Frame? else nil
+	local icon = if bg then bg:FindFirstChild("StaminaIcon") :: ImageLabel? else nil
+	local low = norm < 0.25
+	if fill then
+		fill.Size = UDim2.fromScale(math.clamp(norm, 0, 1), 1)
+		fill.BackgroundColor3 = if low then Config.Colors.DangerRed else Config.Colors.BoneWhite
+	end
+	if icon then
+		icon.ImageColor3 = if low then Config.Colors.DangerRed else Config.Colors.BoneWhite
+	end
+end
+
+function HudController.UpdateFlashlight(isOn: boolean, battery: number)
+	if not hudGui then return end
+	local bl = hudGui:FindFirstChild("BottomLeftHud")
+	local hb = if bl then bl:FindFirstChild("Hotbar") else nil
+	local slot = if hb then hb:FindFirstChild("Slot_Flashlight") else nil
+	local st = if slot then slot:FindFirstChild("Status") :: TextLabel? else nil
+	local ic = if slot then slot:FindFirstChild("Icon") :: ImageLabel? else nil
+	local color = if battery < Config.FlashlightFlickerThreshold
+		then Config.Colors.DangerRed
+		elseif isOn then Config.Colors.CyanZero
+		else Config.Colors.BoneMuted
+	if st then
+		st.Text = string.format("%s %d%%", if isOn then "ON" else "OFF", math.floor(battery + 0.5))
+		st.TextColor3 = color
+	end
+	if ic then
+		ic.Image = if isOn then Config.Icons.FlashlightOn else Config.Icons.FlashlightOff
+		ic.ImageColor3 = if battery < Config.FlashlightFlickerThreshold
+			then Config.Colors.DangerRed
+			elseif isOn then Config.Colors.CyanZero
+			else Config.Colors.BoneWhite
+	end
+end
+
+local lureCooldownActive = false
+
+local function refreshLureStockUi()
+	if lureCooldownActive or not hudGui then return end
+	local bl = hudGui:FindFirstChild("BottomLeftHud")
+	local hb = if bl then bl:FindFirstChild("Hotbar") else nil
+	local slot = if hb then hb:FindFirstChild("Slot_Lure") else nil
+	local st = if slot then slot:FindFirstChild("Status") :: TextLabel? else nil
+	local ic = if slot then slot:FindFirstChild("Icon") :: ImageLabel? else nil
+	local stock = tonumber(localPlayer:GetAttribute("LureStock")) or 0
+	if st then
+		if stock > 0 then
+			st.Text = string.format("READY (%d)", stock)
+			st.TextColor3 = Config.Colors.CyanZero
+		else
+			st.Text = "EMPTY (0)"
+			st.TextColor3 = Config.Colors.DangerRed
+		end
+	end
+	if ic then
+		ic.ImageColor3 = if stock > 0 then Config.Colors.CyanZero else Config.Colors.BoneMuted
+	end
+end
+
+function HudController.UpdateLureCooldown(seconds: number)
+	if not hudGui then return end
+	local bl = hudGui:FindFirstChild("BottomLeftHud")
+	local hb = if bl then bl:FindFirstChild("Hotbar") else nil
+	local slot = if hb then hb:FindFirstChild("Slot_Lure") else nil
+	local st = if slot then slot:FindFirstChild("Status") :: TextLabel? else nil
+	local ic = if slot then slot:FindFirstChild("Icon") :: ImageLabel? else nil
+	if not st then return end
+	lureCooldownActive = true
+	task.spawn(function()
+		for s = math.ceil(seconds), 1, -1 do
+			if not st then break end
+			local stock = tonumber(localPlayer:GetAttribute("LureStock")) or 0
+			st.Text = string.format("%ds (%d)", s, stock)
+			st.TextColor3 = Config.Colors.BoneMuted
+			if ic then ic.ImageColor3 = Config.Colors.BoneMuted end
+			task.wait(1)
+		end
+		lureCooldownActive = false
+		refreshLureStockUi()
+	end)
+end
+
+-- === Player Lives (Hearts) HUD & Life-Lost Animation ===
+local function isReducedMotion(): boolean
+	return reduceFlashing or GuiService.ReducedMotionEnabled
+end
+
+local function isHardcoreMode(): boolean
+	return tostring(Shared:GetAttribute("Difficulty") or "Standard") == "Hardcore"
+end
+
+local function getHeartFillColor(): Color3
+	if isHardcoreMode() then
+		return Color3.fromRGB(236, 48, 42)
+	end
+	return Color3.fromRGB(214, 54, 48)
+end
+
+local function buildHeartSlot(parent: Instance, idx: number, fillColor: Color3): HeartSlotRef
+	local slot = Instance.new("Frame")
+	slot.Name = "Heart_" .. tostring(idx)
+	slot.Size = UDim2.new(0, 36, 0, 36)
+	slot.BackgroundTransparency = 1
+	slot.ClipsDescendants = false
+	slot.LayoutOrder = idx
+	slot.ZIndex = 3
+	slot.Parent = parent
+
+	local ar = Instance.new("UIAspectRatioConstraint")
+	ar.AspectRatio = 1
+	ar.Parent = slot
+
+	local inner = Instance.new("Frame")
+	inner.Name = "SlotInner"
+	inner.AnchorPoint = Vector2.new(0.5, 0.5)
+	inner.Position = UDim2.fromScale(0.5, 0.5)
+	inner.Size = UDim2.fromScale(1, 1)
+	inner.BackgroundTransparency = 1
+	inner.ZIndex = 3
+	inner.Parent = slot
+
+	local popScale = Instance.new("UIScale")
+	popScale.Name = "PopScale"
+	popScale.Scale = 1
+	popScale.Parent = inner
+
+	local outline = Instance.new("TextLabel")
+	outline.Name = "OutlineGlyph"
+	outline.Size = UDim2.fromScale(1, 1)
+	outline.BackgroundTransparency = 1
+	outline.Font = Enum.Font.ArimoBold
+	outline.Text = "\u{2661}"
+	outline.TextSize = 34
+	outline.TextColor3 = Color3.fromRGB(115, 118, 124)
+	outline.TextTransparency = 0.20
+	outline.ZIndex = 3
+	outline.Parent = inner
+
+	local leftHalf = Instance.new("Frame")
+	leftHalf.Name = "LeftHalf"
+	leftHalf.AnchorPoint = Vector2.new(1, 0.5)
+	leftHalf.Position = UDim2.fromScale(0.5, 0.5)
+	leftHalf.Size = UDim2.fromScale(0.5, 1)
+	leftHalf.BackgroundTransparency = 1
+	leftHalf.ClipsDescendants = true
+	leftHalf.ZIndex = 4
+	leftHalf.Parent = inner
+
+	local leftGlyph = Instance.new("TextLabel")
+	leftGlyph.Name = "Glyph"
+	leftGlyph.Position = UDim2.fromScale(0, 0)
+	leftGlyph.Size = UDim2.fromScale(2, 1)
+	leftGlyph.BackgroundTransparency = 1
+	leftGlyph.Font = Enum.Font.ArimoBold
+	leftGlyph.Text = "\u{2665}"
+	leftGlyph.TextSize = 34
+	leftGlyph.TextColor3 = fillColor
+	leftGlyph.TextStrokeColor3 = Color3.fromRGB(20, 8, 8)
+	leftGlyph.TextStrokeTransparency = 0.40
+	leftGlyph.ZIndex = 4
+	leftGlyph.Parent = leftHalf
+
+	local rightHalf = Instance.new("Frame")
+	rightHalf.Name = "RightHalf"
+	rightHalf.AnchorPoint = Vector2.new(0, 0.5)
+	rightHalf.Position = UDim2.fromScale(0.5, 0.5)
+	rightHalf.Size = UDim2.fromScale(0.5, 1)
+	rightHalf.BackgroundTransparency = 1
+	rightHalf.ClipsDescendants = true
+	rightHalf.ZIndex = 4
+	rightHalf.Parent = inner
+
+	local rightGlyph = Instance.new("TextLabel")
+	rightGlyph.Name = "Glyph"
+	rightGlyph.Position = UDim2.fromScale(-1, 0)
+	rightGlyph.Size = UDim2.fromScale(2, 1)
+	rightGlyph.BackgroundTransparency = 1
+	rightGlyph.Font = Enum.Font.ArimoBold
+	rightGlyph.Text = "\u{2665}"
+	rightGlyph.TextSize = 34
+	rightGlyph.TextColor3 = fillColor
+	rightGlyph.TextStrokeColor3 = Color3.fromRGB(20, 8, 8)
+	rightGlyph.TextStrokeTransparency = 0.40
+	rightGlyph.ZIndex = 4
+	rightGlyph.Parent = rightHalf
+
+	local crack = Instance.new("Frame")
+	crack.Name = "CrackOverlay"
+	crack.AnchorPoint = Vector2.new(0.5, 0.5)
+	crack.Position = UDim2.fromScale(0.5, 0.5)
+	crack.Size = UDim2.fromScale(0.9, 0.9)
+	crack.BackgroundTransparency = 1
+	crack.Visible = false
+	crack.ZIndex = 6
+	crack.Parent = inner
+
+	local segSpecs = {
+		{ pos = UDim2.fromScale(0.48, 0.25), rot = 18 },
+		{ pos = UDim2.fromScale(0.52, 0.50), rot = -22 },
+		{ pos = UDim2.fromScale(0.47, 0.74), rot = 16 },
+	}
+	for sIdx, spec in ipairs(segSpecs) do
+		local seg = Instance.new("Frame")
+		seg.Name = "CrackSeg_" .. tostring(sIdx)
+		seg.AnchorPoint = Vector2.new(0.5, 0.5)
+		seg.Position = spec.pos
+		seg.Size = UDim2.new(0, 3, 0.34, 0)
+		seg.Rotation = spec.rot
+		seg.BorderSizePixel = 0
+		seg.BackgroundColor3 = Config.Colors.BoneWhite
+		seg.ZIndex = 6
+		seg.Parent = crack
+	end
+
+	return {
+		slot = slot,
+		inner = inner,
+		popScale = popScale,
+		outline = outline,
+		leftHalf = leftHalf,
+		leftGlyph = leftGlyph,
+		rightHalf = rightHalf,
+		rightGlyph = rightGlyph,
+		crack = crack,
+		animating = false,
+	}
+end
+
+local function rebuildHeartSlots(maxLives: number)
+	if not heartsRow then return end
+	local clampedMax = math.clamp(math.floor(maxLives), 1, 6)
+	if builtMaxLives == clampedMax and #heartSlots == clampedMax then
+		return
+	end
+	builtMaxLives = clampedMax
+	for _, ref in ipairs(heartSlots) do
+		if ref.slot and ref.slot.Parent then
+			ref.slot:Destroy()
+		end
+	end
+	table.clear(heartSlots)
+
+	local fillColor = getHeartFillColor()
+	for i = 1, clampedMax do
+		table.insert(heartSlots, buildHeartSlot(heartsRow, i, fillColor))
+	end
+end
+
+local function refreshLivesPanelStyle()
+	if not livesPanel then return end
+	local hc = isHardcoreMode()
+	local invuln = localPlayer:GetAttribute("Invulnerable") == true
+	local st = tostring(Shared:GetAttribute("MatchState") or "Lobby")
+	local inAct = (st == "Act1" or st == "Act2" or st == "Act3")
+	livesPanel.Visible = (currentHudMode == "Gameplay" and inAct)
+
+	if invuln then
+		livesPanel.BackgroundColor3 = Color3.fromRGB(12, 22, 26)
+		if livesStroke then
+			livesStroke.Color = Config.Colors.CyanZero
+			livesStroke.Transparency = 0.15
+		end
+		if livesModeLabel then
+			livesModeLabel.Text = "SHIELDED"
+			livesModeLabel.TextColor3 = Config.Colors.CyanZero
+		end
+	elseif hc then
+		livesPanel.BackgroundColor3 = Color3.fromRGB(24, 11, 12)
+		if livesStroke then
+			livesStroke.Color = Config.Colors.DangerRed
+			livesStroke.Transparency = 0.22
+		end
+		if livesModeLabel then
+			livesModeLabel.Text = "HARDCORE"
+			livesModeLabel.TextColor3 = Config.Colors.DangerRed
+		end
+	else
+		livesPanel.BackgroundColor3 = Config.Colors.InkDark
+		if livesStroke then
+			livesStroke.Color = Config.Colors.CyanZero
+			livesStroke.Transparency = 0.45
+		end
+		if livesModeLabel then
+			livesModeLabel.Text = "INTEGRITY"
+			livesModeLabel.TextColor3 = Config.Colors.CyanZero
+		end
+	end
+end
+
+local function syncHeartsToAttributes()
+	local hc = isHardcoreMode()
+	local defaultMax = if hc then Config.LivesHardcore else Config.LivesStandard
+	local maxLives = tonumber(localPlayer:GetAttribute("MaxLives")) or defaultMax
+	local curLives = tonumber(localPlayer:GetAttribute("Lives"))
+	if curLives == nil then curLives = maxLives end
+	curLives = math.clamp(math.floor(curLives), 0, maxLives)
+
+	rebuildHeartSlots(maxLives)
+	refreshLivesPanelStyle()
+
+	local fillColor = getHeartFillColor()
+	for idx, ref in ipairs(heartSlots) do
+		if ref.animating then continue end
+		local filled = idx <= curLives
+		ref.inner.Position = UDim2.fromScale(0.5, 0.5)
+		ref.inner.Rotation = 0
+		ref.popScale.Scale = 1
+		ref.crack.Visible = false
+		ref.leftHalf.Position = UDim2.fromScale(0.5, 0.5)
+		ref.leftHalf.Rotation = 0
+		ref.rightHalf.Position = UDim2.fromScale(0.5, 0.5)
+		ref.rightHalf.Rotation = 0
+		ref.leftHalf.Visible = filled
+		ref.rightHalf.Visible = filled
+		ref.leftGlyph.TextColor3 = fillColor
+		ref.rightGlyph.TextColor3 = fillColor
+		ref.leftGlyph.TextTransparency = if filled then 0 else 1
+		ref.rightGlyph.TextTransparency = if filled then 0 else 1
+		ref.outline.TextColor3 = Color3.fromRGB(142, 64, 60)
+		ref.outline.TextTransparency = if filled then 1 else 0.12
+	end
+end
+
+local function ensureLivesUi()
+	if hudGui then
+		local existingPanel = hudGui:FindFirstChild("LivesPanel")
+		if existingPanel then existingPanel:Destroy() end
+
+		local panel = Instance.new("Frame")
+		panel.Name = "LivesPanel"
+		panel.AnchorPoint = Vector2.new(1, 0)
+		panel.Position = UDim2.new(0.98, 0, 0.03, 110)
+		panel.Size = UDim2.new(0, 264, 0, 54)
+		panel.BackgroundColor3 = Config.Colors.InkDark
+		panel.BackgroundTransparency = 0.20
+		panel.BorderSizePixel = 0
+		panel.Visible = false
+		panel.ZIndex = 4
+		panel.Parent = hudGui
+		livesPanel = panel
+
+		local stroke = Instance.new("UIStroke")
+		stroke.Name = "PanelStroke"
+		stroke.Thickness = 1.5
+		stroke.Color = Config.Colors.CyanZero
+		stroke.Transparency = 0.45
+		stroke.Parent = panel
+		livesStroke = stroke
+
+		local pad = Instance.new("UIPadding")
+		pad.PaddingLeft = UDim.new(0, 12)
+		pad.PaddingRight = UDim.new(0, 12)
+		pad.PaddingTop = UDim.new(0, 6)
+		pad.PaddingBottom = UDim.new(0, 6)
+		pad.Parent = panel
+
+		local grunge = Instance.new("ImageLabel")
+		grunge.Name = "GrungeBg"
+		grunge.Position = UDim2.new(0, -12, 0, -6)
+		grunge.Size = UDim2.new(1, 24, 1, 12)
+		grunge.BackgroundTransparency = 1
+		grunge.Image = Config.ImageAssets.UiHudGrungePanel
+		grunge.ImageTransparency = 0.86
+		grunge.ScaleType = Enum.ScaleType.Crop
+		grunge.ZIndex = 2
+		grunge.Parent = panel
+
+		local modeLbl = Instance.new("TextLabel")
+		modeLbl.Name = "ModeLabel"
+		modeLbl.Position = UDim2.new(0, 0, 0, 0)
+		modeLbl.Size = UDim2.new(0, 108, 1, 0)
+		modeLbl.BackgroundTransparency = 1
+		modeLbl.Font = Enum.Font.Oswald
+		modeLbl.Text = "INTEGRITY"
+		modeLbl.TextSize = 22
+		modeLbl.TextColor3 = Config.Colors.CyanZero
+		modeLbl.TextXAlignment = Enum.TextXAlignment.Left
+		modeLbl.TextYAlignment = Enum.TextYAlignment.Center
+		modeLbl.ZIndex = 5
+		modeLbl.Parent = panel
+		livesModeLabel = modeLbl
+
+		local row = Instance.new("Frame")
+		row.Name = "HeartsRow"
+		row.AnchorPoint = Vector2.new(1, 0.5)
+		row.Position = UDim2.new(1, 0, 0.5, 0)
+		row.Size = UDim2.new(0, 126, 0, 38)
+		row.BackgroundTransparency = 1
+		row.ClipsDescendants = false
+		row.ZIndex = 5
+		row.Parent = panel
+		heartsRow = row
+
+		local layout = Instance.new("UIListLayout")
+		layout.FillDirection = Enum.FillDirection.Horizontal
+		layout.HorizontalAlignment = Enum.HorizontalAlignment.Right
+		layout.VerticalAlignment = Enum.VerticalAlignment.Center
+		layout.Padding = UDim.new(0, 8)
+		layout.SortOrder = Enum.SortOrder.LayoutOrder
+		layout.Parent = row
+
+		local existingBanner = hudGui:FindFirstChild("LifeLostBanner")
+		if existingBanner then existingBanner:Destroy() end
+
+		local banner = Instance.new("Frame")
+		banner.Name = "LifeLostBanner"
+		banner.AnchorPoint = Vector2.new(0.5, 0.5)
+		banner.Position = UDim2.fromScale(0.5, 0.30)
+		banner.Size = UDim2.new(0, 0, 0, 0)
+		banner.AutomaticSize = Enum.AutomaticSize.XY
+		banner.BackgroundColor3 = Config.Colors.InkDark
+		banner.BackgroundTransparency = 0.16
+		banner.BorderSizePixel = 0
+		banner.Visible = false
+		banner.ZIndex = 20
+		banner.Parent = hudGui
+		lifeBanner = banner
+
+		local bScale = Instance.new("UIScale")
+		bScale.Name = "BannerScale"
+		bScale.Scale = 1
+		bScale.Parent = banner
+		lifeBannerScale = bScale
+
+		local bStroke = Instance.new("UIStroke")
+		bStroke.Thickness = 2
+		bStroke.Color = Config.Colors.DangerRed
+		bStroke.Transparency = 0.15
+		bStroke.Parent = banner
+
+		local bPad = Instance.new("UIPadding")
+		bPad.PaddingLeft = UDim.new(0, 26)
+		bPad.PaddingRight = UDim.new(0, 26)
+		bPad.PaddingTop = UDim.new(0, 12)
+		bPad.PaddingBottom = UDim.new(0, 12)
+		bPad.Parent = banner
+
+		local bLayout = Instance.new("UIListLayout")
+		bLayout.FillDirection = Enum.FillDirection.Vertical
+		bLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+		bLayout.Padding = UDim.new(0, 4)
+		bLayout.SortOrder = Enum.SortOrder.LayoutOrder
+		bLayout.Parent = banner
+
+		local bTitle = Instance.new("TextLabel")
+		bTitle.Name = "Title"
+		bTitle.Size = UDim2.new(0, 0, 0, 0)
+		bTitle.AutomaticSize = Enum.AutomaticSize.XY
+		bTitle.BackgroundTransparency = 1
+		bTitle.Font = Enum.Font.Oswald
+		bTitle.Text = "SIGNAL INTEGRITY: 2 LEFT"
+		bTitle.TextSize = 34
+		bTitle.TextColor3 = Config.Colors.DangerRed
+		bTitle.LayoutOrder = 1
+		bTitle.ZIndex = 21
+		bTitle.Parent = banner
+		lifeBannerTitle = bTitle
+
+		local bSub = Instance.new("TextLabel")
+		bSub.Name = "Subtitle"
+		bSub.Size = UDim2.new(0, 0, 0, 0)
+		bSub.AutomaticSize = Enum.AutomaticSize.XY
+		bSub.BackgroundTransparency = 1
+		bSub.Font = Enum.Font.SpecialElite
+		bSub.Text = "RECALIBRATING AT SAFE CHECKPOINT"
+		bSub.TextSize = 22
+		bSub.TextColor3 = Config.Colors.BoneWhite
+		bSub.LayoutOrder = 2
+		bSub.ZIndex = 21
+		bSub.Parent = banner
+		lifeBannerSub = bSub
+	end
+
+	if fxGui then
+		local existingPulse = fxGui:FindFirstChild("LifeLostPulse")
+		if existingPulse then existingPulse:Destroy() end
+		table.clear(lifePulseEdges)
+
+		local pulse = Instance.new("Frame")
+		pulse.Name = "LifeLostPulse"
+		pulse.Size = UDim2.fromScale(1, 1)
+		pulse.BackgroundTransparency = 1
+		pulse.Active = false
+		pulse.Interactable = false
+		pulse.Visible = false
+		pulse.ZIndex = 12
+		pulse.Parent = fxGui
+		lifePulseFrame = pulse
+
+		local edgeSpecs = {
+			{ name = "EdgeTop", pos = UDim2.fromScale(0, 0), size = UDim2.fromScale(1, 0.24), rot = 90 },
+			{ name = "EdgeBottom", pos = UDim2.fromScale(0, 0.76), size = UDim2.fromScale(1, 0.24), rot = 270 },
+			{ name = "EdgeLeft", pos = UDim2.fromScale(0, 0), size = UDim2.fromScale(0.18, 1), rot = 0 },
+			{ name = "EdgeRight", pos = UDim2.fromScale(0.82, 0), size = UDim2.fromScale(0.18, 1), rot = 180 },
+		}
+		for _, spec in ipairs(edgeSpecs) do
+			local f = Instance.new("Frame")
+			f.Name = spec.name
+			f.Position = spec.pos
+			f.Size = spec.size
+			f.BorderSizePixel = 0
+			f.BackgroundColor3 = Color3.fromRGB(205, 32, 28)
+			f.BackgroundTransparency = 1
+			f.Active = false
+			f.Interactable = false
+			f.ZIndex = 12
+			f.Parent = pulse
+
+			local grad = Instance.new("UIGradient")
+			grad.Rotation = spec.rot
+			grad.Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 0.0),
+				NumberSequenceKeypoint.new(0.45, 0.55),
+				NumberSequenceKeypoint.new(1, 1.0),
+			})
+			grad.Parent = f
+			table.insert(lifePulseEdges, f)
+		end
+	end
+end
+
+local function playLifeLostPulse()
+	if isReducedMotion() or not lifePulseFrame then return end
+	lifePulseToken += 1
+	local tok = lifePulseToken
+	lifePulseFrame.Visible = true
+	for _, edge in ipairs(lifePulseEdges) do
+		edge.BackgroundTransparency = 1
+		TweenService:Create(edge, TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			BackgroundTransparency = 0.24,
+		}):Play()
+	end
+	task.delay(0.32, function()
+		if lifePulseToken ~= tok then return end
+		for _, edge in ipairs(lifePulseEdges) do
+			TweenService:Create(edge, TweenInfo.new(0.65, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), {
+				BackgroundTransparency = 1,
+			}):Play()
+		end
+		task.delay(0.68, function()
+			if lifePulseToken == tok and lifePulseFrame then
+				lifePulseFrame.Visible = false
+			end
+		end)
+	end)
+end
+
+local function showLifeLostBanner(livesLeft: number)
+	if not (lifeBanner and lifeBannerTitle and lifeBannerSub) then return end
+	lifeBannerToken += 1
+	local tok = lifeBannerToken
+	local reduced = isReducedMotion()
+
+	if livesLeft <= 0 then
+		lifeBannerTitle.Text = "SIGNAL LOST"
+		lifeBannerSub.Text = "ALL LIVES DEPLETED"
+	elseif livesLeft == 1 then
+		lifeBannerTitle.Text = "LAST LIFE"
+		lifeBannerSub.Text = "SIGNAL CRITICAL - FINAL ATTEMPT"
+	else
+		lifeBannerTitle.Text = string.format("SIGNAL INTEGRITY: %d LEFT", livesLeft)
+		lifeBannerSub.Text = "RECALIBRATING AT SAFE CHECKPOINT"
+	end
+
+	lifeBanner.Visible = true
+	lifeBanner.BackgroundTransparency = 1
+	lifeBannerTitle.TextTransparency = 1
+	lifeBannerSub.TextTransparency = 1
+
+	TweenService:Create(lifeBanner, TweenInfo.new(0.18, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+		BackgroundTransparency = 0.16,
+	}):Play()
+	TweenService:Create(lifeBannerTitle, TweenInfo.new(0.18, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+		TextTransparency = 0,
+	}):Play()
+	TweenService:Create(lifeBannerSub, TweenInfo.new(0.18, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+		TextTransparency = 0,
+	}):Play()
+
+	if lifeBannerScale then
+		if reduced then
+			lifeBannerScale.Scale = 1
+		else
+			lifeBannerScale.Scale = 0.84
+			TweenService:Create(lifeBannerScale, TweenInfo.new(0.24, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+				Scale = 1.0,
+			}):Play()
+		end
+	end
+
+	local holdSec = if livesLeft <= 0 then 1.25 else 2.2
+	task.delay(holdSec, function()
+		if lifeBannerToken ~= tok or not lifeBanner then return end
+		TweenService:Create(lifeBanner, TweenInfo.new(0.40, Enum.EasingStyle.Sine, Enum.EasingDirection.In), {
+			BackgroundTransparency = 1,
+		}):Play()
+		if lifeBannerTitle then
+			TweenService:Create(lifeBannerTitle, TweenInfo.new(0.40, Enum.EasingStyle.Sine, Enum.EasingDirection.In), {
+				TextTransparency = 1,
+			}):Play()
+		end
+		if lifeBannerSub then
+			TweenService:Create(lifeBannerSub, TweenInfo.new(0.40, Enum.EasingStyle.Sine, Enum.EasingDirection.In), {
+				TextTransparency = 1,
+			}):Play()
+		end
+		task.delay(0.42, function()
+			if lifeBannerToken == tok and lifeBanner then
+				lifeBanner.Visible = false
+			end
+		end)
+	end)
+end
+
+local function animateHeartLost(lostIdx: number)
+	local ref = heartSlots[lostIdx]
+	if not ref then return end
+	ref.animating = true
+	local reduced = isReducedMotion()
+
+	ref.leftHalf.Visible = true
+	ref.rightHalf.Visible = true
+	ref.leftHalf.Position = UDim2.fromScale(0.5, 0.5)
+	ref.leftHalf.Rotation = 0
+	ref.rightHalf.Position = UDim2.fromScale(0.5, 0.5)
+	ref.rightHalf.Rotation = 0
+	ref.leftGlyph.TextTransparency = 0
+	ref.rightGlyph.TextTransparency = 0
+	ref.outline.TextColor3 = Color3.fromRGB(135, 62, 58)
+	ref.outline.TextTransparency = 0.15
+
+	if reduced then
+		-- ReducedMotion / ReduceFlashing: clean fade to empty outline only (no shake, flash, or flying split)
+		ref.crack.Visible = false
+		TweenService:Create(ref.leftGlyph, TweenInfo.new(0.42, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+			TextTransparency = 1,
+		}):Play()
+		TweenService:Create(ref.rightGlyph, TweenInfo.new(0.42, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+			TextTransparency = 1,
+		}):Play()
+		task.delay(0.45, function()
+			ref.animating = false
+			syncHeartsToAttributes()
+		end)
+		return
+	end
+
+	task.spawn(function()
+		-- Phase 1: Pulse big + flash vivid red
+		ref.leftGlyph.TextColor3 = Color3.fromRGB(255, 118, 108)
+		ref.rightGlyph.TextColor3 = Color3.fromRGB(255, 118, 108)
+		TweenService:Create(ref.popScale, TweenInfo.new(0.14, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+			Scale = 1.56,
+		}):Play()
+		task.wait(0.14)
+
+		-- Phase 2: Shake + crack fracture flash down the middle
+		ref.leftGlyph.TextColor3 = Color3.fromRGB(255, 42, 36)
+		ref.rightGlyph.TextColor3 = Color3.fromRGB(255, 42, 36)
+		ref.crack.Visible = true
+		local shakeEnd = os.clock() + 0.42
+		local flip = 1
+		while os.clock() < shakeEnd do
+			flip = -flip
+			ref.inner.Position = UDim2.new(0.5, flip * 5, 0.5, (math.random() * 2 - 1) * 3)
+			ref.inner.Rotation = flip * 11
+			task.wait(0.04)
+		end
+		ref.inner.Position = UDim2.fromScale(0.5, 0.5)
+		ref.inner.Rotation = 0
+
+		-- Phase 3: Split two halves apart + rotate + fade into empty outline
+		local splitTi = TweenInfo.new(0.52, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		TweenService:Create(ref.leftHalf, splitTi, {
+			Position = UDim2.new(0.5, -16, 0.5, 10),
+			Rotation = -28,
+		}):Play()
+		TweenService:Create(ref.rightHalf, splitTi, {
+			Position = UDim2.new(0.5, 16, 0.5, 10),
+			Rotation = 28,
+		}):Play()
+		TweenService:Create(ref.leftGlyph, splitTi, { TextTransparency = 1 }):Play()
+		TweenService:Create(ref.rightGlyph, splitTi, { TextTransparency = 1 }):Play()
+		TweenService:Create(ref.popScale, TweenInfo.new(0.36, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+			Scale = 1.0,
+		}):Play()
+		task.delay(0.18, function()
+			if ref.crack and ref.crack.Parent then
+				ref.crack.Visible = false
+			end
+		end)
+
+		task.wait(0.56)
+		ref.animating = false
+		syncHeartsToAttributes()
+	end)
+end
+
+local function handleLifeLostEvent(payload: any)
+	if typeof(payload) ~= "table" then return end
+	local maxLives = math.max(1, math.floor(tonumber(payload.maxLives) or tonumber(localPlayer:GetAttribute("MaxLives")) or Config.LivesStandard))
+	local livesLeft = math.clamp(math.floor(tonumber(payload.lives) or 0), 0, maxLives)
+
+	rebuildHeartSlots(maxLives)
+	refreshLivesPanelStyle()
+
+	-- Hold the lost heart visibly intact during the EchoCapture jumpscare + blackout veil (~1.45s),
+	-- then play the crack/split/shatter, red edge pulse, heartbeat, and banner in unobstructed view.
+	local lostIdx = livesLeft + 1
+	local lostRef = if lostIdx >= 1 and lostIdx <= #heartSlots then heartSlots[lostIdx] else nil
+	if lostRef then
+		lostRef.animating = true
+		lostRef.leftHalf.Visible = true
+		lostRef.rightHalf.Visible = true
+		lostRef.leftGlyph.TextTransparency = 0
+		lostRef.rightGlyph.TextTransparency = 0
+	end
+
+	task.delay(1.45, function()
+		if currentHudMode ~= "Gameplay" then
+			if lostRef then lostRef.animating = false end
+			syncHeartsToAttributes()
+			return
+		end
+
+		AudioController.PlayOneShot("Heartbeat", if livesLeft <= 1 then 1.15 else 0.94, 0.90)
+		AudioController.PlayKey("HeavyThudOutside", if livesLeft <= 0 then 0.78 else 0.94, 0.72)
+
+		playLifeLostPulse()
+		showLifeLostBanner(livesLeft)
+
+		if lostRef then
+			animateHeartLost(lostIdx)
+		else
+			syncHeartsToAttributes()
+		end
+	end)
+end
+
+function HudController.Init()
+	local playerGui = localPlayer:WaitForChild("PlayerGui")
+	lobbyGui = playerGui:WaitForChild("LobbyGui", 10) :: ScreenGui?
+	hudGui = playerGui:WaitForChild("GameplayHudGui", 10) :: ScreenGui?
+	endGui = playerGui:WaitForChild("EndScreenGui", 10) :: ScreenGui?
+	fxGui = playerGui:WaitForChild("OverlayFxGui", 10) :: ScreenGui?
+
+	if lobbyGui then
+		local actions = lobbyGui:FindFirstChild("LobbyActions")
+		local readyBtn = if actions then actions:FindFirstChild("Btn_Ready") :: TextButton? else nil
+		if readyBtn then
+			readyBtn.Activated:Connect(function()
+				AudioController.PlayUiClick(1.0)
+				LobbyReadyRemote:FireServer()
+			end)
+		end
+		local backMenuBtn = lobbyGui:FindFirstChild("Btn_BackMenu", true) :: TextButton?
+		if backMenuBtn then
+			backMenuBtn.Activated:Connect(function()
+				AudioController.PlayUiClick(0.9)
+				MenuActionRemote:FireServer("ReturnToMenu")
+				if onReturnMenuCb then onReturnMenuCb() end
+			end)
+		end
+		local lobbyShopBtn = lobbyGui:FindFirstChild("Btn_LobbyShop", true) :: TextButton?
+		if lobbyShopBtn then
+			lobbyShopBtn.Activated:Connect(function()
+				AudioController.PlayUiClick(1.0)
+				if onOpenStoreTabCb then onOpenStoreTabCb("STORE") end
+			end)
+		end
+		local lobbyLoadoutBtn = lobbyGui:FindFirstChild("Btn_LobbyLoadout", true) :: TextButton?
+		if lobbyLoadoutBtn then
+			lobbyLoadoutBtn.Activated:Connect(function()
+				AudioController.PlayUiClick(1.0)
+				if onOpenStoreTabCb then onOpenStoreTabCb("LOADOUT") end
+			end)
+		end
+		local lobbyPhantomBtn = lobbyGui:FindFirstChild("Btn_LobbyPhantom", true) :: TextButton?
+		if lobbyPhantomBtn then
+			lobbyPhantomBtn.Activated:Connect(function()
+				AudioController.PlayUiClick(1.0)
+				if onOpenStoreTabCb then onOpenStoreTabCb("PHANTOM") end
+			end)
+		end
+	end
+
+	if hudGui then
+		local exitBtn = hudGui:FindFirstChild("Btn_ExitHide") :: TextButton?
+		if exitBtn then
+			exitBtn.Activated:Connect(function()
+				AudioController.PlayUiClick(1.05)
+				HideRequestRemote:FireServer("Exit")
+			end)
+		end
+
+		local specPanel = hudGui:FindFirstChild("SpectatorPanel")
+		if specPanel then
+			local prevBtn = specPanel:FindFirstChild("Btn_Prev") :: TextButton?
+			local nextBtn = specPanel:FindFirstChild("Btn_Next") :: TextButton?
+			if prevBtn then
+				prevBtn.Activated:Connect(function()
+					AudioController.PlayUiClick(0.95)
+					applySpectatorTarget(-1)
+				end)
+			end
+			if nextBtn then
+				nextBtn.Activated:Connect(function()
+					AudioController.PlayUiClick(1.05)
+					applySpectatorTarget(1)
+				end)
+			end
+			local hauntBtn = specPanel:FindFirstChild("Btn_Haunt") :: TextButton?
+			if hauntBtn then
+				hauntBtn.Activated:Connect(function()
+					AudioController.PlayUiClick(1.0)
+					if onOpenStoreTabCb then onOpenStoreTabCb("PHANTOM") end
+				end)
+			end
+		end
+
+		local bl = hudGui:FindFirstChild("BottomLeftHud")
+		local hb = if bl then bl:FindFirstChild("Hotbar") else nil
+		if hb then
+			local fSlot = hb:FindFirstChild("Slot_Flashlight") :: TextButton?
+			if fSlot then
+				fSlot.Activated:Connect(function()
+					if onFlashlightTapCb then onFlashlightTapCb() end
+				end)
+			end
+			local tSlot = hb:FindFirstChild("Slot_Tuner") :: TextButton?
+			if tSlot then
+				tSlot.Activated:Connect(function()
+					if onTunerTapCb then onTunerTapCb() end
+				end)
+			end
+			local lSlot = hb:FindFirstChild("Slot_Lure") :: TextButton?
+			if lSlot then
+				lSlot.Activated:Connect(function()
+					if onLureTapCb then onLureTapCb() end
+				end)
+			end
+		end
+	end
+
+	if endGui then
+		local card = endGui:FindFirstChild("EndCard")
+		local retBtn = if card then card:FindFirstChild("Btn_ReturnLobby") :: TextButton? else nil
+		if retBtn then
+			retBtn.Activated:Connect(function()
+				AudioController.PlayUiClick(1.0)
+				MenuActionRemote:FireServer("ReturnToLobby")
+				HudController.SetMode("Lobby")
+			end)
+		end
+	end
+
+	-- Keyboard / Gamepad Left/Right spectator cycling
+	UserInputService.InputBegan:Connect(function(input, gp)
+		if gp then return end
+		if localPlayer:GetAttribute("Spectating") ~= true then return end
+		if input.KeyCode == Enum.KeyCode.Left or input.KeyCode == Enum.KeyCode.A or input.KeyCode == Enum.KeyCode.Q or input.KeyCode == Enum.KeyCode.ButtonL1 then
+			AudioController.PlayUiClick(0.95)
+			applySpectatorTarget(-1)
+		elseif input.KeyCode == Enum.KeyCode.Right or input.KeyCode == Enum.KeyCode.D or input.KeyCode == Enum.KeyCode.E or input.KeyCode == Enum.KeyCode.ButtonR1 then
+			AudioController.PlayUiClick(1.05)
+			applySpectatorTarget(1)
+		end
+	end)
+
+	localPlayer:GetAttributeChangedSignal("Hidden"):Connect(updateHideAndSpectatorUI)
+	localPlayer:GetAttributeChangedSignal("Spectating"):Connect(updateHideAndSpectatorUI)
+
+	local function refreshPhantomBadges()
+		local tok = tonumber(localPlayer:GetAttribute("PhantomTokens")) or 0
+		if lobbyGui then
+			local b = lobbyGui:FindFirstChild("Btn_LobbyPhantom", true)
+			local lbl = if b then b:FindFirstChild("Label") :: TextLabel? else nil
+			if lbl then
+				lbl.Text = string.format("HAUNT (%d)", tok)
+			end
+		end
+		if hudGui then
+			local sp = hudGui:FindFirstChild("SpectatorPanel")
+			local hb = if sp then sp:FindFirstChild("Btn_Haunt") else nil
+			local lbl = if hb then hb:FindFirstChild("Label") :: TextLabel? else nil
+			if lbl then
+				lbl.Text = string.format("HAUNT (%d)", tok)
+			end
+		end
+	end
+	localPlayer:GetAttributeChangedSignal("PhantomTokens"):Connect(refreshPhantomBadges)
+	localPlayer:GetAttributeChangedSignal("LureStock"):Connect(refreshLureStockUi)
+	localPlayer:GetAttributeChangedSignal("Lives"):Connect(syncHeartsToAttributes)
+	localPlayer:GetAttributeChangedSignal("MaxLives"):Connect(syncHeartsToAttributes)
+	localPlayer:GetAttributeChangedSignal("Invulnerable"):Connect(refreshLivesPanelStyle)
+	Shared:GetAttributeChangedSignal("Difficulty"):Connect(syncHeartsToAttributes)
+	Shared:GetAttributeChangedSignal("MatchState"):Connect(refreshLivesPanelStyle)
+	ensureLivesUi()
+	syncHeartsToAttributes()
+	refreshPhantomBadges()
+	refreshLureStockUi()
+
+	local llRemote = LifeLostRemote or Remotes:FindFirstChild("LifeLost")
+	if llRemote and llRemote:IsA("RemoteEvent") then
+		llRemote.OnClientEvent:Connect(handleLifeLostEvent)
+	end
+
+	LobbyStateRemote.OnClientEvent:Connect(function(payload: any)
+		if typeof(payload) ~= "table" then return end
+		if onLobbyPayloadCb then
+			onLobbyPayloadCb(tostring(payload.squadCode or "RZ-0000"), payload.isPublic == true, tostring(payload.difficulty or "Standard"))
+		end
+
+		if not lobbyGui then return end
+		local sp = lobbyGui:FindFirstChild("SlotsPanel")
+		if sp then
+			local meta = sp:FindFirstChild("SquadMeta") :: TextLabel?
+			if meta then
+				meta.Text = string.format("CODE: %s  |  %s  |  MIN %d", tostring(payload.squadCode or ""), string.upper(tostring(payload.difficulty or "STANDARD")), tonumber(payload.minPlayers) or 4)
+			end
+			local rows = sp:FindFirstChild("Rows")
+			if rows and typeof(payload.slots) == "table" then
+				for _, slotInfo in ipairs(payload.slots) do
+					local r = rows:FindFirstChild("Slot_" .. tostring(slotInfo.slotIndex))
+					if r then
+						local nm = r:FindFirstChild("PlayerName") :: TextLabel?
+						local badge = r:FindFirstChild("ReadyBadge") :: TextLabel?
+						if nm then
+							if slotInfo.displayName then
+								nm.Text = string.format("[%d] %s", slotInfo.slotIndex, tostring(slotInfo.displayName))
+								nm.TextColor3 = Config.Colors.BoneWhite
+							else
+								nm.Text = string.format("[%d] Empty Slot", slotInfo.slotIndex)
+								nm.TextColor3 = Config.Colors.BoneMuted
+							end
+						end
+						if badge then
+							if not slotInfo.displayName then
+								badge.Text = "OPEN"
+								badge.TextColor3 = Config.Colors.BoneMuted
+							elseif slotInfo.ready then
+								badge.Text = "READY"
+								badge.TextColor3 = Config.Colors.CyanZero
+							else
+								badge.Text = "WAITING"
+								badge.TextColor3 = Config.Colors.BoneWhite
+							end
+						end
+					end
+				end
+			end
+		end
+
+		local actions = lobbyGui:FindFirstChild("LobbyActions")
+		local readyBtn = if actions then actions:FindFirstChild("Btn_Ready") :: TextButton? else nil
+		if readyBtn then
+			local amReady = localPlayer:GetAttribute("Ready") == true
+			readyBtn.Text = if amReady then "CANCEL READY" else "READY FOR DESCENT"
+			readyBtn.BackgroundColor3 = if amReady then Config.Colors.CyanZero else Config.Colors.BoneWhite
+		end
+
+		local cdBanner = lobbyGui:FindFirstChild("CountdownBanner") :: Frame?
+		local cdTxt = if cdBanner then cdBanner:FindFirstChild("CountdownText") :: TextLabel? else nil
+		if cdBanner and cdTxt then
+			local cd = tonumber(payload.countdown) or 0
+			if payload.state == "Countdown" and cd > 0 then
+				cdBanner.Visible = true
+				cdTxt.Text = string.format("DESCENT IN %d", cd)
+				if cd <= 3 and cd ~= lastCountdownBeep then
+					lastCountdownBeep = cd
+					AudioController.PlayCountdownBeep(cd)
+				end
+			else
+				cdBanner.Visible = false
+				lastCountdownBeep = -1
+			end
+		end
+	end)
+
+	ObjectiveStateRemote.OnClientEvent:Connect(function(payload: any)
+		if typeof(payload) ~= "table" then return end
+		local actNum = tonumber(payload.act) or 1
+		if actNum ~= lastShownAct and actNum >= 1 then
+			lastShownAct = actNum
+			HudController.ShowActCard(tostring(payload.title or ""), tostring(payload.subtitle or ""), 3.6)
+			local narratorKey = "NarratorAct" .. tostring(actNum)
+			AudioController.PlayKey(narratorKey, 1.0, 0.92)
+			if actNum == 2 then
+				AudioController.PlayOneShot("BassRumble", 0.8, 0.8)
+			elseif actNum == 3 then
+				AudioController.PlayKey("SoundproofDoorUnlock", 0.95, 0.82)
+			end
+		end
+
+		if payload.radioMessage and payload.radioMessage ~= "" then
+			HudController.ShowRadioCaption(tostring(payload.radioMessage), 6.5)
+		end
+
+		if not hudGui then return end
+		local objPanel = hudGui:FindFirstChild("ObjectivePanel")
+		if objPanel then
+			local actH = objPanel:FindFirstChild("ActHeader") :: TextLabel?
+			local objT = objPanel:FindFirstChild("ObjectiveText") :: TextLabel?
+			local meta = objPanel:FindFirstChild("MetaRow") :: TextLabel?
+			if actH then
+				actH.Text = tostring(payload.title or "")
+				actH.TextColor3 = if actNum == 3 then Config.Colors.DangerRed else Config.Colors.CyanZero
+			end
+			if objT then
+				objT.Text = tostring(payload.objectiveText or "")
+			end
+			if meta then
+				local logsStr = string.format("TAPES: %d/%d", tonumber(payload.logsFound) or 0, tonumber(payload.logsTotal) or 3)
+				if actNum == 3 and tonumber(payload.escapeTimer) and payload.escapeTimer > 0 then
+					local mins = math.floor(payload.escapeTimer / 60)
+					local secs = payload.escapeTimer % 60
+					meta.Text = string.format("EVAC LOCK: %02d:%02d  |  %s", mins, secs, logsStr)
+					meta.TextColor3 = Config.Colors.DangerRed
+				else
+					meta.Text = logsStr
+					meta.TextColor3 = Config.Colors.BoneMuted
+				end
+			end
+		end
+	end)
+
+	AudioLogCollectedRemote.OnClientEvent:Connect(function(payload: any)
+		if typeof(payload) ~= "table" then return end
+		HudController.ShowTypewriterCaption(tostring(payload.title or "TAPE"), tostring(payload.transcript or ""), 9.5)
+	end)
+
+	ChaseCueRemote.OnClientEvent:Connect(function(payload: any)
+		if typeof(payload) ~= "table" then return end
+		local intensity = tonumber(payload.intensity) or 0
+		local distort = tonumber(payload.resonatorDistortion) or 0
+		local dist = tonumber(payload.distance) or 999
+
+		AudioController.UpdateChaseAudio(intensity, distort, dist)
+		JumpscareController.PulseResonatorLights(distort)
+		if onDistortionCb then
+			onDistortionCb(distort, intensity, dist)
+		end
+
+		if typeof(payload.mimicPos) == "Vector3" then
+			JumpscareController.SpawnMimic(payload.mimicPos, function()
+				HudController.ShowRadioCaption("[SIGNAL] Phantom silhouette dissolved in your flashlight beam.", 3.5)
+			end)
+			HudController.ShowRadioCaption("[AUDIO ANOMALY] Distant voice echoing from the corridor...", 4.0)
+		end
+	end)
+
+	JumpscareRemote.OnClientEvent:Connect(function(payload: any)
+		JumpscareController.PlayScare(payload)
+	end)
+
+	MatchEndRemote.OnClientEvent:Connect(function(payload: any)
+		if typeof(payload) ~= "table" then return end
+		HudController.SetMode("Ending")
+		if not endGui then return end
+		local card = endGui:FindFirstChild("EndCard")
+		if not card then return end
+
+		local tLbl = card:FindFirstChild("EndTitle") :: TextLabel?
+		local sLbl = card:FindFirstChild("EndSummary") :: TextLabel?
+		local stLbl = card:FindFirstChild("EndStats") :: TextLabel?
+		if tLbl then
+			tLbl.Text = tostring(payload.endingTitle or "ROUND COMPLETE")
+			tLbl.TextColor3 = if payload.result == "Defeat" then Config.Colors.DangerRed else Config.Colors.CyanZero
+		end
+		if sLbl then
+			sLbl.Text = tostring(payload.endingSummary or "")
+		end
+		if stLbl then
+			local survList = if typeof(payload.survivors) == "table" and #payload.survivors > 0
+				then table.concat(payload.survivors, ", ")
+				else "None"
+			local mins = math.floor((tonumber(payload.durationSec) or 0) / 60)
+			local secs = (tonumber(payload.durationSec) or 0) % 60
+			stLbl.Text = string.format(
+				"SURVIVORS (%d/%d): %s\nFIELD TAPES RECOVERED: %d/%d\nELAPSED TIME: %02d:%02d",
+				if typeof(payload.survivors) == "table" then #payload.survivors else 0,
+				tonumber(payload.totalPlayers) or 1,
+				survList,
+				tonumber(payload.logsFound) or 0,
+				tonumber(payload.logsTotal) or 3,
+				mins,
+				secs
+			)
+		end
+
+		local retBtn = card:FindFirstChild("Btn_ReturnLobby") :: GuiObject?
+		if retBtn then
+			if string.find(UserInputService:GetLastInputType().Name, "Gamepad") then
+				pcall(function() GuiService.SelectedObject = retBtn end)
+			end
+		end
+	end)
+end
+
+return HudController
