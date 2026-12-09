@@ -185,3 +185,21 @@ See `ReplicatedStorage.RZ_Shared.AudioIds` (src/ReplicatedStorage/RZ_Shared/Audi
 - Asset 90147293416145 (`assets/forma/uv/RZ_PRP_SignalRouter_01.glb`, preview `assets/forma/preview/signal_router.png`). 3.5 × 6 × 2.4 studs (+ antennas), front = -Z (LookVector).
 - `ReplicatedStorage.RZ_Shared.Props.RZ_PRP_SignalRouter_01` (+ copy in RZ_Assets): `Primary` (invisible collision, PrimaryPart), `Screen` (Glass + SurfaceGui `ScreenGui.Frame.Status` + SurfaceLight), `StatusCore` (Neon + PointLight `StatusLight`), `ToneKeys/Key_LOW|MID|HIGH|ZERO` (Neon amber/green/magenta/cyan, left→right as seen from the front), meshes rack_body (PaintedSteel), rack_frame/grille/antenna (DirtySteel), rack_cables (GrimyPlastic), rack_label (HazardStripes).
 - Console B relays `Map.Interactive.Relays.RZ_PH_Relay_01/02` (+ MapTemplate) now use it: old Primary kept (invisible, ProximityPrompt intact), visual meshes under `RZ_RouterVisual`, `StatusCore`/`Screen`/`ToneKeys` as direct children; front faces +Z.
+
+## RZ_PRP_HorrorLamp_01 — industrial pendant lamp (Claude)
+- Asset 90252609040639 (`assets/forma/uv/RZ_PRP_HorrorLamp_01.glb`, preview `assets/forma/preview/horror_lamp.png`), imported at scale 1.4 (3.1 studs wide, ~3 studs drop).
+- `ReplicatedStorage.RZ_Shared.Props.RZ_PRP_HorrorLamp_01` (+ copy in RZ_Assets): Mount (DirtySteel, PrimaryPart, top = ceiling attach), Cable, Shade (PaintedSteel 88,76,54), Cage (DirtySteel), Bulb (Neon 255,176,104) with SpotLight `LampLight` (6.5 / range 45 / 125°) and PointLight `LampGlow` (2.0 / 14).
+- Placed at all 76 `Map.LampAnchors` (raycast to ceiling) in `Map.HorrorLamps` + `MapTemplate.HorrorLamps`. Attribute `LampMode`: Steady (~60%), Flicker (~28%), Dead (~12%, light off, dark glass bulb). Shadows on every 3rd lamp.
+- Driven by `HorrorAtmosphereController.bindMapLights`: flicker, Echo proximity drain (<28 studs) and Act 3 red pulse, bulb colour/glow follow the light.
+
+## Blender jumpscare flipbooks (Claude)
+- Scripts: `tools/blender/jumpscare_common.py`, `jumpscare_echo.py`, `jumpscare_mimic.py` (Blender 4.5, Cycles, headless) + `jumpscare_post.py` (grain, chromatic aberration, vignette, scanlines). Raw renders in `assets/images/jumpscare/raw_*`, final frames in `assets/images/jumpscare/echo|mimic/`.
+- Echo: Echo v3 rig re-posed with procedural wet flesh, glowing eyes, toothed maw; 12 frames (far stare → blackout flickers → lunge into the lens). `Config.JumpscareFlipbooks.Echo`.
+- Mimic: stolen blocky player avatar with cracked skin glowing with resonance light, hollow eyes, unhinged jaw; head turns 180° then it lunges. `Config.JumpscareFlipbooks.Mimic`.
+- Sounds: `EchoJumpscareShriek` / `MimicJumpscareScream` play with the flipbook.
+
+## UI horror textures (Claude)
+- RZ_UI_GrungePanel 124970393216573, RZ_UI_Scratches 102447856777966, RZ_UI_Scanlines 72825412104595, RZ_UI_FramePanel9 78374966246924 (9-slice 40px), RZ_UI_Vignette 129551346413845. Sources in `assets/images/ui_horror/`; used by `RZ_Shared.UiTheme`.
+
+### ElevenLabs batch 3 (blind Act 1 / sight cutscenes / flipbooks)
+EchoSightAwaken 105672901898319, NarratorEchoCanSee 92812872288315, NarratorEchoFullSight 124184945265774, NarratorEchoBlindTip 89138029990999, EchoBlindListen 119764959933481, EchoJumpscareShriek 91243476628852, MimicJumpscareScream 89864877579609.

@@ -14,6 +14,7 @@ local Remotes = ReplicatedStorage:WaitForChild("RZ_Remotes")
 local MatchEndRemote = Remotes:WaitForChild("MatchEnd") :: RemoteEvent
 local ChaseCueRemote = Remotes:WaitForChild("ChaseCue") :: RemoteEvent
 local LiftSequenceRemote = Remotes:WaitForChild("LiftSequence", 10) :: RemoteEvent?
+local CutsceneRemote = Remotes:WaitForChild("CutsceneEvent", 10) :: RemoteEvent?
 
 local NoiseService = require(script.Parent:WaitForChild("NoiseService"))
 local HideService = require(script.Parent:WaitForChild("HideService"))
@@ -30,6 +31,9 @@ local matchStartTime = 0
 local matchToken = 0
 local onLobbyResetCb: (() -> ())? = nil
 local studioFastLift = false
+local cutsceneToken = 0
+local cutsceneSkippedBy: { [Player]: boolean } = {}
+local cutsceneActive = false
 
 function MatchService.SetLobbyResetCallback(fn: () -> ())
 	onLobbyResetCb = fn
@@ -235,9 +239,126 @@ function MatchService.ReturnPlayerToLobby(player: Player)
 	end
 end
 
+local function getCutsceneRemote(): RemoteEvent?
+	if not CutsceneRemote then
+		CutsceneRemote = Remotes:FindFirstChild("CutsceneEvent") :: RemoteEvent?
+	end
+	return CutsceneRemote
+end
+
+local function setPlayersCutsceneFrozen(participants: { Player }, frozen: boolean)
+	for _, p in ipairs(participants) do
+		if p.Parent == Players then
+			p:SetAttribute("InCutscene", frozen)
+			local char = p.Character
+			local hum = if char then char:FindFirstChildOfClass("Humanoid") else nil
+			local hrp = if char then char:FindFirstChild("HumanoidRootPart") else nil
+			if hum then
+				hum.WalkSpeed = if frozen then 0 else Config.WalkSpeed
+			end
+			if hrp and hrp:IsA("BasePart") and frozen then
+				hrp.AssemblyLinearVelocity = Vector3.zero
+			end
+		end
+	end
+end
+
+function MatchService.PlaySightCutscene(actNum: number)
+	if actNum ~= 2 and actNum ~= 3 then return end
+	local rem = getCutsceneRemote()
+	cutsceneToken += 1
+	local tok = cutsceneToken
+	cutsceneActive = true
+	table.clear(cutsceneSkippedBy)
+	Shared:SetAttribute("CutsceneActive", true)
+
+	local stagePos = if actNum == 2 then Vector3.new(0, -295.5, 148) else Vector3.new(0, -295.5, 224)
+	local stageCf = CFrame.lookAt(stagePos, stagePos + Vector3.new(0, 0, -10))
+	local dur = 10.0
+
+	-- Freeze Echo at staged sightline with prior eye stage, then ignite eyes mid-cutscene
+	EntityService.SetCutsceneFrozen(true, stageCf)
+	if actNum == 2 then
+		EntityService.SetSightState(false, 0)
+	else
+		EntityService.SetSightState(true, 1)
+	end
+
+	local targets: { Player } = {}
+	for _, p in ipairs(activeParticipants) do
+		if p.Parent == Players then
+			table.insert(targets, p)
+		end
+	end
+	if #targets == 0 then
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p:GetAttribute("InMatch") == true then
+				table.insert(targets, p)
+			end
+		end
+	end
+
+	setPlayersCutsceneFrozen(targets, true)
+	if rem then
+		for _, p in ipairs(targets) do
+			rem:FireClient(p, {
+				action = "Start",
+				act = actNum,
+				duration = dur,
+				echoPos = stagePos,
+			})
+		end
+	end
+
+	local targetStage = if actNum == 3 then 2 else 1
+	local awakenAt = if actNum == 2 then 2.8 else 2.4
+
+	task.spawn(function()
+		local startedAt = os.clock()
+		local awakened = false
+		while cutsceneToken == tok and cutsceneActive do
+			local elapsed = os.clock() - startedAt
+			if not awakened and elapsed >= awakenAt then
+				awakened = true
+				EntityService.SetSightState(true, targetStage)
+			end
+
+			-- Check if all participating players have skipped
+			local allSkipped = #targets > 0
+			for _, p in ipairs(targets) do
+				if p.Parent == Players and not cutsceneSkippedBy[p] then
+					allSkipped = false
+					break
+				end
+			end
+			if allSkipped or elapsed >= dur then
+				break
+			end
+			task.wait(0.1)
+		end
+
+		if cutsceneToken ~= tok then return end
+		cutsceneActive = false
+		Shared:SetAttribute("CutsceneActive", false)
+		EntityService.SetSightState(true, targetStage)
+		EntityService.SetCutsceneFrozen(false, nil)
+		setPlayersCutsceneFrozen(targets, false)
+		if rem then
+			for _, p in ipairs(targets) do
+				if p.Parent == Players then
+					rem:FireClient(p, { action = "End", act = actNum })
+				end
+			end
+		end
+	end)
+end
+
 function MatchService.FinishResetToLobby()
 	if MatchService.GetState() == "Lobby" then return end
 	matchToken += 1
+	cutsceneToken += 1
+	cutsceneActive = false
+	Shared:SetAttribute("CutsceneActive", false)
 	EntityService.Despawn()
 	NoiseService.ClearWorldNoise()
 	ObjectiveService.Cleanup()
@@ -554,7 +675,8 @@ function MatchService.Init()
 	ObjectiveService.SetCallbacks(
 		function(nextAct: number)
 			setState("Act" .. tostring(nextAct), nextAct)
-			EntityService.SetAct(nextAct)
+			-- Defer sight activation until the Sight-Return Cutscene reveal beat (Act 2 & Act 3)
+			EntityService.SetAct(nextAct, nextAct == 2 or nextAct == 3)
 			-- Replenish Noise Lure stock on act progression
 			local bonus = if nextAct == 2 then Config.LureAct2Bonus elseif nextAct == 3 then Config.LureAct3Bonus else 0
 			if bonus > 0 then
@@ -563,6 +685,9 @@ function MatchService.Init()
 						NoiseService.AddLureStock(p, bonus)
 					end
 				end
+			end
+			if nextAct == 2 or nextAct == 3 then
+				MatchService.PlaySightCutscene(nextAct)
 			end
 		end,
 		function(isTrueEnding: boolean)
@@ -576,6 +701,15 @@ function MatchService.Init()
 	EntityService.SetCaptureCallback(function(_victim: Player)
 		MatchService.CheckAllEliminated()
 	end)
+
+	local rem = getCutsceneRemote()
+	if rem then
+		rem.OnServerEvent:Connect(function(player: Player, action: unknown)
+			if cutsceneActive and action == "Skip" then
+				cutsceneSkippedBy[player] = true
+			end
+		end)
+	end
 end
 
 return MatchService

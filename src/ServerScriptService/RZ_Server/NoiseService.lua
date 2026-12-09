@@ -19,6 +19,8 @@ type NoiseRecord = {
 	lastPos: Vector3,
 	lastLoudTime: number,
 	lastBurstTime: number,
+	prevVelY: number,
+	baseHipHeight: number?,
 }
 
 local playerNoise: { [Player]: NoiseRecord } = {}
@@ -65,6 +67,8 @@ function NoiseService.RegisterPlayer(player: Player)
 		lastPos = Vector3.zero,
 		lastLoudTime = 0,
 		lastBurstTime = 0,
+		prevVelY = 0,
+		baseHipHeight = nil,
 	}
 	playerLureStock[player] = Config.LureStockCoop
 	player:SetAttribute("Noise", 0)
@@ -387,10 +391,35 @@ function NoiseService.ResetPlayer(player: Player)
 	if rec then
 		rec.level = 0
 		rec.lastLoudTime = 0
+		rec.lastBurstTime = 0
+		rec.prevVelY = 0
+		local char = player.Character
+		local hum = if char then char:FindFirstChildOfClass("Humanoid") else nil
+		if hum and rec.baseHipHeight then
+			hum.HipHeight = rec.baseHipHeight
+		end
 	end
 	player:SetAttribute("Noise", 0)
 	player:SetAttribute("Crouching", false)
 	player:SetAttribute("Sprinting", false)
+end
+
+function NoiseService.GetPlayerNoiseLevel(player: Player): number
+	local rec = playerNoise[player]
+	return if rec then rec.level else 0
+end
+
+function NoiseService.IsPlayerMakingNoise(player: Player, threshold: number?): boolean
+	local rec = playerNoise[player]
+	if not rec then return false end
+	local minLvl = threshold or Config.EchoBlindCollisionAlertNoise or 10
+	if rec.level >= minLvl then
+		return true
+	end
+	if (os.clock() - rec.lastBurstTime) <= 1.2 and rec.level >= 4 then
+		return true
+	end
+	return false
 end
 
 function NoiseService.GetLoudestSource(origin: Vector3, radius: number): (Vector3?, number, Player?)
@@ -405,15 +434,21 @@ function NoiseService.GetLoudestSource(origin: Vector3, radius: number): (Vector
 		bestPlayer = nil
 	end
 
+	local now = os.clock()
 	for player, rec in pairs(playerNoise) do
 		if player.Parent == Players and player:GetAttribute("Alive") == true and player:GetAttribute("Hidden") ~= true then
 			local root = getRoot(player)
-			if root then
-				local dist = (root.Position - origin).Magnitude
-				if dist <= radius and rec.level > bestLevel then
-					bestLevel = rec.level
-					bestPos = root.Position
-					bestPlayer = player
+			if root and rec.level > bestLevel then
+				-- Only report last heard noise position (do not magically track a player who went silent/crouching)
+				local noisePos = if rec.lastPos ~= Vector3.zero then rec.lastPos else root.Position
+				local recentlyNoisy = (now - rec.lastLoudTime) <= 2.5 or (now - rec.lastBurstTime) <= 2.5
+				if recentlyNoisy then
+					local dist = (noisePos - origin).Magnitude
+					if dist <= radius then
+						bestLevel = rec.level
+						bestPos = noisePos
+						bestPlayer = player
+					end
 				end
 			end
 		end
@@ -450,12 +485,24 @@ function NoiseService.Init()
 		local char = player.Character
 		local hum = if char then char:FindFirstChildOfClass("Humanoid") else nil
 		if hum and hum.Health > 0 then
+			local rec = playerNoise[player]
+			if rec then
+				if rec.baseHipHeight == nil or (not isCrouching and math.abs(hum.HipHeight - (rec.baseHipHeight or hum.HipHeight)) > 1.5) then
+					if not isCrouching then
+						rec.baseHipHeight = hum.HipHeight
+					end
+				end
+			end
+			local baseHH = (rec and rec.baseHipHeight) or hum.HipHeight
 			if isCrouching then
 				hum.WalkSpeed = Config.CrouchSpeed
+				hum.HipHeight = math.max(0.5, baseHH - 0.85)
 			elseif isSprinting then
 				hum.WalkSpeed = Config.SprintSpeed
+				hum.HipHeight = baseHH
 			else
 				hum.WalkSpeed = Config.WalkSpeed
+				hum.HipHeight = baseHH
 			end
 		end
 	end)
@@ -485,16 +532,32 @@ function NoiseService.Init()
 						hum.WalkSpeed = Config.WalkSpeed
 					end
 
+					-- Landing / drop impact noise burst
+					if rec.prevVelY < -18 and vel.Y > -4 then
+						rec.level = math.min(Config.NoiseMax, rec.level + (Config.NoiseLandingBurst or 28))
+						rec.lastPos = root.Position
+						rec.lastLoudTime = os.clock()
+						rec.lastBurstTime = os.clock()
+					end
+					rec.prevVelY = vel.Y
+
 					if horizSpeed > 15.5 then
 						rec.level = math.min(Config.NoiseMax, rec.level + Config.NoiseSprintGainPerSec * dt)
 						rec.lastPos = root.Position
 						rec.lastLoudTime = os.clock()
 					elseif horizSpeed > 2.0 then
 						if isCrouching and horizSpeed <= Config.CrouchSpeed + 2.5 then
-							rec.level = math.max(0, rec.level + (Config.NoiseCrouchGainPerSec - Config.NoiseDecayPerSec * 0.8) * dt)
+							-- Crouch-walk stays ~silent and decays any residual noise quickly
+							rec.level = math.max(0, rec.level + (Config.NoiseCrouchGainPerSec - Config.NoiseDecayPerSec * 1.1) * dt)
 						else
-							rec.level = math.min(Config.NoiseMax, rec.level + Config.NoiseWalkGainPerSec * dt)
+							local walkCap = Config.NoiseWalkCap or 42
+							if rec.level < walkCap then
+								rec.level = math.min(walkCap, rec.level + Config.NoiseWalkGainPerSec * dt)
+							else
+								rec.level = math.max(walkCap, rec.level - Config.NoiseDecayPerSec * 0.5 * dt)
+							end
 							rec.lastPos = root.Position
+							rec.lastLoudTime = os.clock()
 						end
 					else
 						rec.level = math.max(0, rec.level - Config.NoiseDecayPerSec * dt)

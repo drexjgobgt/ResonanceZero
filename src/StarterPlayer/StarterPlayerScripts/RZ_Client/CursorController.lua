@@ -14,6 +14,7 @@ local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("RZ_Shared")
 local Config = require(Shared:WaitForChild("Config"))
+local UiTheme = require(Shared:WaitForChild("UiTheme"))
 
 local CursorController = {}
 
@@ -23,6 +24,7 @@ local initialized = false
 -- Reference-counted unlock reasons (reasonName -> true)
 local unlockReasons: { [string]: boolean } = {}
 local isFirstPersonMatch = false
+local wasLockedFirstPerson = false
 local crosshairAllowed = false
 
 -- Track visible ProximityPrompts for subtle interactable crosshair highlight
@@ -105,6 +107,15 @@ local function recomputePromptHover()
 	updateCrosshairStyle(count > 0)
 end
 
+local function hasBlockingModalReason(): boolean
+	return unlockReasons.Menu == true
+		or unlockReasons.Ending == true
+		or unlockReasons.Store == true
+		or unlockReasons.Minigame == true
+		or unlockReasons.EscMenu == true
+		or unlockReasons.ChatFocus == true
+end
+
 local function applyCursorAndCameraState()
 	local unlocked = hasAnyUnlockReason() or not isFirstPersonMatch
 	local useClassic = needsClassicCamera()
@@ -121,19 +132,39 @@ local function applyCursorAndCameraState()
 	end
 
 	if not touchOnly then
-		if unlocked then
-			if UserInputService.MouseBehavior ~= Enum.MouseBehavior.Default then
-				UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+		if not useClassic then
+			-- In first-person match: explicitly enforce LockCenter vs Default (Alt / Minigame / Store)
+			if unlocked then
+				if UserInputService.MouseBehavior ~= Enum.MouseBehavior.Default then
+					UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+				end
+				if not UserInputService.MouseIconEnabled then
+					UserInputService.MouseIconEnabled = true
+				end
+			else
+				if UserInputService.MouseBehavior ~= Enum.MouseBehavior.LockCenter then
+					UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
+				end
+				if UserInputService.MouseIconEnabled then
+					UserInputService.MouseIconEnabled = false
+				end
 			end
-			if not UserInputService.MouseIconEnabled then
-				UserInputService.MouseIconEnabled = true
-			end
+			wasLockedFirstPerson = true
 		else
-			if UserInputService.MouseBehavior ~= Enum.MouseBehavior.LockCenter then
-				UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
-			end
-			if UserInputService.MouseIconEnabled then
-				UserInputService.MouseIconEnabled = false
+			-- In Classic mode (Lobby / Menu / Ending / Spectating):
+			-- Release LockCenter ONCE when exiting first-person or while a blocking modal is open,
+			-- but NEVER fight Roblox CameraModule's LockCurrentPosition (RMB drag) or Classic zoom-in-FP!
+			local blockingModal = hasBlockingModalReason()
+			if wasLockedFirstPerson or blockingModal then
+				wasLockedFirstPerson = false
+				if UserInputService.MouseBehavior == Enum.MouseBehavior.LockCenter or blockingModal then
+					if UserInputService.MouseBehavior ~= Enum.MouseBehavior.Default then
+						UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+					end
+				end
+				if not UserInputService.MouseIconEnabled then
+					UserInputService.MouseIconEnabled = true
+				end
 			end
 		end
 	end
@@ -321,21 +352,18 @@ local function buildCrosshairGui()
 	pill.Position = UDim2.new(0.5, 0, 0, 68)
 	pill.Size = UDim2.fromOffset(0, 28)
 	pill.AutomaticSize = Enum.AutomaticSize.X
-	pill.BackgroundColor3 = Config.Colors.InkDark
-	pill.BackgroundTransparency = 0.18
-	pill.BorderSizePixel = 0
 	pill.Active = false
 	pill.Interactable = false
 	pill.Visible = false
 	pill.ZIndex = 10
 	pill.Parent = sg
+	UiTheme.ApplyPanel(pill, {
+		accent = UiTheme.Palette.Teal,
+		bg = UiTheme.Palette.BgDeep,
+		transparency = 0.14,
+		withScratches = true,
+	})
 	freeCursorPill = pill
-
-	local pStroke = Instance.new("UIStroke")
-	pStroke.Color = Config.Colors.CyanZero
-	pStroke.Thickness = 1.2
-	pStroke.Transparency = 0.3
-	pStroke.Parent = pill
 
 	local pPad = Instance.new("UIPadding")
 	pPad.PaddingLeft = UDim.new(0, 12)
@@ -349,7 +377,7 @@ local function buildCrosshairGui()
 	pLbl.BackgroundTransparency = 1
 	pLbl.Font = Enum.Font.Oswald
 	pLbl.Text = "CURSOR FREE  |  RELEASE [L-ALT] TO RELOCK"
-	pLbl.TextColor3 = Config.Colors.CyanZero
+	pLbl.TextColor3 = UiTheme.Palette.TealBright
 	pLbl.TextSize = 15
 	pLbl.Active = false
 	pLbl.Interactable = false

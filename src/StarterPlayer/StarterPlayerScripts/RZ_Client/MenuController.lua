@@ -11,6 +11,7 @@ local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("RZ_Shared")
 local Config = require(Shared:WaitForChild("Config"))
+local UiTheme = require(Shared:WaitForChild("UiTheme"))
 local Remotes = ReplicatedStorage:WaitForChild("RZ_Remotes")
 local MenuActionRemote = Remotes:WaitForChild("MenuAction") :: RemoteEvent
 local PlayerDataSyncRemote = Remotes:WaitForChild("PlayerDataSync") :: RemoteEvent
@@ -318,16 +319,19 @@ local function buildSettingsTab(tabName: string)
 	for _, tb in ipairs(leftTabs:GetChildren()) do
 		if tb:IsA("TextButton") then
 			local isSelected = (tb.Name == "Tab_" .. tabName)
-			tb.BackgroundColor3 = if isSelected then Config.Colors.BoneWhite else Config.Colors.InkDark
-			tb.BackgroundTransparency = if isSelected then 0 else 0.35
-			tb.TextColor3 = if isSelected then Config.Colors.InkDark else Config.Colors.BoneWhite
+			local accent = if isSelected then UiTheme.Palette.TealBright else UiTheme.Palette.BorderMuted
+			UiTheme.ApplyButton(tb, accent, {
+				fillMix = if isSelected then 0.28 else 0.08,
+				textColor = if isSelected then UiTheme.Palette.Bone else UiTheme.Palette.BoneMuted,
+				strokeThickness = if isSelected then 1.8 else 1.2,
+			})
 			local ic = tb:FindFirstChild("Icon")
 			if ic and ic:IsA("ImageLabel") then
-				ic.ImageColor3 = if isSelected then Config.Colors.InkDark else Config.Colors.BoneWhite
+				ic.ImageColor3 = if isSelected then UiTheme.Palette.TealBright else UiTheme.Palette.BoneMuted
 			end
 			local lbl = tb:FindFirstChild("Label")
 			if lbl and lbl:IsA("TextLabel") then
-				lbl.TextColor3 = if isSelected then Config.Colors.InkDark else Config.Colors.BoneWhite
+				lbl.TextColor3 = if isSelected then UiTheme.Palette.Bone else UiTheme.Palette.BoneMuted
 			end
 		end
 	end
@@ -339,11 +343,15 @@ local function buildSettingsTab(tabName: string)
 	local function addStepperRow(label: string, desc: string, getValueText: () -> string, onDelta: (number) -> ())
 		local row = Instance.new("Frame")
 		row.Size = UDim2.new(1, -8, 0, 48)
-		row.BackgroundColor3 = Config.Colors.InkDark
-		row.BackgroundTransparency = 0.28
-		row.BorderSizePixel = 0
 		row.ZIndex = 14
 		row.Parent = rightRows
+		UiTheme.ApplyPanel(row, {
+			accent = UiTheme.Palette.BorderMuted,
+			bg = UiTheme.Palette.BgPanel,
+			transparency = 0.10,
+			withScratches = true,
+			strokeThickness = 1.0,
+		})
 
 		local lbl = Instance.new("TextLabel")
 		lbl.Position = UDim2.new(0, 12, 0, 0)
@@ -351,7 +359,7 @@ local function buildSettingsTab(tabName: string)
 		lbl.BackgroundTransparency = 1
 		lbl.Font = Enum.Font.Arimo
 		lbl.Text = label
-		lbl.TextColor3 = Config.Colors.BoneWhite
+		lbl.TextColor3 = UiTheme.Palette.Bone
 		lbl.TextSize = 18
 		lbl.TextXAlignment = Enum.TextXAlignment.Left
 		lbl.ZIndex = 15
@@ -360,15 +368,13 @@ local function buildSettingsTab(tabName: string)
 		local btnMinus = Instance.new("TextButton")
 		btnMinus.AnchorPoint = Vector2.new(1, 0.5)
 		btnMinus.Position = UDim2.new(0.72, 0, 0.5, 0)
-		btnMinus.Size = UDim2.new(0, 44, 0, 44)
-		btnMinus.BackgroundColor3 = Config.Colors.InkPanel
-		btnMinus.BorderSizePixel = 0
+		btnMinus.Size = UDim2.new(0, 44, 0, 40)
 		btnMinus.Font = Enum.Font.Oswald
 		btnMinus.Text = "<"
-		btnMinus.TextColor3 = Config.Colors.CyanZero
 		btnMinus.TextSize = 22
 		btnMinus.ZIndex = 15
 		btnMinus.Parent = row
+		UiTheme.ApplyButton(btnMinus, UiTheme.Palette.Teal, { fillMix = 0.14, textColor = UiTheme.Palette.TealBright })
 
 		local valLbl = Instance.new("TextLabel")
 		valLbl.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -377,7 +383,7 @@ local function buildSettingsTab(tabName: string)
 		valLbl.BackgroundTransparency = 1
 		valLbl.Font = Enum.Font.SpecialElite
 		valLbl.Text = getValueText()
-		valLbl.TextColor3 = Config.Colors.BoneWhite
+		valLbl.TextColor3 = UiTheme.Palette.Bone
 		valLbl.TextSize = 18
 		valLbl.ZIndex = 15
 		valLbl.Parent = row
@@ -385,15 +391,13 @@ local function buildSettingsTab(tabName: string)
 		local btnPlus = Instance.new("TextButton")
 		btnPlus.AnchorPoint = Vector2.new(1, 0.5)
 		btnPlus.Position = UDim2.new(1, -6, 0.5, 0)
-		btnPlus.Size = UDim2.new(0, 44, 0, 44)
-		btnPlus.BackgroundColor3 = Config.Colors.InkPanel
-		btnPlus.BorderSizePixel = 0
+		btnPlus.Size = UDim2.new(0, 44, 0, 40)
 		btnPlus.Font = Enum.Font.Oswald
 		btnPlus.Text = ">"
-		btnPlus.TextColor3 = Config.Colors.CyanZero
 		btnPlus.TextSize = 22
 		btnPlus.ZIndex = 15
 		btnPlus.Parent = row
+		UiTheme.ApplyButton(btnPlus, UiTheme.Palette.Teal, { fillMix = 0.14, textColor = UiTheme.Palette.TealBright })
 
 		local function step(dir: number)
 			AudioController.PlayUiClick(1.1)
@@ -506,6 +510,11 @@ function MenuController.SetActive(isActive: boolean)
 		local cam = workspace.CurrentCamera
 		if cam then
 			cam.CameraType = Enum.CameraType.Custom
+			local char = localPlayer.Character
+			local hum = if char then char:FindFirstChildOfClass("Humanoid") else nil
+			if hum then
+				cam.CameraSubject = hum
+			end
 		end
 	end
 end
@@ -527,6 +536,10 @@ function MenuController.Init()
 				local sc = btn:FindFirstChild("HoverScale") :: UIScale?
 				local torn = btn:FindFirstChild("TornEdgeRight")
 
+				if brush then
+					brush.BackgroundColor3 = UiTheme.DarkTint(UiTheme.Palette.Crimson, 0.35)
+				end
+
 				local function setHover(hovered: boolean)
 					if hovered then
 						AudioController.PlayUiHover()
@@ -539,15 +552,15 @@ function MenuController.Init()
 					if torn then
 						for _, tooth in ipairs(torn:GetChildren()) do
 							if tooth:IsA("Frame") then
-								tooth.BackgroundColor3 = if hovered then Config.Colors.BoneWhite else Config.Colors.InkDark
+								tooth.BackgroundColor3 = if hovered then UiTheme.DarkTint(UiTheme.Palette.Crimson, 0.35) else UiTheme.Palette.BgDeep
 							end
 						end
 					end
 					if lbl then
-						lbl.TextColor3 = if hovered then Config.Colors.InkDark else Config.Colors.BoneWhite
+						lbl.TextColor3 = if hovered then UiTheme.Palette.Bone else UiTheme.Palette.Bone
 					end
 					if icon then
-						icon.ImageColor3 = if hovered then Config.Colors.InkDark else Config.Colors.BoneWhite
+						icon.ImageColor3 = if hovered then UiTheme.Palette.CrimsonBright else UiTheme.Palette.TealBright
 					end
 					if sc then
 						TweenService:Create(sc, if hovered then MOTION.HoverIn else MOTION.HoverOut, {

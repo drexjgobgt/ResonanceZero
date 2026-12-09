@@ -12,6 +12,7 @@ local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("RZ_Shared")
 local Config = require(Shared:WaitForChild("Config"))
+local UiTheme = require(Shared:WaitForChild("UiTheme"))
 local Remotes = ReplicatedStorage:WaitForChild("RZ_Remotes")
 
 local StoreActionRemote = Remotes:WaitForChild("StoreAction") :: RemoteEvent
@@ -92,17 +93,15 @@ end
 local function styleCardFrame(parent: Instance, height: number): Frame
 	local card = Instance.new("Frame")
 	card.Size = UDim2.new(1, -10, 0, height)
-	card.BackgroundColor3 = Config.Colors.InkDark
-	card.BackgroundTransparency = 0.14
-	card.BorderSizePixel = 0
 	card.ZIndex = 22
 	card.Parent = parent
-
-	local stroke = Instance.new("UIStroke")
-	stroke.Color = Config.Colors.BoneMuted
-	stroke.Transparency = 0.6
-	stroke.Thickness = 1
-	stroke.Parent = card
+	UiTheme.ApplyPanel(card, {
+		accent = UiTheme.Palette.BorderMuted,
+		bg = UiTheme.Palette.BgPanel,
+		transparency = 0.08,
+		withScratches = true,
+		strokeThickness = 1.2,
+	})
 
 	local pad = Instance.new("UIPadding")
 	pad.PaddingLeft = UDim.new(0, 12)
@@ -258,11 +257,8 @@ local function buildStoreTab(scroll: ScrollingFrame)
 				end
 				if price.available then
 					buyBtn.Text = "BUY  " .. price.priceText
-					buyBtn.BackgroundColor3 = Config.Colors.BoneWhite
-					buyBtn.TextColor3 = Config.Colors.InkDark
 					buyBtn.Active = true
-					buyBtn.AutoButtonColor = true
-					bStroke.Color = Config.Colors.CyanZero
+					UiTheme.ApplyButton(buyBtn, UiTheme.Palette.TealBright, { fillMix = 0.22, textColor = UiTheme.Palette.Bone })
 				else
 					buyBtn.Text = "Price unavailable"
 					buyBtn.BackgroundColor3 = Config.Colors.InkPanel
@@ -352,11 +348,8 @@ local function buildStoreTab(scroll: ScrollingFrame)
 			if not buyBtn.Parent then return end
 			if price.available then
 				buyBtn.Text = "BUY  " .. price.priceText
-				buyBtn.BackgroundColor3 = Config.Colors.BoneWhite
-				buyBtn.TextColor3 = Config.Colors.InkDark
 				buyBtn.Active = true
-				buyBtn.AutoButtonColor = true
-				bStroke.Color = Config.Colors.DangerRed
+				UiTheme.ApplyButton(buyBtn, UiTheme.Palette.CrimsonBright, { fillMix = 0.24, textColor = UiTheme.Palette.Bone })
 			else
 				buyBtn.Text = "Price unavailable"
 				buyBtn.BackgroundColor3 = Config.Colors.InkPanel
@@ -469,9 +462,7 @@ local function buildLoadoutTab(scroll: ScrollingFrame)
 			st.Color = Config.Colors.CyanZero
 		elseif unlocked then
 			actBtn.Text = "EQUIP"
-			actBtn.BackgroundColor3 = Config.Colors.BoneWhite
-			actBtn.TextColor3 = Config.Colors.InkDark
-			st.Color = Config.Colors.BoneWhite
+			UiTheme.ApplyButton(actBtn, UiTheme.Palette.TealBright, { fillMix = 0.22, textColor = UiTheme.Palette.Bone })
 			actBtn.Activated:Connect(function()
 				AudioController.PlayUiClick(1.1)
 				EquipCosmeticRemote:FireServer("flashlight", item.id)
@@ -529,14 +520,15 @@ local function buildLoadoutTab(scroll: ScrollingFrame)
 	optBtn.AnchorPoint = Vector2.new(1, 0.5)
 	optBtn.Position = UDim2.new(1, 0, 0.5, 0)
 	optBtn.Size = UDim2.fromOffset(120, 44)
-	optBtn.BackgroundColor3 = if hideOwn then Config.Colors.CyanZero else Config.Colors.InkPanel
-	optBtn.BorderSizePixel = 0
 	optBtn.Font = Enum.Font.Oswald
 	optBtn.Text = if hideOwn then "HIDE: ON" else "HIDE: OFF"
-	optBtn.TextColor3 = if hideOwn then Config.Colors.InkDark else Config.Colors.BoneWhite
 	optBtn.TextSize = 16
 	optBtn.ZIndex = 24
 	optBtn.Parent = optCard
+	UiTheme.ApplyButton(optBtn, if hideOwn then UiTheme.Palette.TealBright else UiTheme.Palette.BorderMuted, {
+		fillMix = if hideOwn then 0.24 else 0.10,
+		textColor = if hideOwn then UiTheme.Palette.TealBright else UiTheme.Palette.BoneMuted,
+	})
 
 	optBtn.Activated:Connect(function()
 		AudioController.PlayUiClick(1.05)
@@ -608,9 +600,7 @@ local function buildLoadoutTab(scroll: ScrollingFrame)
 			st.Color = Config.Colors.CyanZero
 		elseif unlocked then
 			actBtn.Text = "EQUIP"
-			actBtn.BackgroundColor3 = Config.Colors.BoneWhite
-			actBtn.TextColor3 = Config.Colors.InkDark
-			st.Color = Config.Colors.BoneWhite
+			UiTheme.ApplyButton(actBtn, UiTheme.Palette.AmberBright, { fillMix = 0.22, textColor = UiTheme.Palette.Bone })
 			actBtn.Activated:Connect(function()
 				AudioController.PlayUiClick(1.1)
 				EquipCosmeticRemote:FireServer("headgear", item.id)
@@ -671,14 +661,12 @@ local function buildPhantomTab(scroll: ScrollingFrame)
 	getTokBtn.AnchorPoint = Vector2.new(1, 0.5)
 	getTokBtn.Position = UDim2.new(1, 0, 0.5, 0)
 	getTokBtn.Size = UDim2.fromOffset(158, 46)
-	getTokBtn.BackgroundColor3 = Config.Colors.BoneWhite
-	getTokBtn.BorderSizePixel = 0
 	getTokBtn.Font = Enum.Font.Oswald
 	getTokBtn.Text = string.format("TOKENS: %d  |  BUY", tokens)
-	getTokBtn.TextColor3 = Config.Colors.InkDark
 	getTokBtn.TextSize = 16
 	getTokBtn.ZIndex = 24
 	getTokBtn.Parent = infoCard
+	UiTheme.ApplyButton(getTokBtn, UiTheme.Palette.CrimsonBright, { fillMix = 0.24, textColor = UiTheme.Palette.Bone })
 
 	getTokBtn.Activated:Connect(function()
 		AudioController.PlayUiClick(1.0)
@@ -786,8 +774,7 @@ local function buildPhantomTab(scroll: ScrollingFrame)
 			end)
 		else
 			sendBtn.Text = "HAUNT (1 TOKEN)"
-			sendBtn.BackgroundColor3 = Config.Colors.DangerRed
-			sendBtn.TextColor3 = Config.Colors.BoneWhite
+			UiTheme.ApplyButton(sendBtn, UiTheme.Palette.CrimsonBright, { fillMix = 0.26, textColor = UiTheme.Palette.Bone })
 			sendBtn.Activated:Connect(function()
 				AudioController.PlayUiClick(0.9)
 				PhantomScareRequestRemote:FireServer(target.UserId)
@@ -814,12 +801,16 @@ function StoreController.Refresh()
 			local tb = tabRow:FindFirstChild("Tab_" .. tabName) :: TextButton?
 			if tb then
 				local sel = (tabName == activeTab)
-				tb.BackgroundColor3 = if sel then Config.Colors.BoneWhite else Config.Colors.InkDark
-				tb.BackgroundTransparency = if sel then 0 else 0.25
+				local accent = if sel then UiTheme.Palette.TealBright else UiTheme.Palette.BorderMuted
+				UiTheme.ApplyButton(tb, accent, {
+					fillMix = if sel then 0.26 else 0.08,
+					textColor = if sel then UiTheme.Palette.Bone else UiTheme.Palette.BoneMuted,
+					strokeThickness = if sel then 1.8 else 1.2,
+				})
 				local lbl = tb:FindFirstChild("Label") :: TextLabel?
 				local ic = tb:FindFirstChild("Icon") :: ImageLabel?
-				if lbl then lbl.TextColor3 = if sel then Config.Colors.InkDark else Config.Colors.BoneWhite end
-				if ic then ic.ImageColor3 = if sel then Config.Colors.InkDark else Config.Colors.BoneWhite end
+				if lbl then lbl.TextColor3 = if sel then UiTheme.Palette.Bone else UiTheme.Palette.BoneMuted end
+				if ic then ic.ImageColor3 = if sel then UiTheme.Palette.TealBright else UiTheme.Palette.BoneMuted end
 			end
 		end
 	end

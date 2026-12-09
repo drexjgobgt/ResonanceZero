@@ -15,6 +15,7 @@ local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("RZ_Shared")
 local Config = require(Shared:WaitForChild("Config"))
+local UiTheme = require(Shared:WaitForChild("UiTheme"))
 local Remotes = ReplicatedStorage:WaitForChild("RZ_Remotes")
 local ObjectiveChallengeRemote = Remotes:WaitForChild("ObjectiveChallenge", 10) :: RemoteEvent?
 
@@ -121,7 +122,7 @@ local phaseNeedle: Frame? = nil
 local phaseGuideText: TextLabel? = nil
 local phaseAlignBtn: TextButton? = nil
 
-local GREEN_LOCKED = Color3.fromRGB(82, 224, 146)
+local GREEN_LOCKED = UiTheme.Palette.MossBright
 
 local TUTORIAL_CARDS: { [string]: { title: string, icon: string, body: string } } = {
 	Act1Tune = {
@@ -194,21 +195,25 @@ local function makeStroke(parent: Instance, color: Color3, thickness: number?, t
 	return st
 end
 
-local function makeButton(parent: Instance, name: string, text: string, bg: Color3, fg: Color3, size: UDim2, pos: UDim2?): TextButton
+local function makeButton(parent: Instance, name: string, text: string, accent: Color3, fg: Color3, size: UDim2, pos: UDim2?): TextButton
 	local b = Instance.new("TextButton")
 	b.Name = name
 	b.Size = size
 	if pos then b.Position = pos end
-	b.BackgroundColor3 = bg
-	b.BorderSizePixel = 0
 	b.Font = Enum.Font.Oswald
 	b.Text = text
-	b.TextColor3 = fg
 	b.TextSize = 19
-	b.AutoButtonColor = true
 	b.ZIndex = 36
 	b.Parent = parent
-	makeStroke(b, Config.Colors.CyanZero, 1.2, 0.45)
+	local strokeAccent = if accent == Config.Colors.InkPanel or accent == Config.Colors.InkDark or accent == Config.Colors.BoneWhite
+		then UiTheme.Palette.Teal
+		else accent
+	local textCol = if fg == Config.Colors.InkDark then UiTheme.Palette.Bone else fg
+	UiTheme.ApplyButton(b, strokeAccent, {
+		fillMix = if accent == Config.Colors.InkPanel or accent == Config.Colors.InkDark then 0.10 else 0.24,
+		textColor = textCol,
+		withScratches = true,
+	})
 	return b
 end
 
@@ -398,12 +403,10 @@ local function updateWaveforms(t: number)
 	if tuneLockBtn then
 		if bothLocked then
 			tuneLockBtn.Text = "READY — PRESS [SPACE] OR CLICK TO LOCK!"
-			tuneLockBtn.BackgroundColor3 = GREEN_LOCKED
-			tuneLockBtn.TextColor3 = Config.Colors.InkDark
+			UiTheme.ApplyButton(tuneLockBtn, GREEN_LOCKED, { fillMix = 0.28, textColor = GREEN_LOCKED, strokeThickness = 2.0 })
 		else
 			tuneLockBtn.Text = "LOCK FREQUENCY [SPACE]  (ALIGN FREQ + PHASE FIRST)"
-			tuneLockBtn.BackgroundColor3 = Config.Colors.BoneWhite
-			tuneLockBtn.TextColor3 = Config.Colors.InkDark
+			UiTheme.ApplyButton(tuneLockBtn, UiTheme.Palette.Teal, { fillMix = 0.14, textColor = UiTheme.Palette.Bone, strokeThickness = 1.5 })
 		end
 	end
 end
@@ -459,18 +462,20 @@ local function refreshRouteCacheReminder()
 		routeCacheHintLbl.TextColor3 = Config.Colors.CyanZero
 		routeCacheChipsRow.Visible = true
 		for i, tone in ipairs(cachedPattern.tones) do
+			local toneCol = getToneColor(tone)
 			local chip = Instance.new("TextLabel")
 			chip.Name = "RemChip_" .. tostring(i)
 			chip.LayoutOrder = i * 2 - 1
 			chip.Size = UDim2.new(0, 62, 0, 26)
-			chip.BackgroundColor3 = getToneColor(tone)
+			chip.BackgroundColor3 = UiTheme.DarkTint(toneCol, 0.25)
 			chip.BorderSizePixel = 0
 			chip.Font = Enum.Font.Oswald
 			chip.Text = tone
-			chip.TextColor3 = Config.Colors.InkDark
+			chip.TextColor3 = toneCol
 			chip.TextSize = 16
 			chip.ZIndex = 35
 			chip.Parent = routeCacheChipsRow
+			makeStroke(chip, toneCol, 1.6, 0.1)
 			local cr = Instance.new("UICorner")
 			cr.CornerRadius = UDim.new(0, 4)
 			cr.Parent = chip
@@ -502,21 +507,23 @@ local function refreshRouteSlots()
 		if chip then
 			if v then
 				local col = getToneColor(v)
-				chip.frame.BackgroundColor3 = col
-				chip.stroke.Color = Color3.new(1, 1, 1)
-				chip.stroke.Transparency = 0.25
+				chip.frame.BackgroundColor3 = UiTheme.DarkTint(col, 0.25)
+				chip.stroke.Color = col
+				chip.stroke.Thickness = 2.0
+				chip.stroke.Transparency = 0.05
 				chip.numLbl.Text = tostring(i)
-				chip.numLbl.TextColor3 = Config.Colors.InkDark
+				chip.numLbl.TextColor3 = UiTheme.Palette.BoneMuted
 				chip.toneLbl.Text = v
-				chip.toneLbl.TextColor3 = Config.Colors.InkDark
+				chip.toneLbl.TextColor3 = col
 			else
-				chip.frame.BackgroundColor3 = Config.Colors.InkPanel
-				chip.stroke.Color = Config.Colors.BoneMuted
+				chip.frame.BackgroundColor3 = UiTheme.Palette.BgPanel
+				chip.stroke.Color = UiTheme.Palette.BorderMuted
+				chip.stroke.Thickness = 1.4
 				chip.stroke.Transparency = 0.45
 				chip.numLbl.Text = tostring(i)
-				chip.numLbl.TextColor3 = Config.Colors.BoneMuted
+				chip.numLbl.TextColor3 = UiTheme.Palette.BoneMuted
 				chip.toneLbl.Text = "---"
-				chip.toneLbl.TextColor3 = Config.Colors.BoneMuted
+				chip.toneLbl.TextColor3 = UiTheme.Palette.BoneMuted
 			end
 		end
 	end
@@ -534,12 +541,10 @@ local function refreshRouteSlots()
 	if routeTransmitBtn then
 		if ready then
 			routeTransmitBtn.Text = "TRANSMIT CODE [SPACE]"
-			routeTransmitBtn.BackgroundColor3 = GREEN_LOCKED
-			routeTransmitBtn.TextColor3 = Config.Colors.InkDark
+			UiTheme.ApplyButton(routeTransmitBtn, GREEN_LOCKED, { fillMix = 0.28, textColor = GREEN_LOCKED, strokeThickness = 2.0 })
 		else
 			routeTransmitBtn.Text = string.format("ENTER %d MORE TONE(S) TO TRANSMIT", Config.RoutePatternLength - #enteredSeq)
-			routeTransmitBtn.BackgroundColor3 = Config.Colors.InkPanel
-			routeTransmitBtn.TextColor3 = Config.Colors.BoneMuted
+			UiTheme.ApplyButton(routeTransmitBtn, UiTheme.Palette.BorderMuted, { fillMix = 0.10, textColor = UiTheme.Palette.BoneMuted, strokeThickness = 1.3 })
 		end
 	end
 end
@@ -644,12 +649,10 @@ local function startAnimLoop()
 			if phaseAlignBtn then
 				if inBand then
 					phaseAlignBtn.Text = "LOCK NOW! [SPACE]"
-					phaseAlignBtn.BackgroundColor3 = GREEN_LOCKED
-					phaseAlignBtn.TextColor3 = Config.Colors.InkDark
+					UiTheme.ApplyButton(phaseAlignBtn, GREEN_LOCKED, { fillMix = 0.28, textColor = GREEN_LOCKED, strokeThickness = 2.0 })
 				else
 					phaseAlignBtn.Text = "LOCK PHASE ALIGNMENT [SPACE]"
-					phaseAlignBtn.BackgroundColor3 = Config.Colors.BoneWhite
-					phaseAlignBtn.TextColor3 = Config.Colors.InkDark
+					UiTheme.ApplyButton(phaseAlignBtn, UiTheme.Palette.Teal, { fillMix = 0.14, textColor = UiTheme.Palette.Bone, strokeThickness = 1.5 })
 				end
 			end
 		end
@@ -689,12 +692,17 @@ local function buildChallengeGui(): ScreenGui
 	card.AnchorPoint = Vector2.new(0.5, 0.5)
 	card.Position = UDim2.fromScale(0.5, 0.5)
 	card.Size = UDim2.fromOffset(700, 520)
-	card.BackgroundColor3 = Config.Colors.InkDark
-	card.BackgroundTransparency = 0.05
-	card.BorderSizePixel = 0
 	card.ZIndex = 32
 	card.Parent = sg
-	makeStroke(card, Config.Colors.CyanZero, 2, 0.2)
+	UiTheme.ApplyPanel(card, {
+		accent = UiTheme.Palette.Teal,
+		bg = UiTheme.Palette.BgDeep,
+		transparency = 0.04,
+		withScratches = true,
+		withScanlines = true,
+		withFrame9 = true,
+		strokeThickness = 1.8,
+	})
 	rootCard = card
 
 	local pad = Instance.new("UIPadding")
@@ -1090,7 +1098,7 @@ local function buildChallengeGui(): ScreenGui
 		chip.Name = "PatternChip_" .. tostring(i)
 		chip.LayoutOrder = i
 		chip.Size = UDim2.new(0.25, -9, 1, 0)
-		chip.BackgroundColor3 = Config.Colors.CyanZero
+		chip.BackgroundColor3 = UiTheme.DarkTint(UiTheme.Palette.Teal, 0.25)
 		chip.BorderSizePixel = 0
 		chip.ZIndex = 35
 		chip.Parent = patChipsRow
@@ -1099,7 +1107,7 @@ local function buildChallengeGui(): ScreenGui
 		corner.CornerRadius = UDim.new(0, 6)
 		corner.Parent = chip
 
-		local st = makeStroke(chip, Config.Colors.BoneWhite, 1.5, 0.45)
+		local st = makeStroke(chip, UiTheme.Palette.TealBright, 2.0, 0.08)
 
 		local numLbl = Instance.new("TextLabel")
 		numLbl.Name = "StepNum"
@@ -1108,8 +1116,8 @@ local function buildChallengeGui(): ScreenGui
 		numLbl.BackgroundTransparency = 1
 		numLbl.Font = Enum.Font.ArimoBold
 		numLbl.Text = "TONE " .. tostring(i)
-		numLbl.TextColor3 = Config.Colors.InkDark
-		numLbl.TextTransparency = 0.25
+		numLbl.TextColor3 = UiTheme.Palette.BoneMuted
+		numLbl.TextTransparency = 0.1
 		numLbl.TextSize = 14
 		numLbl.TextXAlignment = Enum.TextXAlignment.Left
 		numLbl.ZIndex = 36
@@ -1122,7 +1130,7 @@ local function buildChallengeGui(): ScreenGui
 		toneLbl.BackgroundTransparency = 1
 		toneLbl.Font = Enum.Font.Oswald
 		toneLbl.Text = "LOW"
-		toneLbl.TextColor3 = Config.Colors.InkDark
+		toneLbl.TextColor3 = UiTheme.Palette.Bone
 		toneLbl.TextSize = 34
 		toneLbl.ZIndex = 36
 		toneLbl.Parent = chip
@@ -1319,18 +1327,18 @@ local function buildChallengeGui(): ScreenGui
 
 	for idx, tone in ipairs(Config.RouteTones) do
 		local toneCol = getToneColor(tone)
-		local tbBtn = makeButton(toneRow, "Btn_Tone_" .. tone, string.format("[%d]  %s", idx, tone), toneCol, Config.Colors.InkDark, UDim2.new(0.25, -9, 0, 62))
+		local tbBtn = makeButton(toneRow, "Btn_Tone_" .. tone, string.format("[%d]  %s", idx, tone), toneCol, toneCol, UDim2.new(0.25, -9, 0, 62))
 		tbBtn.LayoutOrder = idx
 		tbBtn.TextSize = 22
 		local btnCorner = Instance.new("UICorner")
 		btnCorner.CornerRadius = UDim.new(0, 6)
 		btnCorner.Parent = tbBtn
-		local existingStroke = tbBtn:FindFirstChildOfClass("UIStroke")
-		if existingStroke then
-			existingStroke.Color = Color3.new(1, 1, 1)
-			existingStroke.Thickness = 1.6
-			existingStroke.Transparency = 0.35
-		end
+		UiTheme.ApplyButton(tbBtn, toneCol, {
+			fillMix = 0.25,
+			textColor = toneCol,
+			withScratches = true,
+			strokeThickness = 2.0,
+		})
 		tbBtn.Activated:Connect(function()
 			if #enteredSeq >= Config.RoutePatternLength then return end
 			playSingleTone(tone)
@@ -1470,14 +1478,19 @@ local function buildChallengeGui(): ScreenGui
 	tutOv.Name = "TutorialOverlay"
 	tutOv.Position = UDim2.fromOffset(0, 44)
 	tutOv.Size = UDim2.new(1, 0, 1, -44)
-	tutOv.BackgroundColor3 = Config.Colors.InkDark
-	tutOv.BackgroundTransparency = 0
-	tutOv.BorderSizePixel = 0
 	tutOv.Active = true
 	tutOv.Visible = false
 	tutOv.ZIndex = 50
 	tutOv.Parent = card
-	makeStroke(tutOv, Config.Colors.CyanZero, 2, 0.15)
+	UiTheme.ApplyPanel(tutOv, {
+		accent = UiTheme.Palette.Amber,
+		bg = UiTheme.Palette.BgDeep,
+		transparency = 0.02,
+		withScratches = true,
+		withScanlines = true,
+		withFrame9 = true,
+		strokeThickness = 1.8,
+	})
 	tutorialOverlay = tutOv
 
 	local tutPad = Instance.new("UIPadding")
@@ -1613,9 +1626,15 @@ local function handleServerMessage(payload: any)
 			local chip = patternChipRefs[i]
 			local tone = pat[i] or "ZERO"
 			if chip then
-				chip.frame.BackgroundColor3 = getToneColor(tone)
+				local toneCol = getToneColor(tone)
+				chip.frame.BackgroundColor3 = UiTheme.DarkTint(toneCol, 0.25)
+				chip.stroke.Color = toneCol
+				chip.stroke.Thickness = 2.0
+				chip.stroke.Transparency = 0.05
 				chip.numLbl.Text = "TONE " .. tostring(i)
+				chip.numLbl.TextColor3 = UiTheme.Palette.BoneMuted
 				chip.toneLbl.Text = tone
+				chip.toneLbl.TextColor3 = toneCol
 			end
 		end
 

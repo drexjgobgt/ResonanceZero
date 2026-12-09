@@ -1,0 +1,482 @@
+--!strict
+-- StarterPlayerScripts.RZ_Client.CutsceneController
+-- Plays server-triggered Sight-Return Story Cutscenes at the start of Act 2 and Act 3:
+-- smooth camera dolly (ZERO shake), letterbox bars, broken relay / core resonance VFX,
+-- subtitles via RZ_SubtitleGui (HudController), AudioController keys (EchoSightAwaken,
+-- NarratorEchoCanSee, NarratorEchoFullSight), and Hold-Space (1.0s) skip for solo & multiplayer.
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+
+local Shared = ReplicatedStorage:WaitForChild("RZ_Shared")
+local UiTheme = require(Shared:WaitForChild("UiTheme"))
+local Remotes = ReplicatedStorage:WaitForChild("RZ_Remotes")
+local CutsceneRemote = Remotes:WaitForChild("CutsceneEvent", 10) :: RemoteEvent?
+
+local AudioController = require(script.Parent:WaitForChild("AudioController"))
+
+local CutsceneController = {}
+
+local localPlayer = Players.LocalPlayer
+local isPlaying = false
+local cutsceneToken = 0
+local renderConn: RBXScriptConnection? = nil
+local skipHoldTime = 0
+local skipSent = false
+local SKIP_HOLD_REQUIRED = 1.0
+
+local cutsceneGui: ScreenGui? = nil
+local topBar: Frame? = nil
+local bottomBar: Frame? = nil
+local skipPill: Frame? = nil
+local skipFill: Frame? = nil
+local skipLabel: TextLabel? = nil
+local cutsceneVignette: ImageLabel? = nil
+local tempPropsFolder: Folder? = nil
+
+local onStateChangeCb: ((boolean) -> ())? = nil
+local onSubtitleCb: ((string, number) -> ())? = nil
+
+function CutsceneController.SetCallbacks(stateCb: (boolean) -> (), subtitleCb: (string, number) -> ())
+	onStateChangeCb = stateCb
+	onSubtitleCb = subtitleCb
+end
+
+function CutsceneController.IsPlaying(): boolean
+	return isPlaying
+end
+
+local function cleanupTempProps()
+	if tempPropsFolder and tempPropsFolder.Parent then
+		tempPropsFolder:Destroy()
+	end
+	tempPropsFolder = nil
+end
+
+local function buildCutsceneGui()
+	local pg = localPlayer:WaitForChild("PlayerGui")
+	local existing = pg:FindFirstChild("RZ_CutsceneGui")
+	if existing and existing:IsA("ScreenGui") then
+		existing:Destroy()
+	end
+
+	local sg = Instance.new("ScreenGui")
+	sg.Name = "RZ_CutsceneGui"
+	sg.DisplayOrder = 40
+	sg.IgnoreGuiInset = true
+	sg.ScreenInsets = Enum.ScreenInsets.None
+	sg.ResetOnSpawn = false
+	sg.Enabled = false
+	sg.Parent = pg
+	cutsceneGui = sg
+
+	cutsceneVignette = UiTheme.AttachVignette(sg, "CutsceneVignette", 0.32, 1)
+
+	local tBar = Instance.new("Frame")
+	tBar.Name = "LetterboxTop"
+	tBar.Position = UDim2.fromScale(0, -0.14)
+	tBar.Size = UDim2.fromScale(1, 0.13)
+	tBar.BackgroundColor3 = Color3.fromRGB(6, 7, 9)
+	tBar.BorderSizePixel = 0
+	tBar.Active = false
+	tBar.Interactable = false
+	tBar.ZIndex = 4
+	tBar.Parent = sg
+	topBar = tBar
+
+	local bBar = Instance.new("Frame")
+	bBar.Name = "LetterboxBottom"
+	bBar.AnchorPoint = Vector2.new(0, 1)
+	bBar.Position = UDim2.fromScale(0, 1.14)
+	bBar.Size = UDim2.fromScale(1, 0.13)
+	bBar.BackgroundColor3 = Color3.fromRGB(6, 7, 9)
+	bBar.BorderSizePixel = 0
+	bBar.Active = false
+	bBar.Interactable = false
+	bBar.ZIndex = 4
+	bBar.Parent = sg
+	bottomBar = bBar
+
+	-- Bottom-right Hold [SPACE] to Skip indicator (dark textured)
+	local pill = Instance.new("Frame")
+	pill.Name = "SkipPill"
+	pill.AnchorPoint = Vector2.new(1, 1)
+	pill.Position = UDim2.new(1, -24, 1, -22)
+	pill.Size = UDim2.fromOffset(220, 36)
+	pill.Active = false
+	pill.Interactable = false
+	pill.ZIndex = 8
+	pill.Parent = sg
+	UiTheme.ApplyPanel(pill, {
+		accent = UiTheme.Palette.Teal,
+		bg = UiTheme.Palette.BgDeep,
+		transparency = 0.12,
+		withScratches = true,
+	})
+	skipPill = pill
+
+	local track = Instance.new("Frame")
+	track.Name = "ProgressTrack"
+	track.AnchorPoint = Vector2.new(0, 1)
+	track.Position = UDim2.new(0, 0, 1, 0)
+	track.Size = UDim2.new(1, 0, 0, 4)
+	track.BackgroundColor3 = Color3.fromRGB(24, 28, 32)
+	track.BorderSizePixel = 0
+	track.ZIndex = 9
+	track.Parent = pill
+
+	local fill = Instance.new("Frame")
+	fill.Name = "ProgressFill"
+	fill.Size = UDim2.fromScale(0, 1)
+	fill.BackgroundColor3 = UiTheme.Palette.TealBright
+	fill.BorderSizePixel = 0
+	fill.ZIndex = 10
+	fill.Parent = track
+	skipFill = fill
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Name = "SkipLabel"
+	lbl.Size = UDim2.new(1, -16, 1, -4)
+	lbl.Position = UDim2.fromOffset(8, 0)
+	lbl.BackgroundTransparency = 1
+	lbl.Font = UiTheme.Fonts.Header
+	lbl.Text = "HOLD [SPACE] TO SKIP"
+	lbl.TextColor3 = UiTheme.Palette.Bone
+	lbl.TextSize = 15
+	lbl.TextXAlignment = Enum.TextXAlignment.Center
+	lbl.ZIndex = 10
+	lbl.Parent = pill
+	skipLabel = lbl
+end
+
+local function setLetterboxVisible(shown: boolean)
+	if not cutsceneGui then return end
+	local ti = TweenInfo.new(0.45, Enum.EasingStyle.Sine, Enum.EasingDirection.Out)
+	if shown then
+		cutsceneGui.Enabled = true
+		if topBar then
+			topBar.Position = UDim2.fromScale(0, -0.14)
+			TweenService:Create(topBar, ti, { Position = UDim2.fromScale(0, 0) }):Play()
+		end
+		if bottomBar then
+			bottomBar.Position = UDim2.fromScale(0, 1.14)
+			TweenService:Create(bottomBar, ti, { Position = UDim2.fromScale(0, 1) }):Play()
+		end
+	else
+		if topBar then
+			TweenService:Create(topBar, ti, { Position = UDim2.fromScale(0, -0.14) }):Play()
+		end
+		if bottomBar then
+			local tw = TweenService:Create(bottomBar, ti, { Position = UDim2.fromScale(0, 1.14) })
+			tw:Play()
+			tw.Completed:Connect(function()
+				if not isPlaying and cutsceneGui then
+					cutsceneGui.Enabled = false
+				end
+			end)
+		else
+			cutsceneGui.Enabled = false
+		end
+	end
+end
+
+local function spawnCutsceneStageProps(actNum: number, echoPos: Vector3)
+	cleanupTempProps()
+	local folder = Instance.new("Folder")
+	folder.Name = "RZ_CutsceneStageProps"
+	folder.Parent = workspace
+	tempPropsFolder = folder
+
+	-- Dramatic rim light & relay/core spark emitter so Echo's eyes & silhouette read clearly
+	local rimPart = Instance.new("Part")
+	rimPart.Name = "CutsceneRimLight"
+	rimPart.Anchored = true
+	rimPart.CanCollide = false
+	rimPart.CanQuery = false
+	rimPart.CanTouch = false
+	rimPart.Transparency = 1
+	rimPart.Size = Vector3.new(1, 1, 1)
+	rimPart.Position = echoPos + Vector3.new(2.5, 4.5, -5.5)
+	rimPart.Parent = folder
+
+	local rimLight = Instance.new("PointLight")
+	rimLight.Color = if actNum == 2 then Color3.fromRGB(95, 220, 245) else Color3.fromRGB(255, 72, 92)
+	rimLight.Brightness = 2.6
+	rimLight.Range = 28
+	rimLight.Shadows = false
+	rimLight.Parent = rimPart
+
+	if actNum == 2 then
+		-- Broken sparking optical signal relay beside the Echo
+		local relay = Instance.new("Part")
+		relay.Name = "BrokenOpticalRelay"
+		relay.Anchored = true
+		relay.CanCollide = false
+		relay.Size = Vector3.new(2.2, 4.6, 1.4)
+		relay.Material = Enum.Material.CorrodedMetal
+		relay.Color = Color3.fromRGB(38, 42, 48)
+		relay.CFrame = CFrame.new(echoPos + Vector3.new(-4.0, -1.6, -1.2)) * CFrame.Angles(0, math.rad(24), math.rad(10))
+		relay.Parent = folder
+
+		local lens = Instance.new("Part")
+		lens.Name = "RelayLens"
+		lens.Anchored = true
+		lens.CanCollide = false
+		lens.Size = Vector3.new(1.1, 1.1, 0.3)
+		lens.Material = Enum.Material.Neon
+		lens.Color = Color3.fromRGB(85, 224, 245)
+		lens.CFrame = relay.CFrame * CFrame.new(0, 1.1, -0.75)
+		lens.Parent = folder
+
+		local sparks = Instance.new("ParticleEmitter")
+		sparks.Color = ColorSequence.new(Color3.fromRGB(115, 238, 255), Color3.fromRGB(255, 190, 90))
+		sparks.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.22), NumberSequenceKeypoint.new(1, 0) })
+		sparks.Lifetime = NumberRange.new(0.25, 0.65)
+		sparks.Rate = 24
+		sparks.Speed = NumberRange.new(3, 9)
+		sparks.SpreadAngle = Vector2.new(80, 80)
+		sparks.LightEmission = 1
+		sparks.Parent = lens
+	else
+		-- Act 3 Core resonance flare particles framing the Echo
+		local flareHost = Instance.new("Part")
+		flareHost.Name = "CoreFlareHost"
+		flareHost.Anchored = true
+		flareHost.CanCollide = false
+		flareHost.Transparency = 1
+		flareHost.Size = Vector3.new(1, 1, 1)
+		flareHost.Position = echoPos + Vector3.new(0, 2.5, 1.5)
+		flareHost.Parent = folder
+
+		local flare = Instance.new("ParticleEmitter")
+		flare.Color = ColorSequence.new(Color3.fromRGB(255, 65, 86), Color3.fromRGB(85, 224, 245))
+		flare.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.45), NumberSequenceKeypoint.new(1, 0) })
+		flare.Lifetime = NumberRange.new(0.4, 1.0)
+		flare.Rate = 36
+		flare.Speed = NumberRange.new(2, 7)
+		flare.SpreadAngle = Vector2.new(160, 160)
+		flare.LightEmission = 1
+		flare.Parent = flareHost
+	end
+end
+
+local function spawnEyeAwakenBurst(actNum: number, eyePos: Vector3)
+	if not tempPropsFolder then return end
+	local host = Instance.new("Part")
+	host.Name = "EyeAwakenBurst"
+	host.Anchored = true
+	host.CanCollide = false
+	host.Transparency = 1
+	host.Size = Vector3.new(0.5, 0.5, 0.5)
+	host.Position = eyePos
+	host.Parent = tempPropsFolder
+
+	local pe = Instance.new("ParticleEmitter")
+	pe.Color = if actNum == 2
+		then ColorSequence.new(Color3.fromRGB(115, 242, 255), Color3.fromRGB(40, 130, 128))
+		else ColorSequence.new(Color3.fromRGB(255, 68, 92), Color3.fromRGB(95, 232, 255))
+	pe.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.35), NumberSequenceKeypoint.new(1, 0) })
+	pe.Lifetime = NumberRange.new(0.35, 0.8)
+	pe.Speed = NumberRange.new(2.5, 8.5)
+	pe.SpreadAngle = Vector2.new(120, 120)
+	pe.LightEmission = 1
+	pe.Rate = 0
+	pe.Parent = host
+	pe:Emit(36)
+end
+
+local function restorePlayerCamera()
+	local cam = workspace.CurrentCamera
+	if cam then
+		cam.CameraType = Enum.CameraType.Custom
+		local char = localPlayer.Character
+		local hum = if char then char:FindFirstChildOfClass("Humanoid") else nil
+		if hum then
+			cam.CameraSubject = hum
+		end
+	end
+end
+
+function CutsceneController.Stop()
+	if not isPlaying then return end
+	isPlaying = false
+	cutsceneToken += 1
+	skipHoldTime = 0
+	skipSent = false
+
+	if renderConn then
+		renderConn:Disconnect()
+		renderConn = nil
+	end
+	cleanupTempProps()
+	setLetterboxVisible(false)
+	if skipFill then skipFill.Size = UDim2.fromScale(0, 1) end
+	if skipLabel then skipLabel.Text = "HOLD [SPACE] TO SKIP" end
+
+	restorePlayerCamera()
+	if onStateChangeCb then
+		onStateChangeCb(false)
+	end
+end
+
+function CutsceneController.PlaySightCutscene(actNum: number, durationSec: number?, echoStagePos: Vector3?)
+	if not cutsceneGui then
+		buildCutsceneGui()
+	end
+	if isPlaying then
+		CutsceneController.Stop()
+	end
+
+	isPlaying = true
+	cutsceneToken += 1
+	local tok = cutsceneToken
+	skipHoldTime = 0
+	skipSent = false
+
+	local dur = math.clamp(durationSec or 10.0, 6.0, 14.0)
+	local echoPos = echoStagePos or (if actNum == 2 then Vector3.new(0, -295.5, 148) else Vector3.new(0, -295.5, 224))
+	local eyeFocus = echoPos + Vector3.new(0, 4.3, -0.5)
+
+	-- Smooth camera dolly endpoints (ZERO shake / sway / FOV kick)
+	local camStart: CFrame
+	local camMid: CFrame
+	local camEnd: CFrame
+	if actNum == 2 then
+		camStart = CFrame.lookAt(echoPos + Vector3.new(5.5, 2.2, -16.0), echoPos + Vector3.new(-1.0, 2.5, 0))
+		camMid = CFrame.lookAt(echoPos + Vector3.new(2.0, 3.6, -9.5), eyeFocus)
+		camEnd = CFrame.lookAt(echoPos + Vector3.new(0.8, 4.1, -6.4), eyeFocus)
+	else
+		camStart = CFrame.lookAt(echoPos + Vector3.new(-7.5, 1.4, -18.0), echoPos + Vector3.new(0, 3.0, 0))
+		camMid = CFrame.lookAt(echoPos + Vector3.new(-2.4, 3.4, -10.5), eyeFocus)
+		camEnd = CFrame.lookAt(echoPos + Vector3.new(-0.9, 4.2, -6.8), eyeFocus)
+	end
+
+	if onStateChangeCb then
+		onStateChangeCb(true)
+	end
+	setLetterboxVisible(true)
+	spawnCutsceneStageProps(actNum, echoPos)
+	if skipFill then skipFill.Size = UDim2.fromScale(0, 1) end
+	if skipLabel then skipLabel.Text = "HOLD [SPACE] TO SKIP" end
+
+	AudioController.DuckAmbience(dur + 0.5, 0.28)
+
+	-- Beat 1: eyes awaken & glow (~2.6s)
+	local awakenAt = if actNum == 2 then 2.8 else 2.4
+	task.delay(awakenAt, function()
+		if cutsceneToken ~= tok or not isPlaying then return end
+		AudioController.PlayKey("EchoSightAwaken", if actNum == 3 then 0.86 else 1.0, 0.92)
+		spawnEyeAwakenBurst(actNum, eyeFocus)
+	end)
+
+	-- Beat 2: operator narration line + subtitle
+	local voiceAt = if actNum == 2 then 3.2 else 2.8
+	task.delay(voiceAt, function()
+		if cutsceneToken ~= tok or not isPlaying then return end
+		if actNum == 2 then
+			AudioController.PlayKey("NarratorEchoCanSee", 1.0, 0.95)
+			if onSubtitleCb then
+				onSubtitleCb(
+					"[OPERATOR] ...the resonance is rewiring it. It's adapting — it can SEE now. Stay out of its line of sight.",
+					6.2
+				)
+			end
+		else
+			AudioController.PlayKey("NarratorEchoFullSight", 1.0, 0.95)
+			if onSubtitleCb then
+				onSubtitleCb(
+					"[OPERATOR] Full sight. Full hearing. It knows this facility better than you. Run.",
+					6.2
+				)
+			end
+		end
+	end)
+
+	-- Smooth RenderStepped camera dolly (pure ease-in-out CFrame lerp, zero shake) + Hold-Space skip
+	local elapsed = 0
+	renderConn = RunService.RenderStepped:Connect(function(dt: number)
+		if cutsceneToken ~= tok or not isPlaying then return end
+		elapsed += dt
+
+		local cam = workspace.CurrentCamera
+		if cam then
+			if cam.CameraType ~= Enum.CameraType.Scriptable then
+				cam.CameraType = Enum.CameraType.Scriptable
+			end
+			local u = math.clamp(elapsed / dur, 0, 1)
+			-- Smooth two-segment dolly: wide -> approach -> close on eyes
+			local cf: CFrame
+			if u < 0.45 then
+				local a = u / 0.45
+				local s = a * a * (3 - 2 * a)
+				cf = camStart:Lerp(camMid, s)
+			else
+				local a = (u - 0.45) / 0.55
+				local s = a * a * (3 - 2 * a)
+				cf = camMid:Lerp(camEnd, s)
+			end
+			cam.CFrame = cf
+		end
+
+		-- Hold Space for 1.0s to skip
+		if not skipSent and UserInputService:IsKeyDown(Enum.KeyCode.Space) and not UserInputService:GetFocusedTextBox() then
+			skipHoldTime = math.min(SKIP_HOLD_REQUIRED, skipHoldTime + dt)
+			if skipFill then
+				skipFill.Size = UDim2.fromScale(skipHoldTime / SKIP_HOLD_REQUIRED, 1)
+			end
+			if skipHoldTime >= SKIP_HOLD_REQUIRED then
+				skipSent = true
+				if skipLabel then skipLabel.Text = "SKIPPING..." end
+				if CutsceneRemote then
+					CutsceneRemote:FireServer("Skip")
+				end
+				CutsceneController.Stop()
+				return
+			end
+		else
+			if skipHoldTime > 0 then
+				skipHoldTime = math.max(0, skipHoldTime - dt * 2.5)
+				if skipFill then
+					skipFill.Size = UDim2.fromScale(skipHoldTime / SKIP_HOLD_REQUIRED, 1)
+				end
+			end
+		end
+
+		if elapsed >= dur then
+			CutsceneController.Stop()
+		end
+	end)
+end
+
+function CutsceneController.Init()
+	buildCutsceneGui()
+	if not CutsceneRemote then
+		CutsceneRemote = Remotes:WaitForChild("CutsceneEvent", 10) :: RemoteEvent?
+	end
+	if CutsceneRemote then
+		CutsceneRemote.OnClientEvent:Connect(function(payload: any)
+			if typeof(payload) ~= "table" then return end
+			local action = tostring(payload.action or "")
+			if action == "Start" then
+				local actNum = tonumber(payload.act) or 2
+				local dur = tonumber(payload.duration) or 10.0
+				local stagePos = if typeof(payload.echoPos) == "Vector3" then payload.echoPos else nil
+				CutsceneController.PlaySightCutscene(actNum, dur, stagePos)
+			elseif action == "End" then
+				CutsceneController.Stop()
+			end
+		end)
+	end
+
+	Shared:GetAttributeChangedSignal("MatchState"):Connect(function()
+		local st = tostring(Shared:GetAttribute("MatchState") or "Lobby")
+		if st == "Lobby" or st == "Ending" then
+			CutsceneController.Stop()
+		end
+	end)
+end
+
+return CutsceneController

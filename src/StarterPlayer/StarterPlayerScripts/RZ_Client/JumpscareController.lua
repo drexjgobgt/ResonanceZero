@@ -14,6 +14,7 @@ local TweenService = game:GetService("TweenService")
 
 local Shared = ReplicatedStorage:WaitForChild("RZ_Shared")
 local Config = require(Shared:WaitForChild("Config"))
+local UiTheme = require(Shared:WaitForChild("UiTheme"))
 
 local AudioController = require(script.Parent:WaitForChild("AudioController"))
 
@@ -50,17 +51,19 @@ local chromRed: ImageLabel? = nil
 local staticBars: { Frame } = {}
 local impactFlash: Frame? = nil
 local lockerEyesFrame: Frame? = nil
+local flipbookImg: ImageLabel? = nil
+local flipbookVignette: ImageLabel? = nil
+local flipbookToken = 0
 
 function JumpscareController.SetReduceFlashing(val: boolean)
 	reduceFlashing = val
 end
 
-function JumpscareController.SetCameraShake(val: boolean)
-	cameraShakeEnabled = val
-	if not val then
-		shakeRemaining = 0
-		shakeStrength = 0
-	end
+function JumpscareController.SetCameraShake(_val: boolean)
+	-- Hard comfort rule: camera shake is permanently disabled
+	cameraShakeEnabled = false
+	shakeRemaining = 0
+	shakeStrength = 0
 end
 
 function JumpscareController.SetPhantomCaptionCallback(cb: (string) -> ())
@@ -200,21 +203,8 @@ local function triggerScareFeedback(optInShakeRad: number, optInShakeSec: number
 		end
 	end
 
-	local cam = workspace.CurrentCamera
-	if cam and isBigCapture == true and not reduced then
-		baseFov = 70
-		fovPunchUntil = os.clock() + 0.14
-		TweenService:Create(cam, TweenInfo.new(0.05, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-			FieldOfView = baseFov + 3.5,
-		}):Play()
-		task.delay(0.05, function()
-			if workspace.CurrentCamera then
-				TweenService:Create(workspace.CurrentCamera, TweenInfo.new(0.09, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
-					FieldOfView = baseFov,
-				}):Play()
-			end
-		end)
-	end
+	-- Hard comfort rule: zero camera FOV kicks
+	fovPunchUntil = 0
 end
 
 local function ensureDistortionLayers()
@@ -255,6 +245,29 @@ local function ensureDistortionLayers()
 			flash.Parent = js
 		end
 		impactFlash = flash
+
+		local fbImg = js:FindFirstChild("FlipbookFrame") :: ImageLabel?
+		if not fbImg then
+			fbImg = Instance.new("ImageLabel")
+			fbImg.Name = "FlipbookFrame"
+			fbImg.AnchorPoint = Vector2.new(0.5, 0.5)
+			fbImg.Position = UDim2.fromScale(0.5, 0.5)
+			fbImg.Size = UDim2.fromScale(1.06, 1.06)
+			fbImg.BackgroundTransparency = 1
+			fbImg.BorderSizePixel = 0
+			fbImg.ImageTransparency = 1
+			fbImg.ScaleType = Enum.ScaleType.Crop
+			fbImg.Active = false
+			fbImg.Interactable = false
+			fbImg.Visible = false
+			fbImg.ZIndex = 6
+			fbImg.Parent = js
+		end
+		flipbookImg = fbImg
+		flipbookVignette = UiTheme.AttachVignette(js, "FlipbookVignette", 1, 7)
+		if flipbookVignette then
+			flipbookVignette.Visible = false
+		end
 
 		local staticHost = js:FindFirstChild("StaticNoiseLayer") :: Frame?
 		if not staticHost then
@@ -333,6 +346,134 @@ local function playAftershockTail(fearDelta: number, withTinnitus: boolean?)
 			AudioController.PlayKey("TinnitusRingTail", 1.0, if reduced then 0.32 else 0.55)
 		end
 	end)
+end
+
+-- Preloads any configured JumpscareFlipbooks frame IDs via ContentProvider:PreloadAsync
+local function preloadFlipbooksAsync()
+	local fbTable = Config.JumpscareFlipbooks
+	if typeof(fbTable) ~= "table" then return end
+	local toLoad: { Instance } = {}
+	for _, entry in pairs(fbTable) do
+		if typeof(entry) == "table" and typeof(entry.frames) == "table" then
+			for _, id in ipairs(entry.frames) do
+				if typeof(id) == "string" and id ~= "" then
+					local il = Instance.new("ImageLabel")
+					il.Image = id
+					table.insert(toLoad, il)
+				end
+			end
+		end
+	end
+	if #toLoad == 0 then return end
+	task.spawn(function()
+		pcall(function()
+			ContentProvider:PreloadAsync(toLoad)
+		end)
+		for _, il in ipairs(toLoad) do
+			il:Destroy()
+		end
+	end)
+end
+
+-- Plays a Blender-rendered jumpscare flipbook if Config.JumpscareFlipbooks[entityKey].frames is non-empty.
+-- Returns true if flipbook played, false if caller should fall back to standard CCTV still sequence.
+local function playFlipbookScare(entityKey: "Echo" | "Mimic", text: string): boolean
+	local fbTable = Config.JumpscareFlipbooks
+	local spec = if typeof(fbTable) == "table" then fbTable[entityKey] else nil
+	if not (spec and typeof(spec.frames) == "table" and #spec.frames > 0) then
+		return false
+	end
+	if not fxGui then return false end
+	ensureDistortionLayers()
+	local js = fxGui:FindFirstChild("JumpscareOverlay") :: Frame?
+	if not (js and flipbookImg) then return false end
+
+	local frames = spec.frames :: { string }
+	local fps = math.clamp(tonumber(spec.fps) or 16, 4, 60)
+	local holdLast = math.clamp(tonumber(spec.holdLast) or 0.5, 0.1, 3.0)
+	local stepSec = 1 / fps
+	local reduced = isReduced()
+
+	flipbookToken += 1
+	stillSequenceToken += 1
+	local tok = flipbookToken
+	AudioController.PlayKey(if entityKey == "Mimic" then "MimicJumpscareScream" else "EchoJumpscareShriek", 1.0, 1.0)
+
+	local sImg = js:FindFirstChild("ScareImage") :: ImageLabel?
+	local txt = js:FindFirstChild("ScareText") :: TextLabel?
+	if sImg then sImg.Visible = false end
+	if chromCyan then chromCyan.Visible = false end
+	if chromRed then chromRed.Visible = false end
+	if txt then txt.Text = text end
+
+	js.Visible = true
+	js.BackgroundColor3 = Color3.fromRGB(8, 8, 10)
+	js.BackgroundTransparency = 0.15
+
+	flipbookImg.Visible = true
+	flipbookImg.Position = UDim2.fromScale(0.5, 0.5)
+	flipbookImg.ImageTransparency = 0
+	if flipbookVignette then
+		flipbookVignette.Visible = true
+		flipbookVignette.ImageTransparency = if reduced then 0.35 else 0.18
+	end
+
+	-- Quick red/white impact flash on frame 1 unless ReduceFlashing is ON
+	if impactFlash and not reduced then
+		impactFlash.Visible = true
+		impactFlash.BackgroundColor3 = Color3.fromRGB(220, 48, 56)
+		impactFlash.BackgroundTransparency = 0.42
+		task.delay(0.08, function()
+			if flipbookToken ~= tok or not impactFlash then return end
+			impactFlash.BackgroundColor3 = Color3.fromRGB(240, 236, 228)
+			impactFlash.BackgroundTransparency = 0.65
+			task.delay(0.06, function()
+				if flipbookToken == tok and impactFlash then
+					impactFlash.Visible = false
+				end
+			end)
+		end)
+	elseif impactFlash then
+		impactFlash.Visible = false
+	end
+
+	task.spawn(function()
+		for _, frameId in ipairs(frames) do
+			if flipbookToken ~= tok or not flipbookImg then return end
+			flipbookImg.Image = frameId
+			-- Slight UI-only position jitter (NEVER camera shake)
+			if not reduced then
+				local jx = math.random(-10, 10)
+				local jy = math.random(-8, 8)
+				flipbookImg.Position = UDim2.new(0.5, jx, 0.5, jy)
+			else
+				flipbookImg.Position = UDim2.fromScale(0.5, 0.5)
+			end
+			task.wait(stepSec)
+		end
+
+		if flipbookToken ~= tok or not flipbookImg then return end
+		flipbookImg.Position = UDim2.fromScale(0.5, 0.5)
+		task.wait(holdLast)
+		if flipbookToken ~= tok or not flipbookImg then return end
+
+		local fadeTi = TweenInfo.new(0.38, Enum.EasingStyle.Sine, Enum.EasingDirection.Out)
+		TweenService:Create(flipbookImg, fadeTi, { ImageTransparency = 1 }):Play()
+		if flipbookVignette then
+			TweenService:Create(flipbookVignette, fadeTi, { ImageTransparency = 1 }):Play()
+		end
+		local tw = TweenService:Create(js, fadeTi, { BackgroundTransparency = 1 })
+		tw:Play()
+		tw.Completed:Connect(function()
+			if flipbookToken == tok then
+				js.Visible = false
+				if flipbookImg then flipbookImg.Visible = false end
+				if flipbookVignette then flipbookVignette.Visible = false end
+			end
+		end)
+	end)
+
+	return true
 end
 
 -- Plays a 2-4 frame flash sequence of uploaded CCTV stills layered with chromatic split + CRT static noise.
@@ -646,17 +787,19 @@ local function playMimicRevealScare(payload: any)
 			ensureCameraLoop()
 		end
 
-		triggerScareFeedback(0.030, 0.32, false, false)
-		playScareStillSequence(
-			{
-				Config.ImageAssets.ScareMimic01,
-				Config.ImageAssets.ScareEcho04,
-				Config.ImageAssets.ScareMimic01,
-			},
-			tostring(payload.text or "IT WAS NEVER THEM"),
-			0.13,
-			0.20
-		)
+		triggerScareFeedback(0, 0, false, false)
+		if not playFlipbookScare("Mimic", tostring(payload.text or "IT WAS NEVER THEM")) then
+			playScareStillSequence(
+				{
+					Config.ImageAssets.ScareMimic01,
+					Config.ImageAssets.ScareEcho04,
+					Config.ImageAssets.ScareMimic01,
+				},
+				tostring(payload.text or "IT WAS NEVER THEM"),
+				0.13,
+				0.20
+			)
+		end
 		playAftershockTail(0.50, true)
 
 		task.delay(0.55, function()
@@ -690,18 +833,20 @@ local function playCaptureScare(payload: any)
 			ensureCameraLoop()
 		end
 
-		triggerScareFeedback(0.032, 0.35, true, false)
-		playScareStillSequence(
-			{
-				Config.ImageAssets.ScareEcho01,
-				Config.ImageAssets.ScareEcho02,
-				Config.ImageAssets.ScareEcho03,
-				Config.ImageAssets.ScareEcho04,
-			},
-			tostring(payload.text or "CAPTURED BY THE ECHO"),
-			0.12,
-			0.20
-		)
+		triggerScareFeedback(0, 0, false, false)
+		if not playFlipbookScare("Echo", tostring(payload.text or "CAPTURED BY THE ECHO")) then
+			playScareStillSequence(
+				{
+					Config.ImageAssets.ScareEcho01,
+					Config.ImageAssets.ScareEcho02,
+					Config.ImageAssets.ScareEcho03,
+					Config.ImageAssets.ScareEcho04,
+				},
+				tostring(payload.text or "CAPTURED BY THE ECHO"),
+				0.12,
+				0.20
+			)
+		end
 		playAftershockTail(0.55, true)
 
 		task.delay(0.6, function()
@@ -1126,6 +1271,7 @@ function JumpscareController.Init()
 			il:Destroy()
 		end
 	end)
+	preloadFlipbooksAsync()
 
 	localPlayer:GetAttributeChangedSignal("Hidden"):Connect(function()
 		if localPlayer:GetAttribute("Hidden") ~= true and fxGui then
@@ -1141,6 +1287,9 @@ function JumpscareController.Init()
 	Shared:GetAttributeChangedSignal("MatchState"):Connect(function()
 		local st = tostring(Shared:GetAttribute("MatchState") or "Lobby")
 		setAct3BeaconsActive(st == "Act3")
+		if st == "Descending" or st == "Act1" then
+			preloadFlipbooksAsync()
+		end
 		if st == "Lobby" or st == "Ending" then
 			JumpscareController.ClearMimic()
 		end

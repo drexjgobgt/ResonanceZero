@@ -31,13 +31,17 @@ local fearVignetteEdges: { Frame } = {}
 
 -- Cached facility ceiling lights for flicker, buzz, Echo drain, and Act 3 red pulse
 type LightEntry = {
-	light: PointLight,
+	light: Light,
 	part: BasePart,
 	origBrightness: number,
 	origColor: Color3,
 	flickers: boolean,
 	phaseOffset: number,
 	buzzSound: Sound?,
+	glow: PointLight?,
+	glowOrig: number?,
+	bulb: BasePart?,
+	bulbColor: Color3?,
 }
 local facilityLights: { LightEntry } = {}
 
@@ -166,8 +170,8 @@ local function bindMapLights(mapFolder: Instance)
 			end
 			idx += 1
 			local flickers = (idx % 3 == 0)
-			-- Darker, moodier baseline ceiling light so flashlight matters more
-			local tunedOrig = math.clamp(desc.Brightness * 0.58, 0.35, 1.35)
+			-- Balanced horror baseline ceiling light so walls & silhouettes read without flashlight while keeping mood
+			local tunedOrig = math.clamp(desc.Brightness * 0.88, 0.65, 1.65)
 			desc.Brightness = tunedOrig
 
 			local buzz: Sound? = nil
@@ -193,6 +197,32 @@ local function bindMapLights(mapFolder: Instance)
 				flickers = flickers,
 				phaseOffset = idx * 1.73,
 				buzzSound = buzz,
+			})
+		end
+	end
+
+	-- RZ_PRP_HorrorLamp_01 pendants (Map.HorrorLamps): LampMode = Steady | Flicker | Dead
+	local lamps = mapFolder:FindFirstChild("HorrorLamps")
+	if lamps then
+		for _, lamp in ipairs(lamps:GetChildren()) do
+			local bulb = lamp:FindFirstChild("Bulb")
+			local spot = if bulb then bulb:FindFirstChild("LampLight") else nil
+			if not (bulb and bulb:IsA("BasePart") and spot and spot:IsA("Light")) then continue end
+			if lamp:GetAttribute("LampMode") == "Dead" then continue end
+			idx += 1
+			local glow = bulb:FindFirstChild("LampGlow")
+			table.insert(facilityLights, {
+				light = spot,
+				part = bulb,
+				origBrightness = spot.Brightness,
+				origColor = spot.Color,
+				flickers = lamp:GetAttribute("LampMode") == "Flicker",
+				phaseOffset = idx * 1.73,
+				buzzSound = nil,
+				glow = if glow and glow:IsA("PointLight") then glow else nil,
+				glowOrig = if glow and glow:IsA("PointLight") then glow.Brightness else nil,
+				bulb = bulb,
+				bulbColor = bulb.Color,
 			})
 		end
 	end
@@ -586,6 +616,15 @@ function HorrorAtmosphereController.Init()
 
 				entry.light.Brightness = targetB
 				entry.light.Color = targetCol
+				if entry.bulb then
+					local ratio = math.clamp(targetB / math.max(entry.origBrightness, 0.01), 0, 1)
+					if entry.glow and entry.glowOrig then
+						entry.glow.Brightness = entry.glowOrig * ratio
+						entry.glow.Color = targetCol
+					end
+					local bulbCol = if isAct3 then targetCol else (entry.bulbColor or targetCol)
+					entry.bulb.Color = Color3.fromRGB(26, 22, 18):Lerp(bulbCol, ratio)
+				end
 			end
 
 			-- 6) Random 3D positional horror one-shots in dark corners

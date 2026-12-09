@@ -17,13 +17,13 @@ local WorldSfxRemote = Remotes:WaitForChild("WorldSfx") :: RemoteEvent
 local AudioCueRemote = Remotes:WaitForChild("AudioCue", 10) :: RemoteEvent?
 
 -- Load Claude-owned AudioIds safely (empty string = fallback to Config.AudioAssets)
-local AudioIds: { [string]: string } = {}
+local AudioIds: { [string]: any } = {}
 do
 	local mod = Shared:FindFirstChild("AudioIds")
 	if mod and mod:IsA("ModuleScript") then
 		local ok, res = pcall(require, mod)
 		if ok and typeof(res) == "table" then
-			AudioIds = res :: { [string]: string }
+			AudioIds = res :: { [string]: any }
 		end
 	end
 end
@@ -62,14 +62,21 @@ local echoWatcherToken = 0
 local dampenerHums: { [Instance]: Sound } = {}
 local dampenerConns: { RBXScriptConnection } = {}
 
-local function normalizeSoundId(raw: string?): string
+local function normalizeSoundId(raw: any): string
+	if typeof(raw) == "number" then
+		if raw <= 0 or raw ~= raw then return "" end
+		return "rbxassetid://" .. tostring(math.floor(raw))
+	end
 	if typeof(raw) ~= "string" then return "" end
 	local trimmed = string.gsub(raw, "^%s*(.-)%s*$", "%1")
-	if trimmed == "" then return "" end
+	if trimmed == "" or trimmed == "0" or trimmed == "rbxassetid://0" then return "" end
 	if string.sub(trimmed, 1, 13) == "rbxassetid://" then
+		local numPart = string.sub(trimmed, 14)
+		if numPart == "" or numPart == "0" then return "" end
 		return trimmed
 	end
 	if string.match(trimmed, "^%d+$") then
+		if tonumber(trimmed) == 0 then return "" end
 		return "rbxassetid://" .. trimmed
 	end
 	return trimmed
@@ -220,7 +227,7 @@ end
 -- Play an ElevenLabs AudioIds key (with automatic Config.AudioAssets fallback) in 2D on its SoundGroup
 function AudioController.PlayKey(key: string, pitchOverride: number?, volumeMult: number?): Sound?
 	local soundId, busName, baseVol, basePitch = AudioController.ResolveKey(key)
-	if soundId == "" then return nil end
+	if soundId == "" or soundId == "rbxassetid://0" then return nil end
 
 	local snd = Instance.new("Sound")
 	snd.Name = "RZ_Key_" .. key
@@ -248,7 +255,7 @@ end
 -- Play an ElevenLabs AudioIds key in 3D at a world position
 function AudioController.PlayKey3D(key: string, worldPos: Vector3, maxDist: number?, volumeMult: number?, pitchOverride: number?)
 	local soundId, busName, baseVol, basePitch = AudioController.ResolveKey(key)
-	if soundId == "" then return end
+	if soundId == "" or soundId == "rbxassetid://0" then return end
 
 	local anchor = Instance.new("Part")
 	anchor.Name = "RZ_AudioKeyAnchor_" .. key
@@ -842,7 +849,9 @@ local function attachEchoKit(echoModel: Model)
 
 			if (st == "Patrol" or st == "Investigate" or st == "LostTrack") and now >= nextClick then
 				nextClick = now + math.random(5, 10)
-				AudioController.PlayKeyOnInstance("EchoClicks", root, 10, 90, 0.85, 0.92 + math.random() * 0.18)
+				local blind = echoModel:GetAttribute("EchoCanSee") == false
+				local clickKey = if blind and math.random() < 0.5 then "EchoBlindListen" else "EchoClicks"
+				AudioController.PlayKeyOnInstance(clickKey, root, 10, 90, 0.85, 0.92 + math.random() * 0.18)
 			end
 
 			if st == "Patrol" and now >= nextGroan then

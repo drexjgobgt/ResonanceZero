@@ -18,6 +18,7 @@ local FlashlightController = require(script.Parent:WaitForChild("FlashlightContr
 local ChallengeController = require(script.Parent:WaitForChild("ChallengeController"))
 local NoiseMeterController = require(script.Parent:WaitForChild("NoiseMeterController"))
 local LiftSceneController = require(script.Parent:WaitForChild("LiftSceneController"))
+local CutsceneController = require(script.Parent:WaitForChild("CutsceneController"))
 local MenuController = require(script.Parent:WaitForChild("MenuController"))
 local HudController = require(script.Parent:WaitForChild("HudController"))
 local StoreController = require(script.Parent:WaitForChild("StoreController"))
@@ -36,6 +37,7 @@ FlashlightController.Init()
 ChallengeController.Init()
 NoiseMeterController.Init()
 LiftSceneController.Init()
+CutsceneController.Init()
 HudController.Init()
 StoreController.Init()
 EchoClientController.Init()
@@ -96,9 +98,10 @@ local function applyClientViewState()
 		CursorController.SetUnlockReason("Spectating", false)
 		CursorController.SetFirstPersonMatch(true, false)
 	elseif (matchState == "Act1" or matchState == "Act2" or matchState == "Act3") and inMatch then
-		HudController.SetMode("Gameplay")
-		MovementController.SetEnabled(not ChallengeController.IsOpen())
-		FlashlightController.SetActive(true)
+		local inCutscene = CutsceneController.IsPlaying()
+		HudController.SetMode(if inCutscene then "Cutscene" else "Gameplay")
+		MovementController.SetEnabled(not ChallengeController.IsOpen() and not inCutscene)
+		FlashlightController.SetActive(not inCutscene)
 		if matchState == "Act3" then
 			LightingProfiles.Apply("Act3", false)
 			AudioController.SetZoneAmbience("Act3")
@@ -112,7 +115,7 @@ local function applyClientViewState()
 		CursorController.SetUnlockReason("Ending", false)
 		CursorController.SetUnlockReason("Lobby", false)
 		CursorController.SetUnlockReason("Spectating", isSpec)
-		if isSpec then
+		if isSpec or inCutscene then
 			CursorController.SetFirstPersonMatch(false, false)
 		else
 			if not ChallengeController.IsOpen() then
@@ -159,10 +162,25 @@ LiftSceneController.SetCallbacks(
 	end
 )
 
+CutsceneController.SetCallbacks(
+	function(playing: boolean)
+		if playing and ChallengeController.IsOpen() then
+			ChallengeController.Close(false)
+		end
+		if playing then
+			StoreController.Close()
+		end
+		applyClientViewState()
+	end,
+	function(subtitle: string, dur: number)
+		HudController.ShowRadioCaption(subtitle, dur, true)
+	end
+)
+
 local function syncCameraShake()
-	local enabled = localPlayer:GetAttribute("CameraShake") == true
-	JumpscareController.SetCameraShake(enabled)
-	LiftSceneController.SetCameraShake(enabled)
+	-- Comfort rule: camera shake is permanently disabled
+	JumpscareController.SetCameraShake(false)
+	LiftSceneController.SetCameraShake(false)
 end
 
 ChallengeController.SetCallbacks(

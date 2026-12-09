@@ -28,6 +28,8 @@ local lastDrainTime = 0
 local lastSentCrouch = false
 local lastSentSprint = false
 local currentCrouchY = 0
+local localBaseHipHeight: number? = nil
+local crouchPoseAlpha: { [Player]: number } = {}
 local reducedMotion = false
 local lastLureTime = -999
 local onStaminaChanged: ((number) -> ())? = nil
@@ -176,6 +178,105 @@ function MovementController.Init()
 		local targetCrouchY = if isCrouching then Config.CrouchCameraOffsetY else 0
 		currentCrouchY += (targetCrouchY - currentCrouchY) * math.min(1, dt * 10)
 		hum.CameraOffset = Vector3.new(0, currentCrouchY, 0)
+
+		-- Smooth local HipHeight crouch drop (mirrors server NoiseService so third-person Lobby & vents work identically to in-match)
+		if localBaseHipHeight == nil or (not isCrouching and hum.HipHeight > (localBaseHipHeight or 0) + 0.05) then
+			if not isCrouching then
+				localBaseHipHeight = hum.HipHeight
+			end
+		end
+		if localBaseHipHeight and not hidden then
+			local targetHH = if isCrouching then math.max(0.5, localBaseHipHeight - 0.85) else localBaseHipHeight
+			hum.HipHeight += (targetHH - hum.HipHeight) * math.min(1, dt * 12)
+		end
+	end)
+
+	-- Procedural R15/R6 crouch body animation (runs on Stepped after Animator so it blends cleanly with walk/idle in BOTH Lobby & Match)
+	local function findMotor(char: Model, partName: string, motorName: string): Motor6D?
+		local part = char:FindFirstChild(partName)
+		if not part then return nil end
+		local m = part:FindFirstChild(motorName)
+		return if (m and m:IsA("Motor6D")) then m else nil
+	end
+
+	local function applyCrouchPose(char: Model, alpha: number)
+		if alpha <= 0.005 then return end
+		local lowerTorso = char:FindFirstChild("LowerTorso")
+		if lowerTorso then
+			-- R15 procedural tactical crouch (pelvis drop + forward waist lean + knee/hip bend)
+			local rootM = findMotor(char, "LowerTorso", "Root")
+			local waistM = findMotor(char, "UpperTorso", "Waist")
+			local lHip = findMotor(char, "LeftUpperLeg", "LeftHip")
+			local rHip = findMotor(char, "RightUpperLeg", "RightHip")
+			local lKnee = findMotor(char, "LeftLowerLeg", "LeftKnee")
+			local rKnee = findMotor(char, "RightLowerLeg", "RightKnee")
+			local lAnkle = findMotor(char, "LeftFoot", "LeftAnkle")
+			local rAnkle = findMotor(char, "RightFoot", "RightAnkle")
+			local neckM = findMotor(char, "Head", "Neck")
+
+			if rootM then
+				rootM.Transform = rootM.Transform * CFrame.new(0, -0.55 * alpha, 0)
+			end
+			if waistM then
+				waistM.Transform = waistM.Transform * CFrame.Angles(math.rad(-22) * alpha, 0, 0)
+			end
+			if neckM then
+				neckM.Transform = neckM.Transform * CFrame.Angles(math.rad(16) * alpha, 0, 0)
+			end
+			if lHip then
+				lHip.Transform = lHip.Transform * CFrame.Angles(math.rad(56) * alpha, 0, math.rad(-4) * alpha)
+			end
+			if rHip then
+				rHip.Transform = rHip.Transform * CFrame.Angles(math.rad(56) * alpha, 0, math.rad(4) * alpha)
+			end
+			if lKnee then
+				lKnee.Transform = lKnee.Transform * CFrame.Angles(math.rad(-78) * alpha, 0, 0)
+			end
+			if rKnee then
+				rKnee.Transform = rKnee.Transform * CFrame.Angles(math.rad(-78) * alpha, 0, 0)
+			end
+			if lAnkle then
+				lAnkle.Transform = lAnkle.Transform * CFrame.Angles(math.rad(22) * alpha, 0, 0)
+			end
+			if rAnkle then
+				rAnkle.Transform = rAnkle.Transform * CFrame.Angles(math.rad(22) * alpha, 0, 0)
+			end
+		else
+			-- R6 fallback crouch bend
+			local rootJ = findMotor(char, "HumanoidRootPart", "RootJoint")
+			if rootJ then
+				rootJ.Transform = rootJ.Transform * CFrame.new(0, 0, -0.85 * alpha) * CFrame.Angles(math.rad(16) * alpha, 0, 0)
+			end
+		end
+	end
+
+	Players.PlayerRemoving:Connect(function(p)
+		crouchPoseAlpha[p] = nil
+	end)
+
+	localPlayer.CharacterAdded:Connect(function()
+		localBaseHipHeight = nil
+	end)
+
+	RunService.Stepped:Connect(function(_t: number, dt: number)
+		for _, p in ipairs(Players:GetPlayers()) do
+			local char = p.Character
+			if not char then
+				crouchPoseAlpha[p] = nil
+				continue
+			end
+			local wantCrouch = if p == localPlayer
+				then (isCrouching and localPlayer:GetAttribute("Hidden") ~= true and localPlayer:GetAttribute("InMenu") ~= true)
+				else (p:GetAttribute("Crouching") == true and p:GetAttribute("Hidden") ~= true)
+			local cur = crouchPoseAlpha[p] or 0
+			local target = if wantCrouch then 1 else 0
+			cur += (target - cur) * math.min(1, dt * 12)
+			if cur < 0.004 and target == 0 then cur = 0 end
+			crouchPoseAlpha[p] = cur
+			if cur > 0.005 then
+				applyCrouchPose(char, cur)
+			end
+		end
 	end)
 end
 

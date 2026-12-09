@@ -33,6 +33,11 @@ SFX = [
     ("TinnitusRingTail", "High pitched ear ringing tinnitus after an explosion, soft decay, muffled slow heartbeat underneath", 3, False),
     ("BreakerSnapCascade", "Heavy industrial electrical relay snapping off followed by a glass light bulb popping, lights dying in a corridor", 1.5, False),
     ("BreathRightBehindNeck", "Very close cold wet exhale right behind the listener's ear in dead silence, followed by a subtle click in the throat, binaural, creepy", 2, False),
+    # Blind Act 1 / sight-return cutscenes / Blender flipbook jumpscares
+    ("EchoSightAwaken", "Wet tearing flesh as sealed eyelids rip open, then a rising electrical resonance whine and a deep inhuman inhale, horror creature awakening", 4, False),
+    ("EchoJumpscareShriek", "Sudden extremely loud inhuman distorted shriek with metallic resonance and wet gurgle, horror jumpscare sting", 1.6, False),
+    ("MimicJumpscareScream", "Sudden distorted human scream warping into a glitched demonic screech with bones cracking, horror jumpscare sting", 1.6, False),
+    ("EchoBlindListen", "Blind creature in a dark concrete corridor making slow wet clicking sounds and sniffing, listening carefully, quiet and tense", 3.5, False),
 ]
 
 TTS = [
@@ -48,6 +53,9 @@ TTS = [
     ("MimicLureComeHere_raw", "N2lVS1w4EtoT3dr4eOWO", "Hey... over here... I found the panel... come look.", 0.25, 0.5),
     ("MimicLureWaitForMe_raw", "N2lVS1w4EtoT3dr4eOWO", "Wait! Don't leave me in the dark!", 0.3, 0.6),
     ("LiftArrivalAlert_raw", "onwK4e9ZLuTAKqWW03F9", "Sub-level zero breach doors unsealed. Warning. Unidentified biosignature detected ahead.", 0.7, 0.1),
+    ("NarratorEchoBlindTip_raw", "onwK4e9ZLuTAKqWW03F9", "Listen carefully. The thing down there is blind. It hunts by sound. Move slow... stay quiet.", 0.45, 0.25),
+    ("NarratorEchoCanSee_raw", "onwK4e9ZLuTAKqWW03F9", "Wait... the resonance is rewiring it. It's adapting. It can see now. Stay out of its line of sight!", 0.35, 0.45),
+    ("NarratorEchoFullSight_raw", "onwK4e9ZLuTAKqWW03F9", "Full sight. Full hearing. It knows this facility better than you do... Run.", 0.35, 0.5),
 ]
 
 def post(url, payload):

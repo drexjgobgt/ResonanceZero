@@ -21,3 +21,10 @@ SoundproofDoorUnlock 8d2cf4bb-4c65-464c-953e-082730eeb228
 NarratorAct1 fc3c231a-89b0-40cc-8bac-d8932b882116
 NarratorAct2 b5833317-e09f-4792-b412-b4a0d3fc6d38
 NarratorAct3 78d1a4b3-b46e-4d9e-99a0-4152900a679f
+EchoSightAwaken a76fc8aa-9ba4-41a6-888c-771d76dc4423
+EchoJumpscareShriek fc05609d-f28e-4b4e-98a3-71ca58b4fa06
+MimicJumpscareScream e2093402-9bde-443c-8979-11eb5c7d69a3
+EchoBlindListen ff3f45bc-991f-40e8-b2c9-68d9aec102c5
+NarratorEchoBlindTip a645c256-3ed4-4919-93aa-fe88753523c9
+NarratorEchoCanSee 0766133f-89d0-46e8-9811-e3e8ed491c22
+NarratorEchoFullSight eca58f82-9c45-44a4-97e6-3dc452a9280d

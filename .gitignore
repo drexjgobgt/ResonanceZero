@@ -7,3 +7,6 @@ __pycache__/
 .env
 *.key
 secrets/
+
+# Blender raw renders (reproducible via tools/blender)
+assets/images/jumpscare/raw_*/

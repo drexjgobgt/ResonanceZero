@@ -88,7 +88,9 @@ Config.NoiseMax = 100
 Config.NoiseDecayPerSec = 12
 Config.NoiseSprintGainPerSec = 42
 Config.NoiseWalkGainPerSec = 10
+Config.NoiseWalkCap = 42
 Config.NoiseCrouchGainPerSec = 0.5
+Config.NoiseLandingBurst = 28
 Config.NoiseInteractBurst = 25
 Config.NoiseResonatorBurst = 30
 Config.NoiseFlashlightClick = 4
@@ -128,8 +130,11 @@ Config.EchoLureHearRadius = 140
 Config.EchoHearThreshold = 22
 Config.EchoHighNoiseChaseThreshold = 72
 Config.EchoSightRange = 40
+Config.EchoAct3SightRange = 56
 Config.EchoDangerRadius = 40
 Config.EchoSightAngleDeg = 85
+Config.EchoAct3SightAngleDeg = 120
+Config.EchoBlindCollisionAlertNoise = 10
 Config.EchoCaptureRange = 4.2
 Config.EchoLostTrackDuration = 8.0
 Config.EchoRepathInterval = 0.45
@@ -373,6 +378,13 @@ Config.AudioKeyProfiles = {
 	NarratorAct1 = { fallback = "RadioStatic", group = "Voice", volume = 0.75, pitch = 1.0, looped = false },
 	NarratorAct2 = { fallback = "RadioStatic", group = "Voice", volume = 0.75, pitch = 1.0, looped = false },
 	NarratorAct3 = { fallback = "RadioStatic", group = "Voice", volume = 0.75, pitch = 1.0, looped = false },
+	EchoSightAwaken = { fallback = "CatastropheSting", group = "SFX", volume = 0.78, pitch = 0.92, looped = false },
+	NarratorEchoCanSee = { fallback = "RadioStatic", group = "Voice", volume = 0.76, pitch = 1.0, looped = false },
+	NarratorEchoFullSight = { fallback = "RadioStatic", group = "Voice", volume = 0.78, pitch = 0.96, looped = false },
+	NarratorEchoBlindTip = { fallback = "RadioStatic", group = "Voice", volume = 0.74, pitch = 1.0, looped = false },
+	EchoBlindListen = { fallback = "EchoClicks", group = "SFX", volume = 0.7, pitch = 1.0, looped = false },
+	EchoJumpscareShriek = { fallback = "CatastropheSting", group = "SFX", volume = 0.95, pitch = 1.0, looped = false },
+	MimicJumpscareScream = { fallback = "CatastropheSting", group = "SFX", volume = 0.95, pitch = 1.0, looped = false },
 }
 
 -- World Anchors (canonical coordinates)
@@ -391,6 +403,39 @@ Config.Colors = {
 	CyanZero = Color3.fromRGB(127, 214, 232),
 	DangerRed = Color3.fromRGB(200, 55, 45),
 	WarnAmber = Color3.fromRGB(224, 168, 68),
+}
+
+-- Dark Textured UI Overlay Asset IDs (used by RZ_Shared.UiTheme)
+Config.UiTextures = {
+	GrungePanel = "rbxassetid://124970393216573",
+	Scratches = "rbxassetid://102447856777966",
+	Scanlines = "rbxassetid://72825412104595",
+	FramePanel9 = "rbxassetid://78374966246924",
+	Vignette = "rbxassetid://129551346413845",
+}
+
+-- Blender-rendered Jumpscare Flipbook Hooks (populated with rbxassetid strings when ready)
+Config.JumpscareFlipbooks = {
+	Echo = {
+		-- Blender render (tools/blender/jumpscare_echo.py): far stare, blackout flickers, lunge into the lens
+		frames = {
+			"rbxassetid://117682908857095",
+			"rbxassetid://102072207962468",
+			"rbxassetid://114592747901776",
+			"rbxassetid://112585713725402",
+			"rbxassetid://109970547637482",
+			"rbxassetid://106281193911958",
+			"rbxassetid://134022755080823",
+			"rbxassetid://131311634019715",
+			"rbxassetid://113941711740246",
+			"rbxassetid://71312370767759",
+			"rbxassetid://117615030869961",
+			"rbxassetid://90122102294053",
+		},
+		fps = 16,
+		holdLast = 0.55,
+	},
+	Mimic = { frames = {}, fps = 16, holdLast = 0.5 },
 }
 
 -- Uploaded Image Asset IDs (Open Cloud Image assets, see docs/IMAGES.md)

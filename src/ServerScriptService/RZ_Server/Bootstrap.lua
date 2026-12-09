@@ -29,6 +29,7 @@ local ObjectiveChallengeRemote = ensureRemote("ObjectiveChallenge", "RemoteEvent
 local _LiftSequenceRemote = ensureRemote("LiftSequence", "RemoteEvent") :: RemoteEvent
 local _AudioCueRemote = ensureRemote("AudioCue", "RemoteEvent") :: RemoteEvent
 local _LifeLostRemote = ensureRemote("LifeLost", "RemoteEvent") :: RemoteEvent
+local _CutsceneRemote = ensureRemote("CutsceneEvent", "RemoteEvent") :: RemoteEvent
 
 local MenuActionRemote = Remotes:WaitForChild("MenuAction") :: RemoteEvent
 local FlashlightToggleRemote = Remotes:WaitForChild("FlashlightToggle") :: RemoteEvent
@@ -213,12 +214,13 @@ if RunService:IsStudio() then
 		elseif cmd == "GetState" then
 			local info = ObjectiveService.GetStudioTestInfo(player)
 			local lurePos, lureLvl = NoiseService.GetActiveLure()
-			local echoState, echoPos = EntityService.GetEchoDebugState()
+			local echoState, echoPos, echoCanSee, echoSightStage = EntityService.GetEchoDebugState()
 			return {
 				ok = true,
 				matchState = MatchService.GetState(),
 				difficulty = Shared:GetAttribute("Difficulty"),
 				soloMode = Shared:GetAttribute("SoloMode") == true,
+				cutsceneActive = Shared:GetAttribute("CutsceneActive") == true,
 				lureStock = NoiseService.GetLureStock(player),
 				noise = player:GetAttribute("Noise"),
 				lives = player:GetAttribute("Lives"),
@@ -231,6 +233,8 @@ if RunService:IsStudio() then
 				mimic = MimicService.GetDebugState(),
 				echoState = echoState,
 				echoPos = echoPos,
+				echoCanSee = echoCanSee,
+				echoSightStage = echoSightStage,
 				activeLurePos = lurePos,
 				activeLureLvl = lureLvl,
 				objectives = info,
@@ -299,6 +303,19 @@ if RunService:IsStudio() then
 		elseif cmd == "TriggerScare" and typeof(arg1) == "string" then
 			local ok = JumpscareService.ForceScareForTest(player, arg1)
 			return { ok = ok, scareId = arg1 }
+		elseif cmd == "PlayCutscene" then
+			local actNum = if typeof(arg1) == "number" then math.floor(arg1) else 2
+			MatchService.PlaySightCutscene(actNum)
+			return { ok = true, act = actNum }
+		elseif cmd == "ForceAct" and typeof(arg1) == "number" then
+			local actNum = math.clamp(math.floor(arg1), 1, 3)
+			Shared:SetAttribute("MatchState", "Act" .. tostring(actNum))
+			Shared:SetAttribute("CurrentAct", actNum)
+			EntityService.SetAct(actNum, false)
+			return { ok = true, act = actNum }
+		elseif cmd == "AddNoise" and typeof(arg1) == "number" then
+			NoiseService.AddBurst(player, arg1)
+			return { ok = true, noise = player:GetAttribute("Noise") }
 		end
 		return { ok = false, err = "UNKNOWN_CMD" }
 	end

@@ -37,4 +37,12 @@ return {
 	NarratorAct1 = "rbxassetid://120469695359234",
 	NarratorAct2 = "rbxassetid://96074897528515",
 	NarratorAct3 = "rbxassetid://105012432653464",
+	-- Sight-return cutscenes, blind Act 1 and Blender flipbook jumpscares (ElevenLabs)
+	EchoSightAwaken = "rbxassetid://105672901898319",
+	NarratorEchoCanSee = "rbxassetid://92812872288315",
+	NarratorEchoFullSight = "rbxassetid://124184945265774",
+	NarratorEchoBlindTip = "rbxassetid://89138029990999",
+	EchoBlindListen = "rbxassetid://119764959933481",
+	EchoJumpscareShriek = "rbxassetid://91243476628852",
+	MimicJumpscareScream = "rbxassetid://89864877579609",
 }

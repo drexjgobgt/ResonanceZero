@@ -33,6 +33,10 @@ local targetPlayer: Player? = nil
 local investigatePos: Vector3? = nil
 local lostTrackUntil = 0
 local currentAct = 1
+local echoCanSee = false
+local echoSightStage = 0 -- 0 = blind sealed (Act 1), 1 = cyan sight (Act 2), 2 = burning red-cyan full sight (Act 3)
+local cutsceneFrozen = false
+local savedPreCutsceneCFrame: CFrame? = nil
 local lastLockerPeekTarget: { [Player]: number } = {}
 local capturingPlayers: { [Player]: boolean } = {}
 local invulnTokens: { [Player]: number } = {}
@@ -56,9 +60,153 @@ function EntityService.SetCaptureCallback(fn: (Player) -> ())
 	onPlayerCapturedCb = fn
 end
 
-function EntityService.SetAct(act: number)
+local function applyEchoEyeVisuals(stage: number)
+	if not (echoModel and echoModel.Parent) then return end
+	echoModel:SetAttribute("EchoCanSee", echoCanSee)
+	echoModel:SetAttribute("EchoSightStage", stage)
+
+	local visual = echoModel:FindFirstChild("RZ_Visual")
+	if not visual then return end
+
+	for _, desc in ipairs(visual:GetDescendants()) do
+		if desc:IsA("BasePart") and string.find(string.lower(desc.Name), "eye") then
+			local existingLight = desc:FindFirstChild("EchoEyeGlow")
+			local existingFlare = desc:FindFirstChild("EchoEyeFlare")
+			if stage <= 0 then
+				-- Act 1 Blind: dull dark scarred/sealed look, zero neon glow
+				desc.Material = Enum.Material.Slate
+				desc.Color = Color3.fromRGB(28, 22, 26)
+				if existingLight and existingLight:IsA("PointLight") then
+					existingLight.Enabled = false
+				end
+				if existingFlare and existingFlare:IsA("ParticleEmitter") then
+					existingFlare.Enabled = false
+				end
+			elseif stage == 1 then
+				-- Act 2 Sight Awaken: glowing cyan eyes
+				desc.Material = Enum.Material.Neon
+				desc.Color = Color3.fromRGB(92, 232, 255)
+				local pl: PointLight
+				if existingLight and existingLight:IsA("PointLight") then
+					pl = existingLight
+				else
+					pl = Instance.new("PointLight")
+					pl.Name = "EchoEyeGlow"
+					pl.Shadows = false
+					pl.Parent = desc
+				end
+				pl.Enabled = true
+				pl.Color = Color3.fromRGB(80, 224, 255)
+				pl.Brightness = 2.4
+				pl.Range = 13
+				if existingFlare and existingFlare:IsA("ParticleEmitter") then
+					existingFlare.Enabled = false
+				end
+			else
+				-- Act 3 Full Sight: burning crimson-red / cyan flare
+				desc.Material = Enum.Material.Neon
+				desc.Color = Color3.fromRGB(255, 68, 92)
+				local pl: PointLight
+				if existingLight and existingLight:IsA("PointLight") then
+					pl = existingLight
+				else
+					pl = Instance.new("PointLight")
+					pl.Name = "EchoEyeGlow"
+					pl.Shadows = false
+					pl.Parent = desc
+				end
+				pl.Enabled = true
+				pl.Color = Color3.fromRGB(255, 58, 86)
+				pl.Brightness = 3.8
+				pl.Range = 20
+
+				local pe: ParticleEmitter
+				if existingFlare and existingFlare:IsA("ParticleEmitter") then
+					pe = existingFlare
+				else
+					pe = Instance.new("ParticleEmitter")
+					pe.Name = "EchoEyeFlare"
+					pe.LightEmission = 1
+					pe.Lifetime = NumberRange.new(0.25, 0.55)
+					pe.Speed = NumberRange.new(0.6, 2.2)
+					pe.SpreadAngle = Vector2.new(70, 70)
+					pe.Size = NumberSequence.new({
+						NumberSequenceKeypoint.new(0, 0.32),
+						NumberSequenceKeypoint.new(1, 0),
+					})
+					pe.Transparency = NumberSequence.new({
+						NumberSequenceKeypoint.new(0, 0.15),
+						NumberSequenceKeypoint.new(1, 1),
+					})
+					pe.Parent = desc
+				end
+				pe.Color = ColorSequence.new(Color3.fromRGB(255, 70, 95), Color3.fromRGB(90, 225, 255))
+				pe.Rate = 26
+				pe.Enabled = true
+			end
+		elseif desc:IsA("PointLight") and desc.Name == "EchoAura" then
+			if stage <= 0 then
+				desc.Color = Color3.fromRGB(48, 58, 66)
+				desc.Brightness = 0.75
+			elseif stage == 1 then
+				desc.Color = Color3.fromRGB(72, 218, 238)
+				desc.Brightness = 1.65
+			else
+				desc.Color = Color3.fromRGB(220, 56, 72)
+				desc.Brightness = 2.35
+			end
+		end
+	end
+end
+
+function EntityService.SetSightState(canSee: boolean, stage: number)
+	echoCanSee = canSee
+	echoSightStage = stage
+	applyEchoEyeVisuals(stage)
+end
+
+function EntityService.SetCutsceneFrozen(frozen: boolean, stageCFrame: CFrame?)
+	cutsceneFrozen = frozen
+	if frozen then
+		targetPlayer = nil
+		investigatePos = nil
+		if echoModel and echoModel.Parent and echoRoot and echoRoot.Parent then
+			savedPreCutsceneCFrame = echoRoot.CFrame
+			if stageCFrame then
+				echoModel:PivotTo(stageCFrame)
+			end
+			if echoHum then
+				echoHum.WalkSpeed = 0
+				echoHum:MoveTo(echoRoot.Position)
+			end
+			echoRoot.Anchored = true
+		end
+	else
+		if echoModel and echoModel.Parent and echoRoot and echoRoot.Parent then
+			echoRoot.Anchored = false
+			if savedPreCutsceneCFrame then
+				echoModel:PivotTo(savedPreCutsceneCFrame)
+				savedPreCutsceneCFrame = nil
+			end
+			if echoHum then
+				echoHum.WalkSpeed = Config.EchoPatrolSpeed
+			end
+		end
+	end
+end
+
+function EntityService.GetEchoModel(): Model?
+	return echoModel
+end
+
+function EntityService.SetAct(act: number, deferSightEnable: boolean?)
 	currentAct = act
 	MimicService.SetAct(act)
+	if act <= 1 then
+		EntityService.SetSightState(false, 0)
+	elseif not deferSightEnable then
+		EntityService.SetSightState(true, if act >= 3 then 2 else 1)
+	end
 end
 
 function EntityService.UnregisterPlayer(player: Player)
@@ -68,8 +216,11 @@ function EntityService.UnregisterPlayer(player: Player)
 	MimicService.UnregisterPlayer(player)
 end
 
-function EntityService.GetEchoDebugState(): (string, Vector3?)
-	return echoState, if echoRoot and echoRoot.Parent then echoRoot.Position else nil
+function EntityService.GetEchoDebugState(): (string, Vector3?, boolean, number)
+	return echoState,
+		if echoRoot and echoRoot.Parent then echoRoot.Position else nil,
+		echoCanSee,
+		echoSightStage
 end
 
 local function setEchoAttributes(state: string, intensity: number)
@@ -95,10 +246,21 @@ local function xzDistance(a: Vector3, b: Vector3): number
 	return math.sqrt(dx * dx + dz * dz)
 end
 
+local function getSightParams(widerFov: boolean?): (number, number)
+	local baseRange = if currentAct >= 3 then (Config.EchoAct3SightRange or 56) else Config.EchoSightRange
+	local baseAngle = if currentAct >= 3 then (Config.EchoAct3SightAngleDeg or 120) else Config.EchoSightAngleDeg
+	local maxRange = if widerFov then baseRange * 1.15 else baseRange
+	local angleDeg = if widerFov then math.max(135, baseAngle + 20) else baseAngle
+	return maxRange, angleDeg
+end
+
 local function hasLineOfSight(fromPos: Vector3, targetRoot: BasePart, widerFov: boolean?): boolean
+	if not echoCanSee or cutsceneFrozen then
+		return false
+	end
 	local diff = targetRoot.Position - fromPos
 	local dist = diff.Magnitude
-	local maxRange = if widerFov then Config.EchoSightRange * 1.15 else Config.EchoSightRange
+	local maxRange, angleDeg = getSightParams(widerFov)
 	if dist > maxRange then
 		return false
 	end
@@ -109,7 +271,6 @@ local function hasLineOfSight(fromPos: Vector3, targetRoot: BasePart, widerFov: 
 		local flatDiff = Vector3.new(diff.X, 0, diff.Z)
 		if flatLook.Magnitude > 0.01 and flatDiff.Magnitude > 0.01 then
 			local dot = flatLook.Unit:Dot(flatDiff.Unit)
-			local angleDeg = if widerFov then 135 else Config.EchoSightAngleDeg
 			local cosHalf = math.cos(math.rad(angleDeg))
 			if dot < cosHalf then
 				return false
@@ -157,16 +318,17 @@ local function hasClearDirectPath(fromPos: Vector3, toPos: Vector3, targetChar: 
 end
 
 function EntityService.CanSeePlayer(player: Player): boolean
-	if not echoRoot then return false end
+	if not echoCanSee or cutsceneFrozen or not echoRoot then return false end
 	local root = getPlayerRoot(player)
 	if not root then return false end
 	return hasLineOfSight(echoRoot.Position, root)
 end
 
 local function findVisiblePlayer(): Player?
-	if not echoRoot then return nil end
+	if not echoCanSee or cutsceneFrozen or not echoRoot then return nil end
 	local closest: Player? = nil
-	local closestDist = Config.EchoSightRange + 1
+	local maxSightRange = getSightParams(false)
+	local closestDist = maxSightRange + 1
 
 	for _, player in ipairs(Players:GetPlayers()) do
 		if player:GetAttribute("Alive") ~= true then continue end
@@ -464,6 +626,10 @@ function EntityService.SpawnForMatch(mapFolder: Instance)
 	activeToken += 1
 	local token = activeToken
 	currentAct = 1
+	echoCanSee = false
+	echoSightStage = 0
+	cutsceneFrozen = false
+	savedPreCutsceneCFrame = nil
 	echoState = "Patrol"
 	targetPlayer = nil
 	investigatePos = nil
@@ -510,6 +676,7 @@ function EntityService.SpawnForMatch(mapFolder: Instance)
 	echoRoot = clone.PrimaryPart
 	echoHum = clone:FindFirstChildOfClass("Humanoid")
 	setEchoAttributes("Patrol", 0)
+	applyEchoEyeVisuals(0)
 
 	if echoRoot and echoHum then
 		configureEchoHumanoid(echoHum, echoRoot)
@@ -698,7 +865,7 @@ function EntityService.SpawnForMatch(mapFolder: Instance)
 			echoHum.WalkSpeed = targetWalkSpeed
 		end
 
-		if movementPaused or not goalPos then
+		if movementPaused or cutsceneFrozen or not goalPos then
 			stuckSamplePos = echoRoot.Position
 			stuckSampleTime = now
 			stuckStrikes = 0
@@ -802,9 +969,38 @@ function EntityService.SpawnForMatch(mapFolder: Instance)
 	task.spawn(function()
 		while activeToken == token and echoRoot and echoHum do
 			local now = os.clock()
-			local seen = findVisiblePlayer()
+
+			if cutsceneFrozen then
+				movementPaused = true
+				goalPos = nil
+				goalDirect = false
+				goalTargetRoot = nil
+				setEchoAttributes("Patrol", 0)
+				task.wait(BRAIN_TICK_SEC)
+				continue
+			end
+
+			local seen = if echoCanSee then findVisiblePlayer() else nil
 			local lurePos, _lureLvl = NoiseService.GetActiveLure()
 			local loudPos, loudLevel, loudPlayer = NoiseService.GetLoudestSource(echoRoot.Position, Config.EchoHearRadius)
+
+			-- Act 1 Blind Echo: physical body contact ONLY alerts if that player is actively making noise.
+			-- Silent crouching or standing-still players are completely ignored even if Echo walks right past them.
+			if not echoCanSee and not loudPlayer then
+				for _, p in ipairs(Players:GetPlayers()) do
+					if p:GetAttribute("Alive") == true and p:GetAttribute("Hidden") ~= true and p:GetAttribute("Invulnerable") ~= true then
+						local pRoot = getPlayerRoot(p)
+						if pRoot and (pRoot.Position - echoRoot.Position).Magnitude <= 4.5 then
+							if NoiseService.IsPlayerMakingNoise(p, Config.EchoBlindCollisionAlertNoise or 10) then
+								loudPos = pRoot.Position
+								loudLevel = math.max(loudLevel, Config.EchoHearThreshold + 12)
+								loudPlayer = p
+								break
+							end
+						end
+					end
+				end
+			end
 
 			local chaseSpeed = if currentAct >= 3 then Config.EchoAct3ChaseSpeed else Config.EchoChaseSpeed
 			if Shared:GetAttribute("Difficulty") == "Hardcore" then
@@ -861,15 +1057,28 @@ function EntityService.SpawnForMatch(mapFolder: Instance)
 					local tRoot = if targetPlayer and targetPlayer:GetAttribute("Alive") == true and targetPlayer:GetAttribute("Invulnerable") ~= true then getPlayerRoot(targetPlayer) else nil
 					if tRoot and (targetPlayer:GetAttribute("Hidden") ~= true or HideService.WasSeenHiding(targetPlayer)) then
 						local d = (tRoot.Position - echoRoot.Position).Magnitude
-						if d <= Config.EchoSightRange * 1.15 and hasLineOfSight(echoRoot.Position, tRoot, true) then
-							investigatePos = tRoot.Position
-							lastChaseLosAt = now
-						elseif d <= Config.EchoSightRange * 1.25 and (now - lastChaseLosAt) < CHASE_LOS_GRACE_SEC then
-							-- Brief occlusion grace (e.g. corridor pillar) so Chase does not flicker to LostTrack
-							investigatePos = tRoot.Position
+						if echoCanSee then
+							local chaseMaxRange = getSightParams(true)
+							if d <= chaseMaxRange and hasLineOfSight(echoRoot.Position, tRoot, true) then
+								investigatePos = tRoot.Position
+								lastChaseLosAt = now
+							elseif d <= chaseMaxRange * 1.1 and (now - lastChaseLosAt) < CHASE_LOS_GRACE_SEC then
+								-- Brief occlusion grace (e.g. corridor pillar) so Chase does not flicker to LostTrack
+								investigatePos = tRoot.Position
+							else
+								echoState = "LostTrack"
+								lostTrackUntil = now + Config.EchoLostTrackDuration
+							end
 						else
-							echoState = "LostTrack"
-							lostTrackUntil = now + Config.EchoLostTrackDuration
+							-- Blind Act 1: track only if target keeps making loud noise; if they crouch/go silent, lose track to last heard pos
+							if loudPlayer == targetPlayer and loudPos and loudLevel >= Config.EchoHearThreshold then
+								investigatePos = loudPos
+								lastChaseLosAt = now
+							else
+								echoState = "LostTrack"
+								lostTrackUntil = now + Config.EchoLostTrackDuration
+								targetPlayer = nil
+							end
 						end
 					else
 						echoState = "LostTrack"
@@ -886,7 +1095,7 @@ function EntityService.SpawnForMatch(mapFolder: Instance)
 				targetPlayer = nil
 			end
 
-			if echoState == "Patrol" or echoState == "Investigate" then
+			if echoCanSee and (echoState == "Patrol" or echoState == "Investigate") then
 				for _, p in ipairs(Players:GetPlayers()) do
 					if p:GetAttribute("Alive") == true and p:GetAttribute("Hidden") == true and not HideService.WasSeenHiding(p) then
 						local locker = HideService.GetHiddenLocker(p)
@@ -916,11 +1125,12 @@ function EntityService.SpawnForMatch(mapFolder: Instance)
 			local chaseInt = if not chaseEnabled then 0.0 elseif echoState == "Chase" then 1.0 elseif echoState == "Investigate" then 0.5 elseif echoState == "LostTrack" then 0.35 else 0.0
 			setEchoAttributes(echoState, chaseInt)
 
-			if chaseEnabled and echoState == "Chase" and targetPlayer then
+			if chaseEnabled and not cutsceneFrozen and echoState == "Chase" and targetPlayer then
 				local tRoot = getPlayerRoot(targetPlayer)
 				if tRoot and echoRoot then
 					local dist = (tRoot.Position - echoRoot.Position).Magnitude
-					if dist <= Config.EchoCaptureRange then
+					local targetMakingNoise = NoiseService.IsPlayerMakingNoise(targetPlayer, Config.EchoBlindCollisionAlertNoise or 10)
+					if dist <= Config.EchoCaptureRange and (echoCanSee or targetMakingNoise) then
 						echoState = "Capture"
 						prevBrainState = "Capture"
 						movementPaused = true
@@ -1048,6 +1258,10 @@ function EntityService.Despawn()
 	targetPlayer = nil
 	investigatePos = nil
 	echoState = "Patrol"
+	echoCanSee = false
+	echoSightStage = 0
+	cutsceneFrozen = false
+	savedPreCutsceneCFrame = nil
 	table.clear(capturingPlayers)
 	table.clear(invulnTokens)
 	if echoModel then

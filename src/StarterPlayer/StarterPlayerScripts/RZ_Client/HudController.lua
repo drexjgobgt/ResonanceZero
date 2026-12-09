@@ -10,6 +10,7 @@ local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("RZ_Shared")
 local Config = require(Shared:WaitForChild("Config"))
+local UiTheme = require(Shared:WaitForChild("UiTheme"))
 local Remotes = ReplicatedStorage:WaitForChild("RZ_Remotes")
 
 local LobbyReadyRemote = Remotes:WaitForChild("LobbyReady") :: RemoteEvent
@@ -43,6 +44,8 @@ local objectiveHintLabel: TextLabel? = nil
 local routingCodePanel: Frame? = nil
 local routingCodeHeader: TextLabel? = nil
 local routingCodeChipsRow: Frame? = nil
+local blindTipBanner: Frame? = nil
+local blindTipToken = 0
 local act2StepState: "read" | "enter" | "door" = "read"
 local act2StepStation = ""
 local reduceFlashing = false
@@ -186,14 +189,19 @@ local function ensureSubtitleUi()
 	card.Position = UDim2.new(0.5, 0, 0.94, 0)
 	card.Size = UDim2.new(0.46, 0, 0, 0)
 	card.AutomaticSize = Enum.AutomaticSize.Y
-	card.BackgroundColor3 = Config.Colors.InkDark
-	card.BackgroundTransparency = 0.16
-	card.BorderSizePixel = 0
 	card.Active = false
 	card.Interactable = false
 	card.Visible = false
 	card.ZIndex = 46
 	card.Parent = sg
+	UiTheme.ApplyPanel(card, {
+		accent = UiTheme.Palette.Teal,
+		bg = UiTheme.Palette.BgDeep,
+		transparency = 0.12,
+		withScratches = true,
+		withScanlines = true,
+		strokeThickness = 1.4,
+	})
 	subtitleCard = card
 
 	local sizeCon = Instance.new("UISizeConstraint")
@@ -202,13 +210,7 @@ local function ensureSubtitleUi()
 	sizeCon.MaxSize = Vector2.new(560, 156)
 	sizeCon.Parent = card
 
-	local stroke = Instance.new("UIStroke")
-	stroke.Name = "BorderStroke"
-	stroke.Color = Config.Colors.CyanZero
-	stroke.Thickness = 1.2
-	stroke.Transparency = 0.45
-	stroke.Parent = card
-	subtitleStroke = stroke
+	subtitleStroke = card:FindFirstChildOfClass("UIStroke")
 
 	local accentBar = Instance.new("Frame")
 	accentBar.Name = "SpeakerAccent"
@@ -493,7 +495,7 @@ local function updateHideAndSpectatorUI()
 	updateSubtitlePosition()
 end
 
-function HudController.SetMode(mode: "Menu" | "Lobby" | "Descending" | "Gameplay" | "Ending")
+function HudController.SetMode(mode: "Menu" | "Lobby" | "Descending" | "Gameplay" | "Cutscene" | "Ending")
 	if lobbyGui then lobbyGui.Enabled = (mode == "Lobby") end
 	if hudGui then
 		currentHudMode = mode
@@ -508,6 +510,9 @@ function HudController.SetMode(mode: "Menu" | "Lobby" | "Descending" | "Gameplay
 			local st = tostring(Shared:GetAttribute("MatchState") or "Lobby")
 			local inAct = (st == "Act1" or st == "Act2" or st == "Act3")
 			livesPanel.Visible = (mode == "Gameplay" and inAct)
+		end
+		if blindTipBanner and mode ~= "Gameplay" then
+			blindTipBanner.Visible = false
 		end
 	end
 	if endGui then endGui.Enabled = (mode == "Ending") end
@@ -790,34 +795,34 @@ local function refreshLivesPanelStyle()
 	livesPanel.Visible = (currentHudMode == "Gameplay" and inAct)
 
 	if invuln then
-		livesPanel.BackgroundColor3 = Color3.fromRGB(12, 22, 26)
+		livesPanel.BackgroundColor3 = UiTheme.DarkTint(UiTheme.Palette.Teal, 0.22)
 		if livesStroke then
-			livesStroke.Color = Config.Colors.CyanZero
-			livesStroke.Transparency = 0.15
+			livesStroke.Color = UiTheme.Palette.TealBright
+			livesStroke.Transparency = 0.18
 		end
 		if livesModeLabel then
 			livesModeLabel.Text = "SHIELDED"
-			livesModeLabel.TextColor3 = Config.Colors.CyanZero
+			livesModeLabel.TextColor3 = UiTheme.Palette.TealBright
 		end
 	elseif hc then
-		livesPanel.BackgroundColor3 = Color3.fromRGB(24, 11, 12)
+		livesPanel.BackgroundColor3 = UiTheme.DarkTint(UiTheme.Palette.Crimson, 0.25)
 		if livesStroke then
-			livesStroke.Color = Config.Colors.DangerRed
-			livesStroke.Transparency = 0.22
+			livesStroke.Color = UiTheme.Palette.CrimsonBright
+			livesStroke.Transparency = 0.20
 		end
 		if livesModeLabel then
 			livesModeLabel.Text = "HARDCORE"
-			livesModeLabel.TextColor3 = Config.Colors.DangerRed
+			livesModeLabel.TextColor3 = UiTheme.Palette.CrimsonBright
 		end
 	else
-		livesPanel.BackgroundColor3 = Config.Colors.InkDark
+		livesPanel.BackgroundColor3 = UiTheme.Palette.BgPanel
 		if livesStroke then
-			livesStroke.Color = Config.Colors.CyanZero
-			livesStroke.Transparency = 0.45
+			livesStroke.Color = UiTheme.Palette.Teal
+			livesStroke.Transparency = 0.35
 		end
 		if livesModeLabel then
 			livesModeLabel.Text = "INTEGRITY"
-			livesModeLabel.TextColor3 = Config.Colors.CyanZero
+			livesModeLabel.TextColor3 = UiTheme.Palette.TealBright
 		end
 	end
 end
@@ -866,21 +871,19 @@ local function ensureLivesUi()
 		panel.AnchorPoint = Vector2.new(1, 0)
 		panel.Position = UDim2.new(0.98, 0, 0.03, 134)
 		panel.Size = UDim2.new(0, 264, 0, 54)
-		panel.BackgroundColor3 = Config.Colors.InkDark
-		panel.BackgroundTransparency = 0.20
-		panel.BorderSizePixel = 0
 		panel.Visible = false
 		panel.ZIndex = 4
 		panel.Parent = hudGui
+		UiTheme.ApplyPanel(panel, {
+			accent = UiTheme.Palette.Teal,
+			bg = UiTheme.Palette.BgPanel,
+			transparency = 0.10,
+			withScratches = true,
+			withScanlines = true,
+			strokeThickness = 1.5,
+		})
 		livesPanel = panel
-
-		local stroke = Instance.new("UIStroke")
-		stroke.Name = "PanelStroke"
-		stroke.Thickness = 1.5
-		stroke.Color = Config.Colors.CyanZero
-		stroke.Transparency = 0.45
-		stroke.Parent = panel
-		livesStroke = stroke
+		livesStroke = panel:FindFirstChildOfClass("UIStroke")
 
 		local pad = Instance.new("UIPadding")
 		pad.PaddingLeft = UDim.new(0, 12)
@@ -888,17 +891,6 @@ local function ensureLivesUi()
 		pad.PaddingTop = UDim.new(0, 6)
 		pad.PaddingBottom = UDim.new(0, 6)
 		pad.Parent = panel
-
-		local grunge = Instance.new("ImageLabel")
-		grunge.Name = "GrungeBg"
-		grunge.Position = UDim2.new(0, -12, 0, -6)
-		grunge.Size = UDim2.new(1, 24, 1, 12)
-		grunge.BackgroundTransparency = 1
-		grunge.Image = Config.ImageAssets.UiHudGrungePanel
-		grunge.ImageTransparency = 0.86
-		grunge.ScaleType = Enum.ScaleType.Crop
-		grunge.ZIndex = 2
-		grunge.Parent = panel
 
 		local modeLbl = Instance.new("TextLabel")
 		modeLbl.Name = "ModeLabel"
@@ -1316,19 +1308,26 @@ function HudController.SetRoutingCode(stationId: string, pattern: { string })
 	end
 
 	for i, tone in ipairs(pattern) do
-		local toneCol = Config.RouteToneColors[tone] or Config.Colors.CyanZero
+		local toneCol = Config.RouteToneColors[tone] or UiTheme.Palette.TealBright
 		local chip = Instance.new("TextLabel")
 		chip.Name = "Chip_" .. tostring(i)
 		chip.LayoutOrder = i * 2 - 1
 		chip.Size = UDim2.new(0, 68, 0, 28)
-		chip.BackgroundColor3 = toneCol
+		chip.BackgroundColor3 = UiTheme.DarkTint(toneCol, 0.25)
 		chip.BorderSizePixel = 0
 		chip.Font = Enum.Font.Oswald
 		chip.Text = tone
-		chip.TextColor3 = Config.Colors.InkDark
+		chip.TextColor3 = toneCol
 		chip.TextSize = 17
 		chip.ZIndex = 6
 		chip.Parent = routingCodeChipsRow
+
+		local chipStroke = Instance.new("UIStroke")
+		chipStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		chipStroke.Color = toneCol
+		chipStroke.Thickness = 1.6
+		chipStroke.Transparency = 0.1
+		chipStroke.Parent = chip
 
 		local corner = Instance.new("UICorner")
 		corner.CornerRadius = UDim.new(0, 4)
@@ -1425,19 +1424,69 @@ local function ensureObjectiveHintAndControlsUi()
 	strip.AnchorPoint = Vector2.new(1, 0)
 	strip.Position = UDim2.new(0.98, 0, 0.03, 196)
 	strip.Size = UDim2.new(0, 344, 0, 62)
-	strip.BackgroundColor3 = Config.Colors.InkDark
-	strip.BackgroundTransparency = 0.14
-	strip.BorderSizePixel = 0
 	strip.Visible = false
 	strip.ZIndex = 5
 	strip.Parent = hudGui
+	UiTheme.ApplyPanel(strip, {
+		accent = UiTheme.Palette.Teal,
+		bg = UiTheme.Palette.BgPanel,
+		transparency = 0.10,
+		withScratches = true,
+		strokeThickness = 1.5,
+	})
 	routingCodePanel = strip
 
-	local stripStroke = Instance.new("UIStroke")
-	stripStroke.Color = Config.Colors.CyanZero
-	stripStroke.Thickness = 1.5
-	stripStroke.Transparency = 0.25
-	stripStroke.Parent = strip
+	-- Act 1 Blind Echo tactical tip banner (top-left clear of ObjectivePanel on desktop & phone, dark textured)
+	local oldTip = hudGui:FindFirstChild("BlindEchoTipBanner")
+	if oldTip then oldTip:Destroy() end
+	local tip = Instance.new("Frame")
+	tip.Name = "BlindEchoTipBanner"
+	tip.AnchorPoint = Vector2.new(0, 0)
+	tip.Position = UDim2.new(0.015, 0, 0, 14)
+	tip.Size = UDim2.new(0.46, 0, 0, 52)
+	tip.Visible = false
+	tip.Active = false
+	tip.Interactable = false
+	tip.ZIndex = 12
+	tip.Parent = hudGui
+	local tipConstraint = Instance.new("UISizeConstraint")
+	tipConstraint.MinSize = Vector2.new(260, 44)
+	tipConstraint.MaxSize = Vector2.new(500, 62)
+	tipConstraint.Parent = tip
+	UiTheme.ApplyPanel(tip, {
+		accent = UiTheme.Palette.Amber,
+		bg = UiTheme.Palette.BgDeep,
+		transparency = 0.10,
+		withScratches = true,
+		withScanlines = true,
+		strokeThickness = 1.6,
+	})
+	local tipAccent = Instance.new("Frame")
+	tipAccent.Name = "AccentStripe"
+	tipAccent.Size = UDim2.new(0, 4, 1, 0)
+	tipAccent.BackgroundColor3 = UiTheme.Palette.AmberBright
+	tipAccent.BorderSizePixel = 0
+	tipAccent.ZIndex = 13
+	tipAccent.Parent = tip
+	local tipLbl = Instance.new("TextLabel")
+	tipLbl.Name = "TipText"
+	tipLbl.Position = UDim2.fromOffset(14, 4)
+	tipLbl.Size = UDim2.new(1, -22, 1, -8)
+	tipLbl.BackgroundTransparency = 1
+	tipLbl.Font = UiTheme.Fonts.Header
+	tipLbl.Text = "THE ECHO IS BLIND — it hunts by SOUND. Crouch [C] to move silently."
+	tipLbl.TextColor3 = UiTheme.Palette.Bone
+	tipLbl.TextSize = 18
+	tipLbl.TextScaled = true
+	tipLbl.TextWrapped = true
+	tipLbl.TextXAlignment = Enum.TextXAlignment.Left
+	tipLbl.ZIndex = 13
+	tipLbl.Parent = tip
+	local tipTextConstraint = Instance.new("UITextSizeConstraint")
+	tipTextConstraint.MinTextSize = 12
+	tipTextConstraint.MaxTextSize = 18
+	tipTextConstraint.Parent = tipLbl
+	blindTipBanner = tip
 
 	local stripPad = Instance.new("UIPadding")
 	stripPad.PaddingLeft = UDim.new(0, 12)
@@ -1737,7 +1786,11 @@ function HudController.Init()
 		if readyBtn then
 			local amReady = localPlayer:GetAttribute("Ready") == true
 			readyBtn.Text = if amReady then "CANCEL READY" else "READY FOR DESCENT"
-			readyBtn.BackgroundColor3 = if amReady then Config.Colors.CyanZero else Config.Colors.BoneWhite
+			UiTheme.ApplyButton(readyBtn, if amReady then UiTheme.Palette.CrimsonBright else UiTheme.Palette.TealBright, {
+				fillMix = 0.24,
+				textColor = UiTheme.Palette.Bone,
+				withScratches = true,
+			})
 		end
 
 		local cdBanner = lobbyGui:FindFirstChild("CountdownBanner") :: Frame?
@@ -1770,6 +1823,34 @@ function HudController.Init()
 				HudController.ClearRoutingCode(false)
 			end
 			HudController.ShowActCard(tostring(payload.title or ""), tostring(payload.subtitle or ""), 3.6)
+			if actNum == 1 then
+				blindTipToken += 1
+				local bTok = blindTipToken
+				if blindTipBanner then
+					blindTipBanner.Visible = (currentHudMode == "Gameplay")
+					task.delay(11.0, function()
+						if blindTipToken == bTok and blindTipBanner then
+							blindTipBanner.Visible = false
+						end
+					end)
+				end
+				task.delay(0.8, function()
+					if blindTipToken == bTok then
+						HudController.ShowRadioCaption(
+							"[TACTICAL] THE ECHO IS BLIND — it hunts by SOUND. Crouch [C] to move silently.",
+							7.5,
+							true
+						)
+						task.delay(2.6, function()
+							if blindTipToken == bTok then
+								AudioController.PlayKey("NarratorEchoBlindTip", 1.0, 0.95)
+							end
+						end)
+					end
+				end)
+			elseif blindTipBanner then
+				blindTipBanner.Visible = false
+			end
 			local narratorKey = "NarratorAct" .. tostring(actNum)
 			AudioController.PlayKey(narratorKey, 1.0, 0.92)
 			if actNum == 2 then
