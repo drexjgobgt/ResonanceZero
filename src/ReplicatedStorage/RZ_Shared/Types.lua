@@ -145,6 +145,7 @@ export type ObjectiveChallengePayload = {
 	targetZoneCenter: number?,
 	targetZoneTol: number?,
 	ok: boolean?,
+	softReset: boolean?,
 	message: string?,
 }
 

@@ -159,6 +159,12 @@ LiftSceneController.SetCallbacks(
 	end
 )
 
+local function syncCameraShake()
+	local enabled = localPlayer:GetAttribute("CameraShake") == true
+	JumpscareController.SetCameraShake(enabled)
+	LiftSceneController.SetCameraShake(enabled)
+end
+
 ChallengeController.SetCallbacks(
 	function(_opened: boolean)
 		applyClientViewState()
@@ -171,6 +177,13 @@ ChallengeController.SetCallbacks(
 	end,
 	function(hintText: string)
 		HudController.SetObjectiveStepHint(hintText)
+	end,
+	function(stationId: string?, pattern: { string }?, doorOpened: boolean?)
+		if stationId and pattern and #pattern > 0 then
+			HudController.SetRoutingCode(stationId, pattern)
+		else
+			HudController.ClearRoutingCode(doorOpened == true)
+		end
 	end
 )
 
@@ -184,6 +197,7 @@ MenuController.SetCallbacks(
 		EchoClientController.SetReduceFlashing(settings.ReduceFlashing)
 		HorrorAtmosphereController.SetReduceFlashing(settings.ReduceFlashing)
 		LiftSceneController.SetReduceFlashing(settings.ReduceFlashing)
+		syncCameraShake()
 	end,
 	function()
 		StoreController.Close()
@@ -248,6 +262,8 @@ localPlayer:GetAttributeChangedSignal("Hidden"):Connect(function()
 	AudioController.SetLockerMuffle(localPlayer:GetAttribute("Hidden") == true)
 	applyClientViewState()
 end)
+localPlayer:GetAttributeChangedSignal("CameraShake"):Connect(syncCameraShake)
+syncCameraShake()
 
 local lifeLostRemote = ReplicatedStorage:WaitForChild("RZ_Remotes"):WaitForChild("LifeLost", 10)
 if lifeLostRemote and lifeLostRemote:IsA("RemoteEvent") then

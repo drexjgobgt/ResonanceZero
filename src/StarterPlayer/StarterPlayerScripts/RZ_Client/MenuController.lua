@@ -1,6 +1,6 @@
 --!strict
 -- StarterPlayerScripts.RZ_Client.MenuController
--- Breathing MenuScene camera, slanted torn-tape brush-wipe tweens, persisted Settings & Archive via DataService
+-- Static MenuScene camera (zero breathing sway), slanted torn-tape brush-wipe tweens, persisted Settings & Archive via DataService
 
 local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
@@ -27,7 +27,6 @@ local menuGui: ScreenGui? = nil
 local active = true
 local openModalName: string? = nil
 local activeSettingsTab = "CONTROLS"
-local cameraTime = 0
 local camConn: RBXScriptConnection? = nil
 
 local MOTION = {
@@ -37,6 +36,8 @@ local MOTION = {
 }
 
 local settingsState = Config.GetDefaultSettings()
+local cameraShakeEnabled = (localPlayer:GetAttribute("CameraShake") == true)
+localPlayer:SetAttribute("CameraShake", cameraShakeEnabled)
 local dataStatus: string = "loading"
 local persistedTapes: { [string]: boolean } = {}
 local persistedBestTime: number? = nil
@@ -236,6 +237,7 @@ local function applySettings(pushToServer: boolean)
 	AudioController.SetBusVolume("SFX", settingsState.SfxVolume)
 	AudioController.SetBusVolume("Ambience", settingsState.AmbienceVolume)
 	LightingProfiles.SetGraphicsLow(settingsState.GraphicsLow)
+	localPlayer:SetAttribute("CameraShake", cameraShakeEnabled)
 	if onSettingsChangedCb then
 		onSettingsChangedCb(settingsState)
 	end
@@ -443,6 +445,12 @@ local function buildSettingsTab(tabName: string)
 		end, function()
 			settingsState.ReduceFlashing = not settingsState.ReduceFlashing
 		end)
+		addStepperRow("Camera Shake", "Optional impact shake during jumpscares and lift jolt. OFF by default to prevent motion sickness.", function()
+			return if cameraShakeEnabled then "ON" else "OFF"
+		end, function()
+			cameraShakeEnabled = not cameraShakeEnabled
+			localPlayer:SetAttribute("CameraShake", cameraShakeEnabled)
+		end)
 		addStepperRow("Allow scares from players", "Allows spectators or Lobby players to trigger cosmetic Phantom Scares on you. Reduce Flashing always applies.", function()
 			return if settingsState.AllowPlayerScares then "ON" else "OFF"
 		end, function()
@@ -462,23 +470,18 @@ local function startMenuCamera()
 	local targetPt = if menuScene then menuScene:FindFirstChild("MenuCamTarget") else nil
 	local basePos = if (startPt and startPt:IsA("BasePart")) then startPt.Position else Vector3.new(5.5, 507.2, 8.5)
 	local lookPos = if (targetPt and targetPt:IsA("BasePart")) then targetPt.Position else Vector3.new(-2.0, 506.5, -11.0)
+	local staticCf = CFrame.lookAt(basePos, lookPos)
+	cam.CFrame = staticCf
 
-	-- per-frame: subtle breathing menu camera orbit in MenuScene
-	camConn = RunService.RenderStepped:Connect(function(dt: number)
+	-- Hold steady fixed framing in MenuScene (zero breathing sway for player comfort)
+	camConn = RunService.RenderStepped:Connect(function()
 		if not active then return end
 		local c = workspace.CurrentCamera
 		if not c then return end
 		if c.CameraType ~= Enum.CameraType.Scriptable then
 			c.CameraType = Enum.CameraType.Scriptable
 		end
-		if settingsState.ReduceFlashing or GuiService.ReducedMotionEnabled then
-			c.CFrame = CFrame.lookAt(basePos, lookPos)
-			return
-		end
-		cameraTime += dt * 0.38
-		local swayX = math.sin(cameraTime) * 1.4
-		local swayY = math.cos(cameraTime * 0.7) * 0.35
-		c.CFrame = CFrame.lookAt(basePos + Vector3.new(swayX, swayY, 0), lookPos)
+		c.CFrame = staticCf
 	end)
 end
 
@@ -661,6 +664,8 @@ function MenuController.Init()
 						settingsState.ReduceFlashing = def.ReduceFlashing
 						settingsState.AllowPlayerScares = def.AllowPlayerScares
 						settingsState.HideAvatarHeadgear = def.HideAvatarHeadgear
+						cameraShakeEnabled = false
+						localPlayer:SetAttribute("CameraShake", false)
 						applySettings(true)
 						buildSettingsTab(activeSettingsTab)
 					end)

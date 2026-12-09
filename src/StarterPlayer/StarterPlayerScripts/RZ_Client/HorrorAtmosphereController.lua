@@ -2,7 +2,7 @@
 -- StarterPlayerScripts.RZ_Client.HorrorAtmosphereController
 -- Unified client horror engine:
 -- 1) Per-area lighting & reverb/ambience transitions across Sector 0 wings
--- 2) Player Fear/Tension system (darkness, isolation, Echo/Mimic proximity, scares) -> heartbeat, breathing, vignette, sway, flashlight flicker
+-- 2) Player Fear/Tension system (darkness, isolation, Echo/Mimic proximity, scares) -> heartbeat, breathing, vignette, flashlight flicker (zero camera sway)
 -- 3) Flickering fluorescent tubes + 3D buzz, Echo proximity light-drain, Act 3 red pulse
 -- 4) Random 3D positional horror one-shots & periodic silence drops
 -- 5) Mimic v2 client tells (uncanny head turn, out-of-sync footsteps) & Twist/Dissolve particle VFX
@@ -25,7 +25,6 @@ local localPlayer = Players.LocalPlayer
 local reduceFlashing = false
 local fear = 0
 local currentAreaKey = ""
-local swayClock = 0
 
 -- Fear peripheral vignette (dedicated frame inside OverlayFxGui, never collides with ChaseVignette)
 local fearVignetteEdges: { Frame } = {}
@@ -416,7 +415,7 @@ function HorrorAtmosphereController.Init()
 		end)
 	end
 
-	-- Per-frame: Fear camera sway + Mimic client tells
+	-- Per-frame: Mimic client tells (zero camera sway for player comfort)
 	RunService.RenderStepped:Connect(function(dt: number)
 		local inPlay = isPlayerInGameplay()
 		if not inPlay then
@@ -436,18 +435,6 @@ function HorrorAtmosphereController.Init()
 		local hrp = if char then char:FindFirstChild("HumanoidRootPart") else nil
 		if hrp and hrp:IsA("BasePart") then
 			stepMimicClientTells(dt, hrp.Position)
-		end
-
-		-- Subtle nervous camera sway at elevated fear (strictly 0 under ReducedMotion / ReduceFlashing)
-		local cam = workspace.CurrentCamera
-		if cam and cam.CameraType == Enum.CameraType.Custom and not isReduced() and fear > 0.48 then
-			swayClock += dt
-			local sNorm = (fear - 0.48) / 0.52
-			local amp = 0.0012 + sNorm * 0.0026
-			local rx = math.sin(swayClock * 2.1) * amp
-			local ry = math.cos(swayClock * 1.7) * amp * 0.8
-			local rz = math.sin(swayClock * 1.3) * amp * 1.2
-			cam.CFrame = cam.CFrame * CFrame.Angles(rx, ry, rz)
 		end
 	end)
 

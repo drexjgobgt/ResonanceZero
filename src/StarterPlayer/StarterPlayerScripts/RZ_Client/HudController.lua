@@ -40,6 +40,11 @@ local subtitleStroke: UIStroke? = nil
 local subtitleSpeaker: TextLabel? = nil
 local subtitleBody: TextLabel? = nil
 local objectiveHintLabel: TextLabel? = nil
+local routingCodePanel: Frame? = nil
+local routingCodeHeader: TextLabel? = nil
+local routingCodeChipsRow: Frame? = nil
+local act2StepState: "read" | "enter" | "door" = "read"
+local act2StepStation = ""
 local reduceFlashing = false
 local radioToken = 0
 local lastShownAct = 0
@@ -509,6 +514,9 @@ function HudController.SetMode(mode: "Menu" | "Lobby" | "Descending" | "Gameplay
 
 	if mode == "Lobby" or mode == "Menu" or mode == "Ending" then
 		lastShownAct = 0
+		act2StepState = "read"
+		act2StepStation = ""
+		HudController.ClearRoutingCode(false)
 		restoreLocalCameraSubject()
 		if lifeBanner then lifeBanner.Visible = false end
 		if lifePulseFrame then lifePulseFrame.Visible = false end
@@ -1265,14 +1273,18 @@ local function handleLifeLostEvent(payload: any)
 end
 
 local function computeObjectiveStepHint(actNum: number, exitUnlocked: boolean): string
-	local isSolo = Shared:GetAttribute("SoloMode") == true
 	if actNum == 1 then
 		return "HINT: Follow [T] Tuner to Dampeners, match wave & [SPACE] lock. [G] Lure distracts Echo."
 	elseif actNum == 2 then
-		if isSolo then
-			return "HINT: Read Panel A first (deduce [GLITCH] via SUM), then enter 4 tones at Console B."
+		if act2StepState == "enter" then
+			if act2StepStation ~= "" then
+				return string.format("2. Enter the code at Console B (%s)", act2StepStation)
+			end
+			return "2. Enter the code at Console B"
+		elseif act2StepState == "door" then
+			return "3. Go through the opened door"
 		else
-			return "HINT: Read 4 tones at Panel A & tell teammate at Console B (or run there yourself)."
+			return "1. Read the code at Panel A (West/East)"
 		end
 	elseif actNum == 3 then
 		if exitUnlocked then
@@ -1287,6 +1299,71 @@ end
 function HudController.SetObjectiveStepHint(hintText: string)
 	if objectiveHintLabel then
 		objectiveHintLabel.Text = hintText
+	end
+end
+
+function HudController.SetRoutingCode(stationId: string, pattern: { string })
+	act2StepState = "enter"
+	act2StepStation = stationId
+	if objectiveHintLabel then
+		objectiveHintLabel.Text = computeObjectiveStepHint(2, false)
+	end
+	if not (routingCodePanel and routingCodeHeader and routingCodeChipsRow) then return end
+
+	routingCodeHeader.Text = string.format("ROUTING CODE (%s):", string.upper(stationId))
+	for _, c in ipairs(routingCodeChipsRow:GetChildren()) do
+		if c:IsA("GuiObject") then c:Destroy() end
+	end
+
+	for i, tone in ipairs(pattern) do
+		local toneCol = Config.RouteToneColors[tone] or Config.Colors.CyanZero
+		local chip = Instance.new("TextLabel")
+		chip.Name = "Chip_" .. tostring(i)
+		chip.LayoutOrder = i * 2 - 1
+		chip.Size = UDim2.new(0, 68, 0, 28)
+		chip.BackgroundColor3 = toneCol
+		chip.BorderSizePixel = 0
+		chip.Font = Enum.Font.Oswald
+		chip.Text = tone
+		chip.TextColor3 = Config.Colors.InkDark
+		chip.TextSize = 17
+		chip.ZIndex = 6
+		chip.Parent = routingCodeChipsRow
+
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0, 4)
+		corner.Parent = chip
+
+		if i < #pattern then
+			local dot = Instance.new("TextLabel")
+			dot.Name = "Sep_" .. tostring(i)
+			dot.LayoutOrder = i * 2
+			dot.Size = UDim2.new(0, 12, 0, 28)
+			dot.BackgroundTransparency = 1
+			dot.Font = Enum.Font.ArimoBold
+			dot.Text = "•"
+			dot.TextColor3 = Config.Colors.BoneMuted
+			dot.TextSize = 16
+			dot.ZIndex = 6
+			dot.Parent = routingCodeChipsRow
+		end
+	end
+	routingCodePanel.Visible = (currentHudMode == "Gameplay")
+end
+
+function HudController.ClearRoutingCode(markDoorOpened: boolean?)
+	if routingCodePanel then
+		routingCodePanel.Visible = false
+	end
+	if markDoorOpened then
+		act2StepState = "door"
+		act2StepStation = ""
+		if objectiveHintLabel then
+			objectiveHintLabel.Text = computeObjectiveStepHint(2, false)
+		end
+	else
+		act2StepState = "read"
+		act2StepStation = ""
 	end
 end
 
@@ -1338,6 +1415,66 @@ local function ensureObjectiveHintAndControlsUi()
 			objectiveHintLabel = hLbl
 		end
 	end
+
+	-- Act 2 cached Routing Code HUD strip right below LivesPanel (near ObjectivePanel)
+	local existingStrip = hudGui:FindFirstChild("RoutingCodeStrip")
+	if existingStrip then existingStrip:Destroy() end
+
+	local strip = Instance.new("Frame")
+	strip.Name = "RoutingCodeStrip"
+	strip.AnchorPoint = Vector2.new(1, 0)
+	strip.Position = UDim2.new(0.98, 0, 0.03, 196)
+	strip.Size = UDim2.new(0, 344, 0, 62)
+	strip.BackgroundColor3 = Config.Colors.InkDark
+	strip.BackgroundTransparency = 0.14
+	strip.BorderSizePixel = 0
+	strip.Visible = false
+	strip.ZIndex = 5
+	strip.Parent = hudGui
+	routingCodePanel = strip
+
+	local stripStroke = Instance.new("UIStroke")
+	stripStroke.Color = Config.Colors.CyanZero
+	stripStroke.Thickness = 1.5
+	stripStroke.Transparency = 0.25
+	stripStroke.Parent = strip
+
+	local stripPad = Instance.new("UIPadding")
+	stripPad.PaddingLeft = UDim.new(0, 12)
+	stripPad.PaddingRight = UDim.new(0, 12)
+	stripPad.PaddingTop = UDim.new(0, 6)
+	stripPad.PaddingBottom = UDim.new(0, 6)
+	stripPad.Parent = strip
+
+	local stripHdr = Instance.new("TextLabel")
+	stripHdr.Name = "CodeHeader"
+	stripHdr.Size = UDim2.new(1, 0, 0, 18)
+	stripHdr.BackgroundTransparency = 1
+	stripHdr.Font = Enum.Font.Oswald
+	stripHdr.Text = "ROUTING CODE:"
+	stripHdr.TextColor3 = Config.Colors.CyanZero
+	stripHdr.TextSize = 15
+	stripHdr.TextXAlignment = Enum.TextXAlignment.Left
+	stripHdr.ZIndex = 6
+	stripHdr.Parent = strip
+	routingCodeHeader = stripHdr
+
+	local chipsRow = Instance.new("Frame")
+	chipsRow.Name = "ChipsRow"
+	chipsRow.Position = UDim2.fromOffset(0, 21)
+	chipsRow.Size = UDim2.new(1, 0, 0, 30)
+	chipsRow.BackgroundTransparency = 1
+	chipsRow.ZIndex = 6
+	chipsRow.Parent = strip
+	routingCodeChipsRow = chipsRow
+
+	local chipsLayout = Instance.new("UIListLayout")
+	chipsLayout.FillDirection = Enum.FillDirection.Horizontal
+	chipsLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
+	chipsLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+	chipsLayout.Padding = UDim.new(0, 4)
+	chipsLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	chipsLayout.Parent = chipsRow
 
 	-- Add [ALT] FREE CURSOR row to bottom-right ControlHintsPanel
 	local hintsPanel = hudGui:FindFirstChild("ControlHintsPanel") :: Frame?
@@ -1626,6 +1763,12 @@ function HudController.Init()
 		local actNum = tonumber(payload.act) or 1
 		if actNum ~= lastShownAct and actNum >= 1 then
 			lastShownAct = actNum
+			if actNum == 2 then
+				act2StepState = "read"
+				act2StepStation = ""
+			else
+				HudController.ClearRoutingCode(false)
+			end
 			HudController.ShowActCard(tostring(payload.title or ""), tostring(payload.subtitle or ""), 3.6)
 			local narratorKey = "NarratorAct" .. tostring(actNum)
 			AudioController.PlayKey(narratorKey, 1.0, 0.92)

@@ -2,8 +2,8 @@
 -- StarterPlayerScripts.RZ_Client.JumpscareController
 -- Implements all 5 Sprint 2 jumpscares (ArchiveGlass, LockerPeek, CoreHallLightsOut, Mimic, EchoCapture)
 -- Layers 2-4 frame CCTV Echo/Mimic stills with 3D ScareModels.RZ_ENT_EchoFace (fallback RZ_ENT_EchoFallback),
--- anticipation -> trigger -> fast release, camera shake + FOV punch, Reduce Flashing single fade-in variants,
--- Act 2 Resonator light stutter, and Act 3 Hinge-free rotating red alarm beacons
+-- anticipation -> trigger -> fast release, non-motion flash/static/audio feedback (optional Camera Shake OFF by default),
+-- Reduce Flashing single fade-in variants, Act 2 Resonator light stutter, and Act 3 Hinge-free rotating red alarm beacons
 
 local ContentProvider = game:GetService("ContentProvider")
 local GuiService = game:GetService("GuiService")
@@ -22,6 +22,7 @@ local JumpscareController = {}
 local localPlayer = Players.LocalPlayer
 local fxGui: ScreenGui? = nil
 local reduceFlashing = false
+local cameraShakeEnabled = false
 local baseFov = 70
 local fovPunchUntil = 0
 
@@ -52,6 +53,14 @@ local lockerEyesFrame: Frame? = nil
 
 function JumpscareController.SetReduceFlashing(val: boolean)
 	reduceFlashing = val
+end
+
+function JumpscareController.SetCameraShake(val: boolean)
+	cameraShakeEnabled = val
+	if not val then
+		shakeRemaining = 0
+		shakeStrength = 0
+	end
 end
 
 function JumpscareController.SetPhantomCaptionCallback(cb: (string) -> ())
@@ -113,15 +122,20 @@ local function ensureCameraLoop()
 		local keepAlive = false
 
 		if shakeRemaining > 0 then
-			keepAlive = true
-			shakeRemaining = math.max(0, shakeRemaining - dt)
-			local alpha = shakeRemaining / math.max(shakeDuration, 0.01)
-			local mag = shakeStrength * alpha * alpha
-			if mag > 0.001 then
-				local rx = (math.random() * 2 - 1) * mag
-				local ry = (math.random() * 2 - 1) * mag
-				local rz = (math.random() * 2 - 1) * mag * 1.4
-				cam.CFrame = cam.CFrame * CFrame.Angles(rx, ry, rz)
+			if cameraShakeEnabled and not isReduced() then
+				keepAlive = true
+				shakeRemaining = math.max(0, shakeRemaining - dt)
+				local alpha = shakeRemaining / math.max(shakeDuration, 0.01)
+				local mag = shakeStrength * alpha * alpha
+				if mag > 0.001 then
+					local rx = (math.random() * 2 - 1) * mag
+					local ry = (math.random() * 2 - 1) * mag
+					local rz = (math.random() * 2 - 1) * mag * 1.2
+					cam.CFrame = cam.CFrame * CFrame.Angles(rx, ry, rz)
+				end
+			else
+				shakeRemaining = 0
+				shakeStrength = 0
 			end
 		end
 
@@ -141,23 +155,61 @@ local function ensureCameraLoop()
 	end)
 end
 
-local function triggerCameraShake(strengthRad: number, durationSec: number, fovPunchDeg: number)
+-- Non-motion scare feedback (flash/static overlay + audio).
+-- Camera shake is strictly OFF unless the player opted in via Settings > Accessibility > Camera Shake.
+-- FOV punch is strictly capped to <= 4 deg and <= 0.15s on the big EchoCapture scare ONLY (0 under ReducedMotion/ReduceFlashing).
+local function triggerScareFeedback(optInShakeRad: number, optInShakeSec: number, isBigCapture: boolean?, accentFlash: boolean?)
 	local reduced = isReduced()
-	shakeStrength = if reduced then strengthRad * 0.25 else strengthRad
-	shakeDuration = durationSec
-	shakeRemaining = durationSec
-	ensureCameraLoop()
+	if cameraShakeEnabled and not reduced and optInShakeRad > 0 then
+		shakeStrength = math.min(optInShakeRad, 0.032)
+		shakeDuration = math.min(optInShakeSec, 0.35)
+		shakeRemaining = shakeDuration
+		ensureCameraLoop()
+	else
+		shakeRemaining = 0
+		shakeStrength = 0
+	end
+
+	if accentFlash and not reduced and fxGui then
+		local js = fxGui:FindFirstChild("JumpscareOverlay") :: Frame?
+		if js and not js.Visible then
+			local staticHost = js:FindFirstChild("StaticNoiseLayer") :: Frame?
+			local flash = impactFlash
+			js.Visible = true
+			js.BackgroundColor3 = Config.Colors.InkDark
+			js.BackgroundTransparency = 0.72
+			if staticHost then staticHost.Visible = true end
+			for _, bar in ipairs(staticBars) do
+				bar.Position = UDim2.fromScale(0, math.random())
+				bar.Size = UDim2.new(1, 0, 0, math.random(2, 8))
+				bar.BackgroundTransparency = 0.40 + math.random() * 0.40
+			end
+			if flash then
+				flash.Visible = true
+				flash.BackgroundColor3 = Config.Colors.DangerRed
+				flash.BackgroundTransparency = 0.68
+			end
+			local tok = stillSequenceToken
+			task.delay(0.16, function()
+				if stillSequenceToken ~= tok then return end
+				if flash then flash.Visible = false end
+				if staticHost then staticHost.Visible = false end
+				js.BackgroundTransparency = 1
+				js.Visible = false
+			end)
+		end
+	end
 
 	local cam = workspace.CurrentCamera
-	if cam and not reduced and fovPunchDeg > 0 then
+	if cam and isBigCapture == true and not reduced then
 		baseFov = 70
-		fovPunchUntil = os.clock() + 0.55
-		TweenService:Create(cam, TweenInfo.new(0.10, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
-			FieldOfView = baseFov + fovPunchDeg,
+		fovPunchUntil = os.clock() + 0.14
+		TweenService:Create(cam, TweenInfo.new(0.05, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			FieldOfView = baseFov + 3.5,
 		}):Play()
-		task.delay(0.12, function()
+		task.delay(0.05, function()
 			if workspace.CurrentCamera then
-				TweenService:Create(workspace.CurrentCamera, TweenInfo.new(0.38, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+				TweenService:Create(workspace.CurrentCamera, TweenInfo.new(0.09, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
 					FieldOfView = baseFov,
 				}):Play()
 			end
@@ -428,7 +480,7 @@ local function playArchiveGlass(payload: any)
 		AudioController.PlayKey("EchoScreech", 1.12, if reduced then 0.48 else 0.78)
 		AudioController.PlayOneShot("CatastropheSting", 1.0, if reduced then 0.42 else 0.74)
 		AudioController.PlayOneShot("StaticBurst", 1.18, if reduced then 0.35 else 0.62)
-		triggerCameraShake(0.068, 0.62, 14)
+		triggerScareFeedback(0.028, 0.30, false, false)
 		playScareStillSequence(
 			{ Config.ImageAssets.ScareEcho01, Config.ImageAssets.ScareEcho03, Config.ImageAssets.ScareEcho04 },
 			tostring(payload.text or "SIGNAL BEHIND ARCHIVE GLASS"),
@@ -512,7 +564,7 @@ local function playLockerPeek(payload: any)
 			end)
 		end
 	end
-	triggerCameraShake(0.022, 1.1, 0)
+	triggerScareFeedback(0.012, 0.28, false, true)
 	playAftershockTail(0.32, false)
 end
 
@@ -554,7 +606,7 @@ local function playCoreHallLightsOut(payload: any)
 		AudioController.PlayOneShot("CatastropheSting", 0.94, if reduced then 0.46 else 0.78)
 		AudioController.PlayKey("EchoScreech", 0.96, if reduced then 0.45 else 0.76)
 		AudioController.PlayOneShot("BassRumble", 0.72, if reduced then 0.40 else 0.72)
-		triggerCameraShake(0.056, 0.58, 12)
+		triggerScareFeedback(0.026, 0.30, false, false)
 		playScareStillSequence(
 			{ Config.ImageAssets.ScareEcho03, Config.ImageAssets.ScareEcho02, Config.ImageAssets.ScareEcho04 },
 			tostring(payload.text or "POWER FAILURE // CORRIDOR"),
@@ -594,7 +646,7 @@ local function playMimicRevealScare(payload: any)
 			ensureCameraLoop()
 		end
 
-		triggerCameraShake(0.072, 0.65, 16)
+		triggerScareFeedback(0.030, 0.32, false, false)
 		playScareStillSequence(
 			{
 				Config.ImageAssets.ScareMimic01,
@@ -638,7 +690,7 @@ local function playCaptureScare(payload: any)
 			ensureCameraLoop()
 		end
 
-		triggerCameraShake(0.082, 0.70, 17)
+		triggerScareFeedback(0.032, 0.35, true, false)
 		playScareStillSequence(
 			{
 				Config.ImageAssets.ScareEcho01,
@@ -702,7 +754,7 @@ local function playCorridorBlackoutBreath(payload: any)
 		task.delay(0.55, function()
 			AudioController.PlayOneShot("StaticBurst", 1.15, if reduced then 0.35 else 0.62)
 			AudioController.PlayOneShot("CatastropheSting", 1.12, if reduced then 0.38 else 0.64)
-			triggerCameraShake(0.046, 0.42, 10)
+			triggerScareFeedback(0.022, 0.26, false, false)
 			playScareStillSequence(
 				{ Config.ImageAssets.ScareEcho02, Config.ImageAssets.ScareEcho04 },
 				tostring(payload.text or "SOMETHING IS RIGHT BEHIND YOU"),
@@ -743,7 +795,7 @@ local function playHudGlitchEcho(payload: any)
 			local earPos = cam.CFrame.Position - cam.CFrame.LookVector * 1.6 + cam.CFrame.RightVector * 0.8
 			AudioController.PlayKey3D("MimicWhisperHelp", earPos, 28, 0.70, 0.84)
 		end
-		triggerCameraShake(0.024, 0.32, 5)
+		triggerScareFeedback(0.014, 0.22, false, true)
 		playAftershockTail(0.30, false)
 	end)
 end
@@ -758,7 +810,7 @@ local function playPhantomScare(payload: any)
 	AudioController.PlayOneShot("JumpscareStinger", 1.06, if reduced then 0.44 else 0.68)
 
 	if not reduced then
-		triggerCameraShake(0.042, 0.45, 8)
+		triggerScareFeedback(0.020, 0.26, false, false)
 		playScareStillSequence(
 			{ Config.ImageAssets.ScareMimic01, Config.ImageAssets.ScareEcho03 },
 			"PHANTOM SIGNAL",
@@ -809,7 +861,7 @@ function JumpscareController.PlayScare(payload: any)
 	else
 		AudioController.DuckAmbience(1.8, 0.08)
 		AudioController.PlayOneShot("JumpscareStinger", 1.0, if isReduced() then 0.48 else 0.74)
-		triggerCameraShake(0.045, 0.45, 9)
+		triggerScareFeedback(0.022, 0.26, false, false)
 		playScareStillSequence(
 			{ Config.ImageAssets.ScareEcho01, Config.ImageAssets.ScareEcho04 },
 			tostring(payload.text or "SIGNAL ANOMALY"),
@@ -946,7 +998,7 @@ function JumpscareController.SpawnMimic(mimicPos: Vector3, onDispelled: (() -> (
 
 				AudioController.PlayOneShot("StaticBurst", 1.30, 0.68)
 				AudioController.Play3D("FootstepConcrete", mimicPos, 45, 0.62, 0.90)
-				triggerCameraShake(0.032, 0.28, 6)
+				triggerScareFeedback(0.018, 0.22, false, false)
 				playScareStillSequence(
 					{ Config.ImageAssets.ScareEcho03 },
 					"HALLWAY SIGNAL VANISHED",

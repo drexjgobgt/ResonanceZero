@@ -2,8 +2,8 @@
 -- StarterPlayerScripts.RZ_Client.EchoClientController
 -- Client-side procedural locomotion for TheEcho.RZ_Visual (Motor6D lean/bob/sway/facing/Chase head twitch)
 -- and player Chase feedback (spotted stinger, looping chase drone with 3s fade-out, proximity heartbeat,
--- stride-synced 3D footsteps, sprint-chase FOV kick, proximity camera shake, red/desat ColorCorrection,
--- and pulsing crimson edge vignette; fully respects ReduceFlashing and ReducedMotionEnabled).
+-- stride-synced 3D footsteps, red/desat ColorCorrection, and pulsing crimson edge vignette
+-- (zero camera shake or FOV kicks for player comfort; fully respects ReduceFlashing and ReducedMotionEnabled).
 
 local GuiService = game:GetService("GuiService")
 local Lighting = game:GetService("Lighting")
@@ -272,9 +272,6 @@ local function triggerSpottedStinger(echoRoot: BasePart)
 	AudioController.PlayKey("EchoScreech", 1.0, if reduced then 0.62 else 0.92)
 	AudioController.PlayOneShot("StaticBurst", 1.12, if reduced then 0.42 else 0.68)
 	AudioController.PlayOneShot("BassRumble", 0.78, if reduced then 0.45 else 0.65)
-	if not reduced then
-		footstepThumpShake = math.max(footstepThumpShake, 0.65)
-	end
 end
 
 local function rigEchoVisual(echoModel: Model)
@@ -680,7 +677,7 @@ local function stepChasePlayerFeedback(dt: number)
 		AudioController.UpdateHeartbeat(0, false)
 	end
 
-	-- 3) Combined threat scalar (drives ColorCorrection, Vignette, Camera shake)
+	-- 3) Combined threat scalar (drives ColorCorrection & crimson edge vignette; zero camera shake)
 	local targetThreat = 0
 	if inMatch and echoPresent then
 		if isChasing then
@@ -745,49 +742,8 @@ local function stepChasePlayerFeedback(dt: number)
 		end
 	end
 
-	-- 6) Camera FOV kick (+7.5 while sprinting in Chase) + proximity camera shake
-	local cam = workspace.CurrentCamera
-	if cam and cam.CameraType == Enum.CameraType.Custom then
-		local isSprinting = localPlayer:GetAttribute("Sprinting") == true
-		if not isSprinting and pRoot then
-			local pVel = pRoot.AssemblyLinearVelocity
-			if Vector3.new(pVel.X, 0, pVel.Z).Magnitude > 15.5 then
-				isSprinting = true
-			end
-		end
-
-		local targetFov = BASE_FOV
-		if inMatch and (isChasing or chaseDroneLevel > 0.25) then
-			if isSprinting then
-				targetFov = BASE_FOV + (if reduced then 2.5 else 7.5)
-			else
-				targetFov = BASE_FOV + (if reduced then 0 else 2.5)
-			end
-		end
-
-		if not JumpscareController.IsFovPunchActive() then
-			local fovLerp = 1 - math.exp(-(if targetFov > currentFov then 6.5 else 3.2) * dt)
-			currentFov += (targetFov - currentFov) * fovLerp
-			if math.abs(cam.FieldOfView - currentFov) > 0.02 then
-				cam.FieldOfView = currentFov
-			end
-		end
-
-		-- Subtle proximity camera shake + footstep thump (strictly 0 under ReduceFlashing / ReducedMotion)
-		footstepThumpShake = math.max(0, footstepThumpShake - dt * 3.4)
-		if not reduced and inMatch and (currentThreat > 0.08 or footstepThumpShake > 0.01) then
-			shakeClock += dt
-			local baseAmp = (closeProx * closeProx) * (if isChasing then 0.0095 else 0.004)
-			local thumpAmp = footstepThumpShake * 0.0085
-			local amp = baseAmp + thumpAmp
-			if amp > 0.0004 then
-				local rx = math.sin(shakeClock * 31.3) * amp
-				local ry = math.cos(shakeClock * 27.7) * amp * 0.85
-				local rz = math.sin(shakeClock * 19.1) * amp * 1.25
-				cam.CFrame = cam.CFrame * CFrame.Angles(rx, ry, rz)
-			end
-		end
-	end
+	-- 6) Comfort mode: zero chase FOV kick and zero proximity camera shake
+	footstepThumpShake = 0
 end
 
 local function watchActiveEntitiesFolder(folder: Instance)

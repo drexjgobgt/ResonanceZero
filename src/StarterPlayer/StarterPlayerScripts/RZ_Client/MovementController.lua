@@ -1,6 +1,6 @@
 --!strict
 -- StarterPlayerScripts.RZ_Client.MovementController
--- Walk/Sprint/Crouch with Stamina, Camera Bob & Tilt, Exhausted Breathing hook, Thrown Noise Lure [G], and Mobile buttons
+-- Walk/Sprint/Crouch with Stamina, Smooth Crouch Offset (zero head-bob or tilt), Exhausted Breathing hook, Thrown Noise Lure [G], and Mobile buttons
 
 local ContextActionService = game:GetService("ContextActionService")
 local GuiService = game:GetService("GuiService")
@@ -27,8 +27,6 @@ local stamina = Config.StaminaMax
 local lastDrainTime = 0
 local lastSentCrouch = false
 local lastSentSprint = false
-local bobPhase = 0
-local currentTilt = 0
 local currentCrouchY = 0
 local reducedMotion = false
 local lastLureTime = -999
@@ -133,7 +131,7 @@ function MovementController.Init()
 		return Enum.ContextActionResult.Pass
 	end, false, Enum.KeyCode.E)
 
-	-- per-frame: camera bob, tilt, crouch offset, and stamina drain/regen tied to character velocity
+	-- per-frame: crouch offset and stamina drain/regen tied to character velocity (zero camera bob/tilt)
 	RunService.RenderStepped:Connect(function(dt: number)
 		if not enabled then return end
 		local char = localPlayer.Character
@@ -177,31 +175,7 @@ function MovementController.Init()
 
 		local targetCrouchY = if isCrouching then Config.CrouchCameraOffsetY else 0
 		currentCrouchY += (targetCrouchY - currentCrouchY) * math.min(1, dt * 10)
-
-		local isReduced = reducedMotion or GuiService.ReducedMotionEnabled
-		local bobY = 0
-		local bobX = 0
-		if moving and not isReduced then
-			local freq = if actualSprint then Config.CameraBobFrequencySprint elseif isCrouching then 4.5 else Config.CameraBobFrequencyWalk
-			local amp = if actualSprint then Config.CameraBobAmplitudeSprint elseif isCrouching then 0.05 else Config.CameraBobAmplitudeWalk
-			bobPhase += dt * freq
-			bobY = math.sin(bobPhase) * amp
-			bobX = math.cos(bobPhase * 0.5) * amp * 0.5
-		else
-			bobPhase = 0
-		end
-
-		hum.CameraOffset = Vector3.new(bobX, currentCrouchY + bobY, 0)
-
-		local cam = workspace.CurrentCamera
-		if cam and cam.CameraType == Enum.CameraType.Custom and not isReduced and not hidden then
-			local rightVel = hrp.CFrame.RightVector:Dot(vel)
-			local targetTilt = math.clamp(-rightVel / 20, -1, 1) * math.rad(Config.CameraTiltMaxDeg)
-			currentTilt += (targetTilt - currentTilt) * math.min(1, dt * 8)
-			if math.abs(currentTilt) > 0.001 then
-				cam.CFrame = cam.CFrame * CFrame.Angles(0, 0, currentTilt)
-			end
-		end
+		hum.CameraOffset = Vector3.new(0, currentCrouchY, 0)
 	end)
 end
 

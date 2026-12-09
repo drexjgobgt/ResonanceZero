@@ -75,11 +75,11 @@ Config.StaminaDrainPerSec = 20
 Config.StaminaRegenPerSec = 15
 Config.StaminaRegenDelay = 1.0
 Config.StaminaLowBreathThreshold = 30
-Config.CameraBobFrequencyWalk = 7.5
-Config.CameraBobFrequencySprint = 12.0
-Config.CameraBobAmplitudeWalk = 0.14
-Config.CameraBobAmplitudeSprint = 0.28
-Config.CameraTiltMaxDeg = 2.2
+Config.CameraBobFrequencyWalk = 0
+Config.CameraBobFrequencySprint = 0
+Config.CameraBobAmplitudeWalk = 0
+Config.CameraBobAmplitudeSprint = 0
+Config.CameraTiltMaxDeg = 0
 Config.CrouchCameraOffsetY = -1.6
 
 -- Noise (Server-Authoritative) & Noise Lure
@@ -176,6 +176,18 @@ Config.RouteToneHz = {
 	MID = 4.2,
 	HIGH = 7.8,
 	ZERO = 0.0,
+}
+Config.RouteToneColors = {
+	LOW = Color3.fromRGB(255, 170, 40),   -- Amber
+	MID = Color3.fromRGB(90, 220, 110),   -- Green
+	HIGH = Color3.fromRGB(230, 80, 200),  -- Magenta
+	ZERO = Color3.fromRGB(80, 220, 255),  -- Cyan
+}
+Config.RouteTonePitch = {
+	LOW = 0.78,
+	MID = 1.05,
+	HIGH = 1.40,
+	ZERO = 0.56,
 }
 Config.RouteSoloCacheDuration = 38.0
 Config.RouteFailNoiseBurst = 58

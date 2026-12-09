@@ -110,11 +110,29 @@ local function findNearestObjective(fromPos: Vector3): (Vector3?, string, number
 			end
 		end
 	elseif act == 2 and inter then
+		local cachedSummary = ChallengeController.GetCachedPatternSummary()
 		local relays = inter:FindFirstChild("Relays")
-		if relays then
+		if not cachedSummary then
+			local rt = map:FindFirstChild("RZ_RuntimeInteractive")
+			local act2 = if rt then rt:FindFirstChild("Act2Routing") else nil
+			if act2 then
+				for _, side in ipairs({ "West", "East" }) do
+					local relayName = if side == "West" then "RZ_PH_Relay_01" else "RZ_PH_Relay_02"
+					local relayM = if relays then relays:FindFirstChild(relayName) else nil
+					if not relayM or relayM:GetAttribute("Completed") ~= true then
+						local pm = act2:FindFirstChild("PatternPanel_" .. side)
+						if pm and pm:IsA("Model") and pm.PrimaryPart then
+							consider(pm.PrimaryPart.Position, side:upper() .. " PANEL A")
+						end
+					end
+				end
+			end
+		end
+		if bestPos == nil and relays then
 			for _, m in ipairs(relays:GetChildren()) do
 				if m:IsA("Model") and m.PrimaryPart and m:GetAttribute("Completed") ~= true then
-					consider(m.PrimaryPart.Position, "RELAY")
+					local side = if m.Name == "RZ_PH_Relay_01" then "WEST" else "EAST"
+					consider(m.PrimaryPart.Position, side .. " CONSOLE B")
 				end
 			end
 		end
@@ -373,8 +391,8 @@ function NoiseMeterController.Init()
 						hudTunerBearing.Text = "SIGNAL: PHASE DRIFT DETECTED (0.0 Hz?)"
 						hudTunerBearing.TextColor3 = Config.Colors.WarnAmber
 					elseif cachedSummary then
-						hudTunerBearing.Text = "CACHE: " .. cachedSummary
-						hudTunerBearing.TextColor3 = Config.Colors.WarnAmber
+						hudTunerBearing.Text = "CODE: " .. cachedSummary
+						hudTunerBearing.TextColor3 = Config.Colors.CyanZero
 					elseif objPos then
 						if pingActive then
 							hudTunerBearing.Text = string.format("PING: %s %s %dm (%.1f Hz)", objLabel, arrow, math.floor(objDist + 0.5), objHz)

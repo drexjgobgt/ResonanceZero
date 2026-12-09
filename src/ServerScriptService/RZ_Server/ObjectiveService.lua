@@ -2,7 +2,7 @@
 -- ServerScriptService.RZ_Server.ObjectiveService
 -- Sprint 4 Redesigned Server-Authoritative Objectives (Solo 1P + Co-op 2-6P):
 -- Act 1: Acoustic Dampener Frequency Tuning (seed/target, tol, plausible time, wrong lock = Echo-drawing noise spike)
--- Act 2: Split-Team Signal Routing (Soundproof Doors, Panel A -> Console B 4-tone sequence, Mimic deception & solo glitch checksum)
+-- Act 2: Split-Team Signal Routing (Soundproof Doors, SignalRouter Panel A -> Console B 4-tone coloured code; clean solo flow + co-op Mimic deception)
 -- Act 3: Multi-Station Simultaneous Phase Reset (solo chain hold window) + Tactical Blast Doors + Rescue Lure Crate + Extraction
 
 local Players = game:GetService("Players")
@@ -332,7 +332,195 @@ function ObjectiveService.StartDampenerTuning(player: Player, stationId: string)
 	return true
 end
 
--- === ACT 2: Split-Team Signal Routing (Runtime Soundproof Doors & Pattern Panels) ===
+-- === ACT 2: Split-Team Signal Routing (Runtime Soundproof Doors & SignalRouter Pattern Panels) ===
+local function getToneColor(tone: string): Color3
+	if Config.RouteToneColors and Config.RouteToneColors[tone] then
+		return Config.RouteToneColors[tone]
+	end
+	return Config.Colors.CyanZero
+end
+
+local function updateRouterScreenGui(model: Model?, headerText: string, pattern: { string }?, unlocked: boolean?)
+	if not model then return end
+	local screen = model:FindFirstChild("Screen")
+	if not (screen and screen:IsA("BasePart")) then return end
+
+	for _, c in ipairs(screen:GetChildren()) do
+		if c:IsA("SurfaceGui") then
+			c:Destroy()
+		end
+	end
+
+	local sg = Instance.new("SurfaceGui")
+	sg.Name = "RZ_RouterScreenGui"
+	sg.Face = Enum.NormalId.Front
+	sg.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+	sg.PixelsPerStud = 120
+	sg.LightInfluence = 0.05
+	sg.ZOffset = 1
+	sg.AlwaysOnTop = false
+	sg.Parent = screen
+
+	local bg = Instance.new("Frame")
+	bg.Name = "Root"
+	bg.Size = UDim2.fromScale(1, 1)
+	bg.BackgroundColor3 = Color3.fromRGB(8, 12, 16)
+	bg.BorderSizePixel = 0
+	bg.Parent = sg
+
+	local pad = Instance.new("UIPadding")
+	pad.PaddingLeft = UDim.new(0, 10)
+	pad.PaddingRight = UDim.new(0, 10)
+	pad.PaddingTop = UDim.new(0, 8)
+	pad.PaddingBottom = UDim.new(0, 8)
+	pad.Parent = bg
+
+	local hdr = Instance.new("TextLabel")
+	hdr.Name = "Header"
+	hdr.Size = UDim2.new(1, 0, 0.28, 0)
+	hdr.BackgroundTransparency = 1
+	hdr.Font = Enum.Font.Oswald
+	hdr.Text = headerText
+	hdr.TextColor3 = if unlocked then Color3.fromRGB(90, 220, 110) else Config.Colors.CyanZero
+	hdr.TextScaled = true
+	hdr.TextXAlignment = Enum.TextXAlignment.Center
+	hdr.Parent = bg
+
+	if unlocked then
+		local okLbl = Instance.new("TextLabel")
+		okLbl.Name = "UnlockedLabel"
+		okLbl.Position = UDim2.fromScale(0, 0.34)
+		okLbl.Size = UDim2.fromScale(1, 0.60)
+		okLbl.BackgroundColor3 = Color3.fromRGB(22, 62, 40)
+		okLbl.BorderSizePixel = 0
+		okLbl.Font = Enum.Font.Oswald
+		okLbl.Text = "DOOR UNLOCKED"
+		okLbl.TextColor3 = Color3.fromRGB(90, 220, 110)
+		okLbl.TextScaled = true
+		okLbl.Parent = bg
+		return
+	end
+
+	local row = Instance.new("Frame")
+	row.Name = "ChipsRow"
+	row.Position = UDim2.fromScale(0, 0.34)
+	row.Size = UDim2.fromScale(1, 0.62)
+	row.BackgroundTransparency = 1
+	row.Parent = bg
+
+	local layout = Instance.new("UIListLayout")
+	layout.FillDirection = Enum.FillDirection.Horizontal
+	layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	layout.VerticalAlignment = Enum.VerticalAlignment.Center
+	layout.Padding = UDim.new(0, 6)
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.Parent = row
+
+	if pattern and #pattern > 0 then
+		for i, tone in ipairs(pattern) do
+			local chip = Instance.new("TextLabel")
+			chip.Name = "Chip_" .. tostring(i)
+			chip.LayoutOrder = i
+			chip.Size = UDim2.new(0.25, -5, 1, 0)
+			chip.BackgroundColor3 = getToneColor(tone)
+			chip.BorderSizePixel = 0
+			chip.Font = Enum.Font.Oswald
+			chip.Text = string.format("%d\n%s", i, tone)
+			chip.TextColor3 = Config.Colors.InkDark
+			chip.TextScaled = true
+			chip.Parent = row
+			local corner = Instance.new("UICorner")
+			corner.CornerRadius = UDim.new(0, 5)
+			corner.Parent = chip
+		end
+	else
+		for i = 1, Config.RoutePatternLength do
+			local slot = Instance.new("TextLabel")
+			slot.Name = "Slot_" .. tostring(i)
+			slot.LayoutOrder = i
+			slot.Size = UDim2.new(0.25, -5, 1, 0)
+			slot.BackgroundColor3 = Color3.fromRGB(22, 26, 32)
+			slot.BorderSizePixel = 0
+			slot.Font = Enum.Font.Oswald
+			slot.Text = string.format("%d\n---", i)
+			slot.TextColor3 = Config.Colors.BoneMuted
+			slot.TextScaled = true
+			slot.Parent = row
+			local corner = Instance.new("UICorner")
+			corner.CornerRadius = UDim.new(0, 5)
+			corner.Parent = slot
+		end
+	end
+end
+
+local function blinkRouterToneKeys(model: Model?, sequence: { string })
+	if not model or not model.Parent or #sequence == 0 then return end
+	local toneKeys = model:FindFirstChild("ToneKeys")
+	if not toneKeys then return end
+
+	local nextTok = (tonumber(model:GetAttribute("RZ_BlinkToken")) or 0) + 1
+	model:SetAttribute("RZ_BlinkToken", nextTok)
+
+	local keyParts: { [string]: BasePart } = {}
+	for _, tone in ipairs(Config.RouteTones) do
+		local kp = toneKeys:FindFirstChild("Key_" .. tone)
+		if kp and kp:IsA("BasePart") then
+			keyParts[tone] = kp
+		end
+	end
+
+	local function setKeyLit(tone: string, lit: boolean, boostLight: boolean)
+		local kp = keyParts[tone]
+		if not (kp and kp.Parent) then return end
+		local baseCol = getToneColor(tone)
+		local existingLight = kp:FindFirstChild("RZ_KeyBlinkLight")
+		if lit then
+			kp.Material = Enum.Material.Neon
+			kp.Color = baseCol
+			if boostLight then
+				local pl = if (existingLight and existingLight:IsA("PointLight")) then existingLight else Instance.new("PointLight")
+				pl.Name = "RZ_KeyBlinkLight"
+				pl.Color = baseCol
+				pl.Brightness = 2.6
+				pl.Range = 6
+				pl.Parent = kp
+			elseif existingLight then
+				existingLight:Destroy()
+			end
+		else
+			kp.Material = Enum.Material.SmoothPlastic
+			kp.Color = baseCol:Lerp(Color3.fromRGB(20, 22, 26), 0.72)
+			if existingLight then
+				existingLight:Destroy()
+			end
+		end
+	end
+
+	task.spawn(function()
+		for _, tone in ipairs(Config.RouteTones) do
+			setKeyLit(tone, false, false)
+		end
+		task.wait(0.08)
+		for _, tone in ipairs(sequence) do
+			if not model.Parent or tonumber(model:GetAttribute("RZ_BlinkToken")) ~= nextTok then
+				return
+			end
+			setKeyLit(tone, true, true)
+			task.wait(0.32)
+			if not model.Parent or tonumber(model:GetAttribute("RZ_BlinkToken")) ~= nextTok then
+				return
+			end
+			setKeyLit(tone, false, false)
+			task.wait(0.08)
+		end
+		if model.Parent and tonumber(model:GetAttribute("RZ_BlinkToken")) == nextTok then
+			for _, tone in ipairs(Config.RouteTones) do
+				setKeyLit(tone, true, false)
+			end
+		end
+	end)
+end
+
 local function buildAct2RuntimeRouting(mapFolder: Instance)
 	local rt = ensureRuntimeFolder(mapFolder)
 	local existing = rt:FindFirstChild("Act2Routing")
@@ -343,6 +531,8 @@ local function buildAct2RuntimeRouting(mapFolder: Instance)
 
 	local inter = mapFolder:FindFirstChild("Interactive")
 	local relays = if inter then inter:FindFirstChild("Relays") else nil
+	local propsFolder = Shared:FindFirstChild("Props")
+	local routerPropTpl = if propsFolder then propsFolder:FindFirstChild("RZ_PRP_SignalRouter_01") else nil
 
 	local specs = {
 		{
@@ -350,14 +540,14 @@ local function buildAct2RuntimeRouting(mapFolder: Instance)
 			relayName = "RZ_PH_Relay_01",
 			doorPos = Vector3.new(-68, -293.2, 124),
 			panelPos = Vector3.new(-68, -296.5, 118.5),
-			title = "West Routing Panel A — Read pattern",
+			title = "West Routing Panel A — Read code",
 		},
 		{
 			key = "East",
 			relayName = "RZ_PH_Relay_02",
 			doorPos = Vector3.new(68, -293.2, 124),
 			panelPos = Vector3.new(68, -296.5, 118.5),
-			title = "East Routing Panel A — Read pattern",
+			title = "East Routing Panel A — Read code",
 		},
 	}
 
@@ -389,46 +579,73 @@ local function buildAct2RuntimeRouting(mapFolder: Instance)
 		doorLight.Range = 18
 		doorLight.Parent = door
 
-		-- Pattern Reader Panel A (North side of the soundproof bulkhead)
-		local panelModel = Instance.new("Model")
-		panelModel.Name = "PatternPanel_" .. spec.key
-		panelModel.Parent = folder
+		-- Pattern Reader Panel A (North side of the soundproof bulkhead; clone RZ_PRP_SignalRouter_01 if available)
+		local panelModel: Model
+		local pPart: BasePart
+		if routerPropTpl and routerPropTpl:IsA("Model") and routerPropTpl.PrimaryPart then
+			panelModel = routerPropTpl:Clone()
+			panelModel.Name = "PatternPanel_" .. spec.key
+			for _, desc in ipairs(panelModel:GetDescendants()) do
+				if desc:IsA("BasePart") then
+					desc.Anchored = true
+				end
+			end
+			pPart = panelModel.PrimaryPart :: BasePart
+			-- Floor-standing at floor y = -300, front facing player approach (-Z local LookVector)
+			local floorY = -300
+			local standY = floorY + pPart.Size.Y * 0.5
+			panelModel:PivotTo(CFrame.new(spec.panelPos.X, standY, spec.panelPos.Z))
+			panelModel.Parent = folder
+			setModelVisualState(panelModel, Config.Colors.WarnAmber, nil)
+		else
+			panelModel = Instance.new("Model")
+			panelModel.Name = "PatternPanel_" .. spec.key
+			panelModel.Parent = folder
 
-		local pPart = Instance.new("Part")
-		pPart.Name = "Primary"
-		pPart.Size = Vector3.new(2.8, 3.6, 0.8)
-		pPart.Position = spec.panelPos
-		pPart.Anchored = true
-		pPart.CanCollide = true
-		pPart.Material = Enum.Material.Metal
-		pPart.Color = Color3.fromRGB(28, 32, 36)
-		pPart.Parent = panelModel
-		panelModel.PrimaryPart = pPart
+			local fallbackPrimary = Instance.new("Part")
+			fallbackPrimary.Name = "Primary"
+			fallbackPrimary.Size = Vector3.new(2.8, 3.6, 0.8)
+			fallbackPrimary.Position = spec.panelPos
+			fallbackPrimary.Anchored = true
+			fallbackPrimary.CanCollide = true
+			fallbackPrimary.Material = Enum.Material.Metal
+			fallbackPrimary.Color = Color3.fromRGB(28, 32, 36)
+			fallbackPrimary.Parent = panelModel
+			panelModel.PrimaryPart = fallbackPrimary
+			pPart = fallbackPrimary
 
-		local screen = Instance.new("Part")
-		screen.Name = "Screen"
-		screen.Size = Vector3.new(2.2, 1.4, 0.15)
-		screen.Position = spec.panelPos + Vector3.new(0, 0.5, -0.45)
-		screen.Anchored = true
-		screen.CanCollide = false
-		screen.Material = Enum.Material.Neon
-		screen.Color = Config.Colors.CyanZero
-		screen.Parent = panelModel
+			local screen = Instance.new("Part")
+			screen.Name = "Screen"
+			screen.Size = Vector3.new(2.2, 1.4, 0.15)
+			screen.Position = spec.panelPos + Vector3.new(0, 0.5, -0.45)
+			screen.Anchored = true
+			screen.CanCollide = false
+			screen.Material = Enum.Material.Neon
+			screen.Color = Config.Colors.CyanZero
+			screen.Parent = panelModel
 
-		local pLight = Instance.new("PointLight")
-		pLight.Color = Config.Colors.CyanZero
-		pLight.Brightness = 1.5
-		pLight.Range = 14
-		pLight.Parent = screen
+			local pLight = Instance.new("PointLight")
+			pLight.Color = Config.Colors.CyanZero
+			pLight.Brightness = 1.5
+			pLight.Range = 14
+			pLight.Parent = screen
+		end
 
+		local existingPrompt = pPart:FindFirstChildOfClass("ProximityPrompt")
+		if existingPrompt then existingPrompt:Destroy() end
 		local pp = Instance.new("ProximityPrompt")
-		pp.ActionText = "Read 4-Tone Pattern"
+		pp.ActionText = "Read Routing Code"
 		pp.ObjectText = spec.title
 		pp.HoldDuration = 0.25
 		pp.MaxActivationDistance = 12
 		pp.RequiresLineOfSight = false
 		pp.Enabled = true
 		pp.Parent = pPart
+
+		updateRouterScreenGui(panelModel, string.upper(spec.key) .. " PANEL A // CODE", pat, false)
+		if relayModel then
+			updateRouterScreenGui(relayModel, string.upper(spec.key) .. " CONSOLE B", nil, false)
+		end
 
 		routeStates[spec.key] = {
 			key = spec.key,
@@ -458,7 +675,6 @@ function ObjectiveService.ReadAct2Pattern(player: Player, routeKey: string): boo
 		return false
 	end
 
-	local corruptedIdx = if isSoloMatch then math.random(1, Config.RoutePatternLength) else 0
 	local rem = getChallengeRemote()
 	if rem then
 		rem:FireClient(player, {
@@ -467,11 +683,11 @@ function ObjectiveService.ReadAct2Pattern(player: Player, routeKey: string): boo
 			stationName = routeKey .. " Bypass Panel A",
 			isSolo = isSoloMatch,
 			pattern = r.pattern,
-			corruptedIndex = corruptedIdx,
-			checksumHz = r.checksumHz,
-			cacheDuration = Config.RouteSoloCacheDuration,
+			corruptedIndex = 0,
 		})
 	end
+	updateRouterScreenGui(r.panelModel, string.upper(routeKey) .. " PANEL A // CODE", r.pattern, false)
+	blinkRouterToneKeys(r.panelModel, r.pattern)
 	fireAudioCue({
 		key = "TuneLock",
 		position = r.panelModel.PrimaryPart.Position,
@@ -566,40 +782,42 @@ local function triggerAct2Collapse()
 		end
 	end
 
-	-- Act 2 Mimic deception loop: injects distorted teammate whispers & fake signal tones
-	local token = activeRunToken
-	task.spawn(function()
-		while activeRunToken == token and currentAct == 2 do
-			task.wait(math.random(15, 23))
-			if activeRunToken ~= token or currentAct ~= 2 then return end
-			local alive: { Player } = {}
-			for _, p in ipairs(Players:GetPlayers()) do
-				if p:GetAttribute("Alive") == true then
-					table.insert(alive, p)
+	-- Act 2 Mimic deception loop (Multiplayer only: injects distorted teammate whispers & fake signal tones)
+	if not isSoloMatch then
+		local token = activeRunToken
+		task.spawn(function()
+			while activeRunToken == token and currentAct == 2 do
+				task.wait(math.random(15, 23))
+				if activeRunToken ~= token or currentAct ~= 2 then return end
+				local alive: { Player } = {}
+				for _, p in ipairs(Players:GetPlayers()) do
+					if p:GetAttribute("Alive") == true then
+						table.insert(alive, p)
+					end
+				end
+				if #alive == 0 then continue end
+				local victim = alive[math.random(1, #alive)]
+				local pPos = getPlayerPos(victim)
+				if pPos then
+					fireAudioCue({
+						key = "MimicWhisperHelp",
+						position = pPos + Vector3.new(math.random(-14, 14), 1, math.random(-14, 14)),
+						maxDist = 75,
+						volume = 0.76,
+					}, victim)
+					local fakePat = generateRoutePattern()
+					local rem = getChallengeRemote()
+					if rem then
+						rem:FireClient(victim, {
+							kind = "MimicDeception",
+							pattern = fakePat,
+							message = string.format("[DISTORTED VOICE] ...it's %s - %s - %s - %s... trust me...", fakePat[1], fakePat[2], fakePat[3], fakePat[4]),
+						})
+					end
 				end
 			end
-			if #alive == 0 then continue end
-			local victim = alive[math.random(1, #alive)]
-			local pPos = getPlayerPos(victim)
-			if pPos then
-				fireAudioCue({
-					key = "MimicWhisperHelp",
-					position = pPos + Vector3.new(math.random(-14, 14), 1, math.random(-14, 14)),
-					maxDist = 75,
-					volume = 0.76,
-				}, victim)
-				local fakePat = generateRoutePattern()
-				local rem = getChallengeRemote()
-				if rem then
-					rem:FireClient(victim, {
-						kind = "MimicDeception",
-						pattern = fakePat,
-						message = string.format("[DISTORTED VOICE] ...it's %s - %s - %s - %s... trust me...", fakePat[1], fakePat[2], fakePat[3], fakePat[4]),
-					})
-				end
-			end
-		end
-	end)
+		end)
+	end
 end
 
 -- === ACT 3: Multi-Station Simultaneous Phase Reset + Tactical Blast Doors + Rescue Lures ===
@@ -1063,13 +1281,17 @@ function ObjectiveService.HandleChallengeAction(player: Player, payload: unknown
 
 			local validSet = Config.RouteToneHz
 			local matched = true
+			local cleanSeq: { string } = {}
 			for i = 1, Config.RoutePatternLength do
 				local t = seq[i]
 				if typeof(t) ~= "string" or validSet[t] == nil then return end
+				cleanSeq[i] = t
 				if t ~= r.pattern[i] then
 					matched = false
 				end
 			end
+
+			blinkRouterToneKeys(r.relayModel, cleanSeq)
 
 			if matched then
 				activeAttempts[player] = nil
@@ -1078,6 +1300,11 @@ function ObjectiveService.HandleChallengeAction(player: Player, payload: unknown
 				if r.relayModel then
 					r.relayModel:SetAttribute("Completed", true)
 					setModelVisualState(r.relayModel, Config.Colors.CyanZero, false)
+					updateRouterScreenGui(r.relayModel, string.upper(routeKey) .. " CONSOLE B", nil, true)
+				end
+				if r.panelModel then
+					setModelVisualState(r.panelModel, Config.Colors.CyanZero, false)
+					updateRouterScreenGui(r.panelModel, string.upper(routeKey) .. " PANEL A", nil, true)
 				end
 				if r.doorPart and r.doorPart.Parent then
 					local pfMod = r.doorPart:FindFirstChildOfClass("PathfindingModifier")
@@ -1097,7 +1324,7 @@ function ObjectiveService.HandleChallengeAction(player: Player, payload: unknown
 						kind = "Act2RouteResult",
 						ok = true,
 						stationId = routeKey,
-						message = "SIGNAL ROUTED - SOUNDPROOF SEAL UNLOCKED",
+						message = "SIGNAL ROUTED - SOUNDPROOF DOOR OPENED!",
 					})
 				end
 
@@ -1107,24 +1334,40 @@ function ObjectiveService.HandleChallengeAction(player: Player, payload: unknown
 					if onActAdvanceCb then onActAdvanceCb(3) end
 					ObjectiveService.Broadcast(Config.Acts[3].radio)
 				else
-					ObjectiveService.Broadcast(string.format("[DISPATCH] %s Bypass Relay routed (%d/%d). One seal remaining.", routeKey, relaysDone, Config.RelaysTotal))
+					ObjectiveService.Broadcast(string.format("[DISPATCH] %s Bypass Relay routed (%d/%d). Go through the opened door!", routeKey, relaysDone, Config.RelaysTotal))
 				end
 			else
-				-- Wrong pattern -> noise spike & rotate pattern so player/team must verify Panel A
-				NoiseService.AddBurst(player, Config.RouteFailNoiseBurst, att.stationPos)
-				NoiseService.AddWorldNoise(att.stationPos, Config.RouteFailNoiseBurst, 3.5)
-				fireAudioCue({ key = "TuneFailSpike", position = att.stationPos, maxDist = 105, volume = 0.82 })
-				local newPat, newSum = generateRoutePattern()
-				r.pattern = newPat
-				r.checksumHz = newSum
-				activeAttempts[player] = nil
-				if rem then
-					rem:FireClient(player, {
-						kind = "Act2RouteResult",
-						ok = false,
-						stationId = routeKey,
-						message = "SEQUENCE REJECTED - NOISE SPIKE! RE-CHECK PANEL A",
-					})
+				if isSoloMatch then
+					-- Solo: soft reset with zero noise spike and keep pattern & attempt open
+					att.expiresAt = now + 45.0
+					if rem then
+						rem:FireClient(player, {
+							kind = "Act2RouteResult",
+							ok = false,
+							softReset = true,
+							stationId = routeKey,
+							message = "WRONG CODE - RESET. CHECK YOUR ROUTING CODE AND TRY AGAIN.",
+						})
+					end
+				else
+					-- Multiplayer: noise spike & rotate pattern so team re-verifies Panel A
+					NoiseService.AddBurst(player, Config.RouteFailNoiseBurst, att.stationPos)
+					NoiseService.AddWorldNoise(att.stationPos, Config.RouteFailNoiseBurst, 3.5)
+					fireAudioCue({ key = "TuneFailSpike", position = att.stationPos, maxDist = 105, volume = 0.82 })
+					local newPat, newSum = generateRoutePattern()
+					r.pattern = newPat
+					r.checksumHz = newSum
+					updateRouterScreenGui(r.panelModel, string.upper(routeKey) .. " PANEL A // CODE", newPat, false)
+					activeAttempts[player] = nil
+					if rem then
+						rem:FireClient(player, {
+							kind = "Act2RouteResult",
+							ok = false,
+							softReset = false,
+							stationId = routeKey,
+							message = "SEQUENCE REJECTED - NOISE SPIKE! RE-CHECK PANEL A",
+						})
+					end
 				end
 			end
 			return

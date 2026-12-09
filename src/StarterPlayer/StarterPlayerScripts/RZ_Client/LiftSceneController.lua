@@ -1,8 +1,8 @@
 --!strict
 -- StarterPlayerScripts.RZ_Client.LiftSceneController
 -- Drives the playable 28-30s Opening Lift Scene visuals, SurfaceGuis (FloorIndicator & WallMonitor),
--- RZ_LiftFX emergency lights & speaker audio, jolt camera shake, blackout veil, Noise Meter teaser,
--- and distant corridor yellow light flicker. Respects ReduceFlashing and ReducedMotionEnabled.
+-- RZ_LiftFX emergency lights & speaker audio, blackout veil, Noise Meter teaser,
+-- and distant corridor yellow light flicker. Zero camera shake by default (opt-in only).
 
 local GuiService = game:GetService("GuiService")
 local Lighting = game:GetService("Lighting")
@@ -22,6 +22,7 @@ local LiftSceneController = {}
 
 local localPlayer = Players.LocalPlayer
 local reduceFlashing = false
+local cameraShakeEnabled = false
 local seqToken = 0
 local joltShakeConn: RBXScriptConnection? = nil
 local monitorAnimConn: RBXScriptConnection? = nil
@@ -33,6 +34,10 @@ local onNoiseTeaserCb: ((number) -> ())? = nil
 
 function LiftSceneController.SetReduceFlashing(val: boolean)
 	reduceFlashing = val
+end
+
+function LiftSceneController.SetCameraShake(val: boolean)
+	cameraShakeEnabled = val
 end
 
 function LiftSceneController.SetCallbacks(subtitleCb: (string, number) -> (), noiseTeaserCb: (number) -> ())
@@ -340,13 +345,16 @@ local function triggerJoltShake()
 		joltShakeConn:Disconnect()
 		joltShakeConn = nil
 	end
-	if isReduced() then return end
+	-- Default OFF: zero camera shake (rely on audio + lighting + blackout veil for comfort)
+	if not cameraShakeEnabled or isReduced() then
+		return
+	end
 
 	local elapsed = 0
-	local dur = 0.95
+	local dur = 0.45
 	joltShakeConn = RunService.RenderStepped:Connect(function(dt: number)
 		elapsed += dt
-		if elapsed >= dur then
+		if elapsed >= dur or not cameraShakeEnabled or isReduced() then
 			if joltShakeConn then
 				joltShakeConn:Disconnect()
 				joltShakeConn = nil
@@ -356,10 +364,10 @@ local function triggerJoltShake()
 		local cam = workspace.CurrentCamera
 		if not cam then return end
 		local decay = (1 - elapsed / dur) ^ 2
-		local amp = 0.036 * decay
+		local amp = 0.018 * decay
 		local rx = (math.random() * 2 - 1) * amp
 		local ry = (math.random() * 2 - 1) * amp * 0.7
-		local rz = (math.random() * 2 - 1) * amp * 1.4
+		local rz = (math.random() * 2 - 1) * amp * 1.2
 		cam.CFrame = cam.CFrame * CFrame.Angles(rx, ry, rz)
 	end)
 end
