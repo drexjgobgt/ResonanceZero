@@ -435,7 +435,25 @@ Config.JumpscareFlipbooks = {
 		fps = 16,
 		holdLast = 0.55,
 	},
-	Mimic = { frames = {}, fps = 16, holdLast = 0.5 },
+	Mimic = {
+		-- Blender render (tools/blender/jumpscare_mimic.py): copied player turns its head 180, blackout, infected lunge
+		frames = {
+			"rbxassetid://121471218062147",
+			"rbxassetid://114740849366723",
+			"rbxassetid://90992008964680",
+			"rbxassetid://132463463953151",
+			"rbxassetid://132551745437766",
+			"rbxassetid://113891764131630",
+			"rbxassetid://91897098931193",
+			"rbxassetid://105463798517476",
+			"rbxassetid://134378538890290",
+			"rbxassetid://127028376968804",
+			"rbxassetid://74828801046123",
+			"rbxassetid://76584077216375",
+		},
+		fps = 16,
+		holdLast = 0.5,
+	},
 }
 
 -- Uploaded Image Asset IDs (Open Cloud Image assets, see docs/IMAGES.md)

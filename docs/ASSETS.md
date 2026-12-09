@@ -195,7 +195,7 @@ See `ReplicatedStorage.RZ_Shared.AudioIds` (src/ReplicatedStorage/RZ_Shared/Audi
 ## Blender jumpscare flipbooks (Claude)
 - Scripts: `tools/blender/jumpscare_common.py`, `jumpscare_echo.py`, `jumpscare_mimic.py` (Blender 4.5, Cycles, headless) + `jumpscare_post.py` (grain, chromatic aberration, vignette, scanlines). Raw renders in `assets/images/jumpscare/raw_*`, final frames in `assets/images/jumpscare/echo|mimic/`.
 - Echo: Echo v3 rig re-posed with procedural wet flesh, glowing eyes, toothed maw; 12 frames (far stare → blackout flickers → lunge into the lens). `Config.JumpscareFlipbooks.Echo`.
-- Mimic: stolen blocky player avatar with cracked skin glowing with resonance light, hollow eyes, unhinged jaw; head turns 180° then it lunges. `Config.JumpscareFlipbooks.Mimic`.
+- Mimic: stolen blocky player avatar with cracked skin glowing with resonance light, hollow eyes, unhinged jaw; head turns 180° then it lunges. `Config.JumpscareFlipbooks.Mimic`. Frame IDs (01–12): 121471218062147, 114740849366723, 90992008964680, 132463463953151, 132551745437766, 113891764131630, 91897098931193, 105463798517476, 134378538890290, 127028376968804, 74828801046123, 76584077216375 (all Approved). Contact sheet: `assets/images/jumpscare/mimic_contact_sheet.jpg`.
 - Sounds: `EchoJumpscareShriek` / `MimicJumpscareScream` play with the flipbook.
 
 ## UI horror textures (Claude)
