@@ -142,6 +142,7 @@ Config.EchoSightAngleDeg = 85
 Config.EchoAct3SightAngleDeg = 120
 Config.EchoBlindCollisionAlertNoise = 10
 Config.EchoCaptureRange = 4.2
+Config.EchoResumeSafeDist = 30 -- after a cutscene the Echo never resumes closer than this to a player
 Config.EchoLostTrackDuration = 8.0
 Config.EchoRepathInterval = 0.45
 

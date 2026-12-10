@@ -540,7 +540,7 @@ function CutsceneController.PlaySightCutscene(actNum: number, durationSec: numbe
 	skipSent = false
 
 	local dur = math.clamp(durationSec or 10.0, 6.0, 14.0)
-	local echoPos = echoStagePos or (if actNum == 2 then Vector3.new(0, -295.5, 148) else Vector3.new(0, -295.5, 224))
+	local echoPos = echoStagePos or (if actNum == 2 then Vector3.new(-8, -295.5, 156) else Vector3.new(-14, -295.5, 226))
 	local eyeFocus = echoPos + Vector3.new(0, 4.3, -0.5)
 
 	-- Smooth camera dolly endpoints (ZERO shake / sway / FOV kick)

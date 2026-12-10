@@ -40,6 +40,7 @@ type ActiveAttempt = {
 	routeKey: string?,
 	targetZoneCenter: number?,
 	targetZoneTol: number?,
+	graceUsed: boolean?,
 }
 
 type RouteState = {
@@ -93,7 +94,8 @@ local onActAdvanceCb: ((number) -> ())? = nil
 -- Objective-trigger reveal cutscenes (door opening, next minigame, collapse...)
 -- spec = { shots = { { focus: Vector3, dur: number, caption: string? } }, targets: { Player }? (nil = everyone) }
 local onRevealCb: ((any) -> ())? = nil
-local REVEAL_LEAD = 0.8 -- delay world changes so the reveal camera catches the motion
+-- World changes (door tween, debris drop) run from spec.onStart, fired when the reveal shot
+-- actually starts (it may wait in the cutscene queue), or immediately when no reveal plays.
 local onMatchWinCb: ((boolean) -> ())? = nil
 local onMatchTimeoutCb: (() -> ())? = nil
 
@@ -179,6 +181,8 @@ end
 local function playReveal(spec: any)
 	if onRevealCb then
 		onRevealCb(spec)
+	elseif typeof(spec.onStart) == "function" then
+		spec.onStart()
 	end
 end
 
@@ -552,17 +556,19 @@ local function buildAct2RuntimeRouting(mapFolder: Instance)
 		{
 			key = "West",
 			relayName = "RZ_PH_Relay_01",
-			doorPos = Vector3.new(-68, -293.2, 124),
-			-- Panel A sits on the hub side (same side as Console B): the south side is sealed by the collapse
-			panelPos = Vector3.new(-71.6, -296.5, 143),
+			-- Bulkhead sits just north of the Archive Hall opening (bypass Z 136..148), so Panel A,
+			-- Console B and the Engine Room approach are all on the hub side; opening it is the only
+			-- way past the Act 2 collapse into the Archive / Core.
+			doorPos = Vector3.new(-68, -293.2, 135.2),
+			panelPos = Vector3.new(-71.6, -296.5, 116),
 			panelYaw = -math.pi / 2, -- face +X (into the corridor)
 			title = "West Routing Panel A — Read code",
 		},
 		{
 			key = "East",
 			relayName = "RZ_PH_Relay_02",
-			doorPos = Vector3.new(68, -293.2, 124),
-			panelPos = Vector3.new(71.6, -296.5, 143),
+			doorPos = Vector3.new(68, -293.2, 135.2),
+			panelPos = Vector3.new(71.6, -296.5, 116),
 			panelYaw = math.pi / 2, -- face -X (into the corridor)
 			title = "East Routing Panel A — Read code",
 		},
@@ -781,7 +787,8 @@ local function triggerAct2Collapse()
 			end
 		end
 		-- Debris drops in during the reveal shot instead of popping in off-camera
-		task.delay(REVEAL_LEAD, function()
+		local cPos = collapsePos
+		local function dropDebris()
 			for i, part in ipairs(parts) do
 				if part.Parent then
 					local restCf = part.CFrame
@@ -792,14 +799,20 @@ local function triggerAct2Collapse()
 					}):Play()
 				end
 			end
-		end)
-	end
-	if collapsePos then
-		local cPos = collapsePos
-		task.delay(REVEAL_LEAD, function()
-			WorldSfxRemote:FireAllClients({ soundName = "BassRumble", position = cPos, maxDist = 200, volume = 0.8, pitch = 0.85 })
-			WorldSfxRemote:FireAllClients({ soundName = "LiftCreak", position = cPos, maxDist = 160, volume = 0.7, pitch = 0.78 })
-		end)
+			if cPos then
+				WorldSfxRemote:FireAllClients({ soundName = "BassRumble", position = cPos, maxDist = 200, volume = 0.8, pitch = 0.85 })
+				WorldSfxRemote:FireAllClients({ soundName = "LiftCreak", position = cPos, maxDist = 160, volume = 0.7, pitch = 0.78 })
+			end
+		end
+		local cFocus = getCollapseFocus()
+		if cFocus then
+			playReveal({
+				shots = { { focus = cFocus, dur = 3.6, caption = "[DISPATCH] Structural collapse behind you! The only way is deeper." } },
+				onStart = dropDebris,
+			})
+		else
+			dropDebris()
+		end
 	end
 
 	local zones = mapRef:FindFirstChild("Zones")
@@ -886,14 +899,14 @@ local function buildAct3RuntimeTactical(mapFolder: Instance)
 			label = "Core North Blast Door",
 			closedPos = Vector3.new(0, -293.2, 168),
 			size = Vector3.new(11.6, 13.4, 1.5),
-			consolePos = Vector3.new(-4.6, -296.8, 173),
+			consolePos = Vector3.new(-4.6, -298.3, 173), -- sits on the floor (top -299.92)
 		},
 		{
 			id = "ExitThreshold",
 			label = "Exit Tunnel Blast Door",
 			closedPos = Vector3.new(36, -293.2, 226),
 			size = Vector3.new(1.5, 13.4, 11.6),
-			consolePos = Vector3.new(40, -296.8, 221.4),
+			consolePos = Vector3.new(40, -298.3, 221.4),
 		},
 	}
 
@@ -1120,15 +1133,15 @@ local function unlockEmergencyExit()
 		exitDoor.CanCollide = false
 		playReveal({
 			shots = { { focus = doorPos, dur = 3.6, caption = "[DISPATCH] Emergency Exit East is OPEN. Evacuate — now!" } },
+			onStart = function()
+				if not exitDoor.Parent then return end
+				fireAudioCue({ key = "SoundproofDoorUnlock", position = doorPos, maxDist = 150, volume = 0.85 })
+				TweenService:Create(exitDoor, TweenInfo.new(1.8, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+					Position = doorPos + Vector3.new(0, 14, 0),
+					Transparency = 0.6,
+				}):Play()
+			end,
 		})
-		task.delay(REVEAL_LEAD, function()
-			if not exitDoor.Parent then return end
-			fireAudioCue({ key = "SoundproofDoorUnlock", position = doorPos, maxDist = 150, volume = 0.85 })
-			TweenService:Create(exitDoor, TweenInfo.new(1.8, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-				Position = doorPos + Vector3.new(0, 14, 0),
-				Transparency = 0.6,
-			}):Play()
-		end)
 	end
 
 	local zones = mapRef:FindFirstChild("Zones")
@@ -1151,15 +1164,15 @@ local function triggerAct3CoreOpen()
 		sealDoor.CanCollide = false
 		playReveal({
 			shots = { { focus = doorPos, dur = 3.8, caption = "[DISPATCH] The Core seal is lifting. Whatever is down there... it heard that." } },
+			onStart = function()
+				if not sealDoor.Parent then return end
+				fireAudioCue({ key = "SoundproofDoorUnlock", position = doorPos, maxDist = 150, volume = 0.85 })
+				TweenService:Create(sealDoor, TweenInfo.new(2.0, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+					Position = doorPos + Vector3.new(0, 14, 0),
+					Transparency = 0.6,
+				}):Play()
+			end,
 		})
-		task.delay(REVEAL_LEAD, function()
-			if not sealDoor.Parent then return end
-			fireAudioCue({ key = "SoundproofDoorUnlock", position = doorPos, maxDist = 150, volume = 0.85 })
-			TweenService:Create(sealDoor, TweenInfo.new(2.0, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-				Position = doorPos + Vector3.new(0, 14, 0),
-				Transparency = 0.6,
-			}):Play()
-		end)
 	end
 
 	local coreRoom = if arch then arch:FindFirstChild("CoreChamber") else nil
@@ -1222,6 +1235,20 @@ end
 
 -- === Server-Authoritative Challenge Submission Handler ===
 function ObjectiveService.HandleChallengeAction(player: Player, payload: unknown)
+	-- "Ready": the player closed the HOW-TO card -> restart the solve window once per attempt
+	if typeof(payload) == "table" and (payload :: any).action == "Ready" then
+		if not checkRate(player, "ObjectiveReady", 0.25) then return end
+		local att = activeAttempts[player]
+		local aid = (payload :: any).attemptId
+		if not att or att.graceUsed or typeof(aid) ~= "number" or aid ~= att.attemptId then return end
+		local now = os.clock()
+		if now - att.issuedAt > 40 or now > att.expiresAt then return end
+		att.graceUsed = true
+		local window = att.expiresAt - att.issuedAt
+		att.issuedAt = now
+		att.expiresAt = now + window
+		return
+	end
 	-- 1) Rate limit first
 	if not checkRate(player, "ObjectiveChallenge", Config.RemoteRateLimits.ObjectiveChallenge) then return end
 	-- 2) Shape & type
@@ -1299,12 +1326,6 @@ function ObjectiveService.HandleChallengeAction(player: Player, payload: unknown
 
 				if dampenersDone >= Config.DampenersTotal then
 					currentAct = 2
-					local cFocus = getCollapseFocus()
-					if cFocus then
-						playReveal({
-							shots = { { focus = cFocus, dur = 3.6, caption = "[DISPATCH] Structural collapse behind you! The only way is deeper." } },
-						})
-					end
 					triggerAct2Collapse()
 					if onActAdvanceCb then onActAdvanceCb(2) end
 					ObjectiveService.Broadcast(Config.Acts[2].radio)
@@ -1350,6 +1371,12 @@ function ObjectiveService.HandleChallengeAction(player: Player, payload: unknown
 				end
 				if now > att.expiresAt + 1.5 then
 					activeAttempts[player] = nil
+					if rem then
+						local closeId = att.attemptId
+						task.delay(1.2, function()
+							rem:FireClient(player, { kind = "Close", attemptId = closeId })
+						end)
+					end
 				end
 			end
 			return
@@ -1400,6 +1427,7 @@ function ObjectiveService.HandleChallengeAction(player: Player, payload: unknown
 				end
 				local isFinalRelay = relaysDone >= Config.RelaysTotal
 				local revealShots = {}
+				local openDoorFn: (() -> ())? = nil
 				if r.doorPart and r.doorPart.Parent then
 					local door = r.doorPart
 					local doorPos = door.Position
@@ -1407,14 +1435,14 @@ function ObjectiveService.HandleChallengeAction(player: Player, payload: unknown
 					if pfMod then pfMod.PassThrough = true end
 					door.CanCollide = false
 					table.insert(revealShots, { focus = doorPos, dur = 2.8, caption = string.format("%s soundproof door UNLOCKED.", string.upper(routeKey)) })
-					task.delay(if isFinalRelay then 0 else REVEAL_LEAD, function()
+					openDoorFn = function()
 						if not door.Parent then return end
 						TweenService:Create(door, TweenInfo.new(1.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
 							Position = doorPos + Vector3.new(0, 14, 0),
 							Transparency = 0.55,
 						}):Play()
 						fireAudioCue({ key = "SoundproofDoorUnlock", position = doorPos, maxDist = 110, volume = 0.85 })
-					end)
+					end
 				end
 				if not isFinalRelay then
 					-- Next minigame: the other route's Panel A
@@ -1430,8 +1458,13 @@ function ObjectiveService.HandleChallengeAction(player: Player, payload: unknown
 						end
 					end
 					if #revealShots > 0 then
-						playReveal({ targets = { player }, shots = revealShots })
+						playReveal({ targets = { player }, shots = revealShots, onStart = openDoorFn })
+					elseif openDoorFn then
+						openDoorFn()
 					end
+				elseif openDoorFn then
+					-- Final relay: the Core seal reveal is the shot; this door just opens
+					openDoorFn()
 				end
 				if r.doorLight then r.doorLight.Color = Config.Colors.CyanZero end
 				NoiseService.AddBurst(player, Config.NoiseInteractBurst, att.stationPos)
@@ -1530,13 +1563,24 @@ function ObjectiveService.HandleChallengeAction(player: Player, payload: unknown
 				NoiseService.AddBurst(player, Config.PhaseFailNoiseBurst, att.stationPos)
 				NoiseService.AddWorldNoise(att.stationPos, Config.PhaseFailNoiseBurst, 3.5)
 				fireAudioCue({ key = "TuneFailSpike", position = att.stationPos, maxDist = 110, volume = 0.85 })
+				local expired = now > att.expiresAt + 1.5
 				if rem then
 					rem:FireClient(player, {
 						kind = "Act3PhaseResult",
 						ok = false,
 						stationId = att.stationId,
-						message = "PHASE SLIP - NOISE SPIKE!",
+						message = if expired then "SIGNAL WINDOW EXPIRED - NOISE SPIKE!" else "PHASE SLIP - NOISE SPIKE!",
 					})
+				end
+				if expired then
+					-- Stale attempt: clear it so the console can be re-opened instead of slipping forever
+					activeAttempts[player] = nil
+					if rem then
+						local closeId = att.attemptId
+						task.delay(1.2, function()
+							rem:FireClient(player, { kind = "Close", attemptId = closeId })
+						end)
+					end
 				end
 			end
 			return

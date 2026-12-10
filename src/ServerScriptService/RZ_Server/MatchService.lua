@@ -316,7 +316,8 @@ local function runSightCutscene(actNum: number)
 	table.clear(cutsceneSkippedBy)
 	Shared:SetAttribute("CutsceneActive", true)
 
-	local stagePos = if actNum == 2 then Vector3.new(0, -295.5, 148) else Vector3.new(0, -295.5, 224)
+	-- Stage spots checked for a clear camera line (old spots were hidden behind Dampener 02 / the Core)
+	local stagePos = if actNum == 2 then Vector3.new(-8, -295.5, 156) else Vector3.new(-14, -295.5, 226)
 	local stageCf = CFrame.lookAt(stagePos, stagePos + Vector3.new(0, 0, -10))
 	local dur = 10.0
 
@@ -445,6 +446,13 @@ local function runRevealCutscene(spec: any)
 	end
 	if #shots == 0 then return end
 
+	local onStart = spec.onStart
+	if typeof(onStart) == "function" then
+		-- World change (door, debris) starts just as the shot fades in
+		task.delay(REVEAL_FADE_OUT + 0.45, onStart)
+		spec.onStart = nil
+	end
+
 	local teamWide = spec.targets == nil
 	local targets: { Player } = {}
 	local pool: { Player } = if teamWide then activeParticipants else spec.targets
@@ -522,17 +530,37 @@ function MatchService.PlayRevealCutscene(spec: any)
 	if typeof(spec) ~= "table" or typeof(spec.shots) ~= "table" then return end
 	enqueueCutscene(function()
 		runRevealCutscene(spec)
+		-- Reveal skipped (nobody eligible / match moved on): still apply the world change
+		if typeof(spec.onStart) == "function" then
+			local fn = spec.onStart
+			spec.onStart = nil
+			fn()
+		end
 	end)
 end
 
-function MatchService.FinishResetToLobby()
-	if MatchService.GetState() == "Lobby" then return end
-	matchToken += 1
+-- Stop any running / queued cutscene and release everyone it froze
+local function cancelCutscenes()
 	cutsceneToken += 1
 	cutsceneEpoch += 1
 	table.clear(cutsceneQueue)
 	cutsceneActive = false
 	Shared:SetAttribute("CutsceneActive", false)
+	EntityService.SetCutsceneFrozen(false, nil)
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p:GetAttribute("InCutscene") == true then
+			p:SetAttribute("InCutscene", false)
+			local char = p.Character
+			local hum = if char then char:FindFirstChildOfClass("Humanoid") else nil
+			if hum then hum.WalkSpeed = Config.WalkSpeed end
+		end
+	end
+end
+
+function MatchService.FinishResetToLobby()
+	if MatchService.GetState() == "Lobby" then return end
+	matchToken += 1
+	cancelCutscenes()
 	EntityService.Despawn()
 	NoiseService.ClearWorldNoise()
 	ObjectiveService.Cleanup()
@@ -562,6 +590,7 @@ function MatchService.EndMatch(result: "Victory" | "TrueEnding" | "Defeat")
 	local token = matchToken
 
 	setState("Ending", 0)
+	cancelCutscenes()
 	for _, p in ipairs(activeParticipants) do
 		closeReviveOffer(p)
 		clearSpectateFocus(p)

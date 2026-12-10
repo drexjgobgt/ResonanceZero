@@ -185,8 +185,38 @@ function EntityService.SetCutsceneFrozen(frozen: boolean, stageCFrame: CFrame?)
 		if echoModel and echoModel.Parent and echoRoot and echoRoot.Parent then
 			echoRoot.Anchored = false
 			if savedPreCutsceneCFrame then
-				echoModel:PivotTo(savedPreCutsceneCFrame)
+				local resumeCf = savedPreCutsceneCFrame
 				savedPreCutsceneCFrame = nil
+				-- Never resume right on top of a player: fall back to the waypoint farthest from everyone
+				local alivePos: { Vector3 } = {}
+				for _, p in ipairs(Players:GetPlayers()) do
+					local root = if p:GetAttribute("Alive") == true and p.Character then p.Character:FindFirstChild("HumanoidRootPart") else nil
+					if root and root:IsA("BasePart") then
+						table.insert(alivePos, root.Position)
+					end
+				end
+				local function minDist(pos: Vector3): number
+					local m = math.huge
+					for _, ap in ipairs(alivePos) do
+						m = math.min(m, (ap - pos).Magnitude)
+					end
+					return m
+				end
+				if #alivePos > 0 and minDist(resumeCf.Position) < Config.EchoResumeSafeDist then
+					local bestWp: Vector3? = nil
+					local bestD = -1
+					for _, wp in ipairs(waypoints) do
+						local d = minDist(wp)
+						if d > bestD then
+							bestD = d
+							bestWp = wp
+						end
+					end
+					if bestWp then
+						resumeCf = CFrame.new(bestWp + Vector3.new(0, 3, 0))
+					end
+				end
+				echoModel:PivotTo(resumeCf)
 			end
 			if echoHum then
 				echoHum.WalkSpeed = Config.EchoPatrolSpeed
@@ -680,7 +710,17 @@ function EntityService.SpawnForMatch(mapFolder: Instance)
 	local activeEnts = workspace:FindFirstChild("ActiveEntities") or workspace
 	clone.Parent = activeEnts
 
-	local spawnPos = Vector3.new(0, -295, 144)
+	-- Spawn on the Archive patrol waypoint nearest the old spot (waypoints are open floor, never on
+	-- a prop; the old fixed point sat on top of Acoustic Dampener 02). Core waypoints are sealed in Act 1.
+	local spawnPos = Vector3.new(0, -295, 156)
+	local nearD = math.huge
+	for _, wp in ipairs(waypoints) do
+		local d = (wp - Vector3.new(0, -298, 154)).Magnitude
+		if d < nearD and (Vector3.new(wp.X, 0, wp.Z) - Vector3.new(0, 0, 144)).Magnitude > 6 then
+			nearD = d
+			spawnPos = wp + Vector3.new(0, 3, 0)
+		end
+	end
 	clone:PivotTo(CFrame.new(spawnPos))
 
 	echoModel = clone

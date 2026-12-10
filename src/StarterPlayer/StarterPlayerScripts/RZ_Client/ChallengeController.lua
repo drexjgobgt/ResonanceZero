@@ -35,6 +35,7 @@ local activeStationId = ""
 local activeIsSolo = false
 local activeExpiresAt = 0
 local activeWindowSec = 20
+local expiryHandledFor = 0 -- attemptId whose window already ran out (auto-close fired)
 local tutorialOpen = false
 
 -- Act 1 Tuning state
@@ -247,6 +248,14 @@ local function dismissTutorial(markSeen: boolean)
 	end
 	if markSeen and activeKind ~= "None" then
 		localPlayer:SetAttribute("RZ_TutSeen_" .. activeKind, true)
+	end
+	-- The solve window only starts once the HOW-TO card is closed (server restarts it once per attempt)
+	if wasOpen and isOpen and activeAttemptId > 0 and activeExpiresAt > 0 and activeWindowSec > 0 then
+		activeExpiresAt = os.clock() + activeWindowSec
+		expiryHandledFor = 0
+		if ObjectiveChallengeRemote then
+			ObjectiveChallengeRemote:FireServer({ action = "Ready", attemptId = activeAttemptId })
+		end
 	end
 	if wasOpen and activeKind == "Act2Pattern" and cachedPattern and #cachedPattern.tones > 0 and playToneSequence then
 		playToneSequence(cachedPattern.tones, true)
@@ -608,9 +617,25 @@ local function startAnimLoop()
 			end
 		end
 
+		-- Window ran out: tell the player, then close (Abort clears the server attempt)
+		if activeExpiresAt > 0 and activeWindowSec > 0 and not tutorialOpen
+			and now > activeExpiresAt + 0.3 and activeAttemptId > 0 and expiryHandledFor ~= activeAttemptId then
+			expiryHandledFor = activeAttemptId
+			local expiredId = activeAttemptId
+			setStatus("SIGNAL WINDOW EXPIRED - RE-OPEN THE STATION TO TRY AGAIN", Config.Colors.DangerRed)
+			task.delay(1.3, function()
+				if isOpen and activeAttemptId == expiredId then
+					ChallengeController.Close(true)
+				end
+			end)
+		end
+
 		-- Countdown bar
 		if timerBarFill then
-			if activeExpiresAt > 0 and activeWindowSec > 0 then
+			if tutorialOpen and activeExpiresAt > 0 then
+				timerBarFill.Size = UDim2.fromScale(1, 1)
+				timerBarFill.BackgroundColor3 = Config.Colors.CyanZero
+			elseif activeExpiresAt > 0 and activeWindowSec > 0 then
 				local rem = math.clamp((activeExpiresAt - now) / activeWindowSec, 0, 1)
 				timerBarFill.Size = UDim2.fromScale(rem, 1)
 				timerBarFill.BackgroundColor3 = if rem < 0.25 then Config.Colors.DangerRed else Config.Colors.CyanZero
@@ -1573,6 +1598,8 @@ local function handleServerMessage(payload: any)
 	local kind = payload.kind :: string
 
 	if kind == "Close" then
+		local closeId = tonumber(payload.attemptId)
+		if closeId and closeId ~= activeAttemptId then return end
 		ChallengeController.Close(false)
 		return
 	end
