@@ -288,6 +288,45 @@ local function spawnEyeAwakenBurst(actNum: number, eyePos: Vector3)
 	pe:Emit(36)
 end
 
+local REVEAL_FADE_OUT = 0.3
+local REVEAL_FADE_IN = 0.35
+local CAMERA_RADIUS = 0.9
+local fadeGui: ScreenGui? = nil
+local fadeFrame: Frame? = nil
+
+local function getFadeFrame(): Frame
+	if fadeFrame and fadeFrame.Parent and fadeGui and fadeGui.Parent then
+		return fadeFrame
+	end
+	local pg = localPlayer:WaitForChild("PlayerGui")
+	local old = pg:FindFirstChild("RZ_RevealFade")
+	if old then old:Destroy() end
+	local sg = Instance.new("ScreenGui")
+	sg.Name = "RZ_RevealFade"
+	sg.DisplayOrder = 41
+	sg.IgnoreGuiInset = true
+	sg.ScreenInsets = Enum.ScreenInsets.None
+	sg.ResetOnSpawn = false
+	sg.Parent = pg
+	local f = Instance.new("Frame")
+	f.Name = "Fade"
+	f.Size = UDim2.fromScale(1, 1)
+	f.BackgroundColor3 = Color3.new(0, 0, 0)
+	f.BackgroundTransparency = 1
+	f.BorderSizePixel = 0
+	f.Parent = sg
+	fadeGui = sg
+	fadeFrame = f
+	return f
+end
+
+local function tweenFade(target: number, t: number)
+	local f = getFadeFrame()
+	TweenService:Create(f, TweenInfo.new(t, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), {
+		BackgroundTransparency = target,
+	}):Play()
+end
+
 local function restorePlayerCamera()
 	local cam = workspace.CurrentCamera
 	if cam then
@@ -317,9 +356,173 @@ function CutsceneController.Stop()
 	if skipLabel then skipLabel.Text = "HOLD [SPACE] TO SKIP" end
 
 	restorePlayerCamera()
+	if fadeFrame and fadeFrame.BackgroundTransparency < 1 then
+		tweenFade(1, REVEAL_FADE_IN)
+	end
 	if onStateChangeCb then
 		onStateChangeCb(false)
 	end
+end
+
+-- ===== Objective reveal cutscenes =====
+-- Fade to black, cut to a wall-safe vantage looking at the triggered thing (door, debris,
+-- next minigame), slow eased push-in (zero shake / FOV change), fade, restore the player camera.
+local function revealRayParams(): RaycastParams
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	local ignore: { Instance } = {}
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p.Character then table.insert(ignore, p.Character) end
+	end
+	params.FilterDescendantsInstances = ignore
+	params.RespectCanCollide = true
+	params.IgnoreWater = true
+	return params
+end
+
+-- Pick a camera spot near `focus` with clear line of sight, preferring the player's side.
+local function computeRevealShot(focus: Vector3, prefFrom: Vector3?): (CFrame, CFrame)
+	local params = revealRayParams()
+	local lookAt = focus + Vector3.new(0, 1.2, 0)
+	local origin = focus + Vector3.new(0, 2.0, 0)
+	local DIST, HEIGHT = 15, 4.5
+	local prefDir: Vector3? = nil
+	if prefFrom then
+		local flat = Vector3.new(prefFrom.X - focus.X, 0, prefFrom.Z - focus.Z)
+		if flat.Magnitude > 0.5 then prefDir = flat.Unit end
+	end
+	local bestPos = origin + Vector3.new(0, 3, 0)
+	local bestScore = -math.huge
+	for i = 0, 15 do
+		local yaw = math.rad(i * 22.5)
+		local dir = Vector3.new(math.sin(yaw), 0, math.cos(yaw))
+		local goal = origin + dir * DIST + Vector3.new(0, HEIGHT - 2.0, 0)
+		local delta = goal - origin
+		local hit = workspace:Raycast(origin, delta, params)
+		local reach = if hit then math.max(0, hit.Distance - CAMERA_RADIUS) else delta.Magnitude
+		local score = math.min(reach, 13)
+		if prefDir then
+			score += dir:Dot(prefDir) * 3.5
+		end
+		if reach >= 4 and score > bestScore then
+			bestScore = score
+			bestPos = origin + delta.Unit * reach
+		end
+	end
+	local startCf = CFrame.lookAt(bestPos, lookAt)
+	-- Slow push-in: 22% closer, never past 3.5 studs from the focus
+	local toFocus = lookAt - bestPos
+	local push = math.min(toFocus.Magnitude * 0.22, math.max(0, toFocus.Magnitude - 3.5))
+	local endPos = bestPos + toFocus.Unit * push
+	return startCf, CFrame.lookAt(endPos, lookAt)
+end
+
+function CutsceneController.PlayRevealCutscene(payload: any)
+	if typeof(payload) ~= "table" or typeof(payload.shots) ~= "table" then return end
+	if not cutsceneGui then
+		buildCutsceneGui()
+	end
+	if isPlaying then
+		CutsceneController.Stop()
+	end
+
+	local shots = {}
+	for _, s in ipairs(payload.shots) do
+		if typeof(s) == "table" and typeof(s.focus) == "Vector3" then
+			table.insert(shots, s)
+		end
+	end
+	if #shots == 0 then return end
+
+	isPlaying = true
+	cutsceneToken += 1
+	local tok = cutsceneToken
+	skipHoldTime = 0
+	skipSent = false
+
+	local char = localPlayer.Character
+	local hrp = if char then char:FindFirstChild("HumanoidRootPart") :: BasePart? else nil
+	local fromPos = if hrp then hrp.Position else nil
+
+	if onStateChangeCb then
+		onStateChangeCb(true)
+	end
+	setLetterboxVisible(true)
+	if skipFill then skipFill.Size = UDim2.fromScale(0, 1) end
+	if skipLabel then skipLabel.Text = "HOLD [SPACE] TO SKIP" end
+	local total = tonumber(payload.duration) or 5
+	AudioController.DuckAmbience(total + 0.4, 0.45)
+
+	local camFrom: CFrame? = nil
+	local camTo: CFrame? = nil
+	local shotStart = 0
+	local shotDur = 1
+
+	local function isLive(): boolean
+		return cutsceneToken == tok and isPlaying
+	end
+
+	-- Sequencer
+	task.spawn(function()
+		tweenFade(0, REVEAL_FADE_OUT)
+		task.wait(REVEAL_FADE_OUT)
+		for _, s in ipairs(shots) do
+			if not isLive() then return end
+			local d = math.clamp(tonumber(s.dur) or 3, 1.2, 6)
+			local a, b = computeRevealShot(s.focus, fromPos)
+			camFrom, camTo = a, b
+			shotStart = os.clock()
+			shotDur = d
+			local cam = workspace.CurrentCamera
+			if cam then
+				cam.CameraType = Enum.CameraType.Scriptable
+				cam.CFrame = a
+			end
+			tweenFade(1, REVEAL_FADE_IN)
+			if typeof(s.caption) == "string" and onSubtitleCb then
+				onSubtitleCb(s.caption, d + 0.6)
+			end
+			task.wait(math.max(0.1, d - REVEAL_FADE_OUT))
+			if not isLive() then return end
+			tweenFade(0, REVEAL_FADE_OUT)
+			task.wait(REVEAL_FADE_OUT)
+		end
+		if not isLive() then return end
+		CutsceneController.Stop()
+	end)
+
+	renderConn = RunService.RenderStepped:Connect(function(dt: number)
+		if not isLive() then return end
+		local cam = workspace.CurrentCamera
+		if cam and camFrom and camTo then
+			if cam.CameraType ~= Enum.CameraType.Scriptable then
+				cam.CameraType = Enum.CameraType.Scriptable
+			end
+			local u = math.clamp((os.clock() - shotStart) / shotDur, 0, 1)
+			local s = u * u * (3 - 2 * u)
+			cam.CFrame = camFrom:Lerp(camTo, s)
+		end
+
+		if not skipSent and UserInputService:IsKeyDown(Enum.KeyCode.Space) and not UserInputService:GetFocusedTextBox() then
+			skipHoldTime = math.min(SKIP_HOLD_REQUIRED, skipHoldTime + dt)
+			if skipFill then
+				skipFill.Size = UDim2.fromScale(skipHoldTime / SKIP_HOLD_REQUIRED, 1)
+			end
+			if skipHoldTime >= SKIP_HOLD_REQUIRED then
+				skipSent = true
+				if skipLabel then skipLabel.Text = "SKIPPING..." end
+				if CutsceneRemote then
+					CutsceneRemote:FireServer("Skip")
+				end
+				CutsceneController.Stop()
+			end
+		elseif skipHoldTime > 0 then
+			skipHoldTime = math.max(0, skipHoldTime - dt * 2.5)
+			if skipFill then
+				skipFill.Size = UDim2.fromScale(skipHoldTime / SKIP_HOLD_REQUIRED, 1)
+			end
+		end
+	end)
 end
 
 function CutsceneController.PlaySightCutscene(actNum: number, durationSec: number?, echoStagePos: Vector3?)
@@ -465,6 +668,8 @@ function CutsceneController.Init()
 				local dur = tonumber(payload.duration) or 10.0
 				local stagePos = if typeof(payload.echoPos) == "Vector3" then payload.echoPos else nil
 				CutsceneController.PlaySightCutscene(actNum, dur, stagePos)
+			elseif action == "Reveal" then
+				CutsceneController.PlayRevealCutscene(payload)
 			elseif action == "End" then
 				CutsceneController.Stop()
 			end

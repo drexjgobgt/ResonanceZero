@@ -384,6 +384,23 @@ end
 
 function HudController.ShowActCard(title: string, subtitle: string, holdSec: number?)
 	if not fxGui then return end
+	-- Don't cover reveal / sight cutscenes: wait until the cutscene chain has ended
+	if localPlayer:GetAttribute("InCutscene") == true then
+		task.spawn(function()
+			local waited, clearFor = 0, 0
+			while waited < 30 and clearFor < 0.6 do
+				task.wait(0.2)
+				waited += 0.2
+				if localPlayer:GetAttribute("InCutscene") == true then
+					clearFor = 0
+				else
+					clearFor += 0.2
+				end
+			end
+			HudController.ShowActCard(title, subtitle, holdSec)
+		end)
+		return
+	end
 	local card = fxGui:FindFirstChild("ActTitleCard") :: Frame?
 	if not card then return end
 	local tLbl = card:FindFirstChild("ActTitle") :: TextLabel?

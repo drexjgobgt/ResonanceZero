@@ -35,6 +35,10 @@ local studioFastLift = false
 local cutsceneToken = 0
 local cutsceneSkippedBy: { [Player]: boolean } = {}
 local cutsceneActive = false
+-- Sequential cutscene queue (reveal shots, then sight-return cutscenes) so they never overlap
+local cutsceneQueue: { () -> () } = {}
+local cutsceneQueueRunning = false
+local cutsceneEpoch = 0
 
 -- Per-player revive offer tokens (offer opens when THAT player loses their last life)
 local reviveOfferTokens: { [Player]: number } = {}
@@ -304,8 +308,7 @@ local function setPlayersCutsceneFrozen(participants: { Player }, frozen: boolea
 	end
 end
 
-function MatchService.PlaySightCutscene(actNum: number)
-	if actNum ~= 2 and actNum ~= 3 then return end
+local function runSightCutscene(actNum: number)
 	local rem = getCutsceneRemote()
 	cutsceneToken += 1
 	local tok = cutsceneToken
@@ -354,7 +357,7 @@ function MatchService.PlaySightCutscene(actNum: number)
 	local targetStage = if actNum == 3 then 2 else 1
 	local awakenAt = if actNum == 2 then 2.8 else 2.4
 
-	task.spawn(function()
+	do
 		local startedAt = os.clock()
 		local awakened = false
 		while cutsceneToken == tok and cutsceneActive do
@@ -391,6 +394,134 @@ function MatchService.PlaySightCutscene(actNum: number)
 				end
 			end
 		end
+	end
+end
+
+local function enqueueCutscene(job: () -> ())
+	local epoch = cutsceneEpoch
+	table.insert(cutsceneQueue, function()
+		if cutsceneEpoch ~= epoch then return end
+		job()
+	end)
+	if cutsceneQueueRunning then return end
+	cutsceneQueueRunning = true
+	task.spawn(function()
+		while #cutsceneQueue > 0 do
+			local nextJob = table.remove(cutsceneQueue, 1)
+			local ok, err = pcall(nextJob)
+			if not ok then
+				warn("[RZ] cutscene job failed: " .. tostring(err))
+			end
+		end
+		cutsceneQueueRunning = false
+	end)
+end
+
+function MatchService.PlaySightCutscene(actNum: number)
+	if actNum ~= 2 and actNum ~= 3 then return end
+	enqueueCutscene(function()
+		if MatchService.GetState() ~= "Act" .. tostring(actNum) then return end
+		runSightCutscene(actNum)
+	end)
+end
+
+local REVEAL_FADE_OUT = 0.3
+local REVEAL_FADE_IN = 0.35
+
+local function runRevealCutscene(spec: any)
+	local rem = getCutsceneRemote()
+	if not rem then return end
+	local state = MatchService.GetState()
+	if state ~= "Act1" and state ~= "Act2" and state ~= "Act3" then return end
+
+	local shots = {}
+	local total = REVEAL_FADE_OUT + REVEAL_FADE_IN
+	for _, s in ipairs(spec.shots) do
+		if typeof(s) == "table" and typeof(s.focus) == "Vector3" then
+			local d = math.clamp(tonumber(s.dur) or 3, 1.2, 6)
+			table.insert(shots, { focus = s.focus, dur = d, caption = if typeof(s.caption) == "string" then s.caption else nil })
+			total += d
+		end
+	end
+	if #shots == 0 then return end
+
+	local teamWide = spec.targets == nil
+	local targets: { Player } = {}
+	local pool: { Player } = if teamWide then activeParticipants else spec.targets
+	for _, p in ipairs(pool) do
+		if typeof(p) == "Instance" and p:IsA("Player") and p.Parent == Players
+			and p:GetAttribute("InMatch") == true and p:GetAttribute("Alive") == true then
+			table.insert(targets, p)
+		end
+	end
+	if #targets == 0 then return end
+
+	cutsceneToken += 1
+	local tok = cutsceneToken
+	cutsceneActive = true
+	table.clear(cutsceneSkippedBy)
+
+	local prevInvuln: { [Player]: boolean } = {}
+	if teamWide then
+		Shared:SetAttribute("CutsceneActive", true)
+		EntityService.SetCutsceneFrozen(true, nil)
+	else
+		for _, p in ipairs(targets) do
+			prevInvuln[p] = p:GetAttribute("Invulnerable") == true
+			p:SetAttribute("Invulnerable", true)
+		end
+	end
+	setPlayersCutsceneFrozen(targets, true)
+	for _, p in ipairs(targets) do
+		rem:FireClient(p, { action = "Reveal", shots = shots, duration = total })
+	end
+
+	local startedAt = os.clock()
+	while cutsceneToken == tok and cutsceneActive do
+		local allSkipped = true
+		for _, p in ipairs(targets) do
+			if p.Parent == Players and not cutsceneSkippedBy[p] then
+				allSkipped = false
+				break
+			end
+		end
+		if allSkipped or os.clock() - startedAt >= total + 0.15 then
+			break
+		end
+		task.wait(0.1)
+	end
+
+	if cutsceneToken ~= tok then return end
+	cutsceneActive = false
+	if teamWide then
+		Shared:SetAttribute("CutsceneActive", false)
+		EntityService.SetCutsceneFrozen(false, nil)
+	else
+		for _, p in ipairs(targets) do
+			if p.Parent == Players and not prevInvuln[p] then
+				p:SetAttribute("Invulnerable", false)
+			end
+		end
+	end
+	local stillAlive: { Player } = {}
+	for _, p in ipairs(targets) do
+		if p.Parent == Players and p:GetAttribute("Alive") == true then
+			table.insert(stillAlive, p)
+		end
+	end
+	setPlayersCutsceneFrozen(stillAlive, false)
+	for _, p in ipairs(targets) do
+		if p.Parent == Players then
+			rem:FireClient(p, { action = "End", reveal = true })
+		end
+	end
+end
+
+-- Short letterboxed reveal of what an objective just triggered (door opening, next minigame...)
+function MatchService.PlayRevealCutscene(spec: any)
+	if typeof(spec) ~= "table" or typeof(spec.shots) ~= "table" then return end
+	enqueueCutscene(function()
+		runRevealCutscene(spec)
 	end)
 end
 
@@ -398,6 +529,8 @@ function MatchService.FinishResetToLobby()
 	if MatchService.GetState() == "Lobby" then return end
 	matchToken += 1
 	cutsceneToken += 1
+	cutsceneEpoch += 1
+	table.clear(cutsceneQueue)
 	cutsceneActive = false
 	Shared:SetAttribute("CutsceneActive", false)
 	EntityService.Despawn()
@@ -877,6 +1010,9 @@ function MatchService.Init()
 			MatchService.EndMatch("Defeat")
 		end
 	)
+	ObjectiveService.SetRevealCallback(function(spec: any)
+		MatchService.PlayRevealCutscene(spec)
+	end)
 
 	EntityService.SetCaptureCallback(function(victim: Player)
 		-- The player just lost their LAST life: offer Second Wind before anything else

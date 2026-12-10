@@ -90,6 +90,10 @@ local blastDoors: { [string]: BlastDoorState } = {}
 local rescueCrateClaimed: { [Player]: boolean } = {}
 
 local onActAdvanceCb: ((number) -> ())? = nil
+-- Objective-trigger reveal cutscenes (door opening, next minigame, collapse...)
+-- spec = { shots = { { focus: Vector3, dur: number, caption: string? } }, targets: { Player }? (nil = everyone) }
+local onRevealCb: ((any) -> ())? = nil
+local REVEAL_LEAD = 0.8 -- delay world changes so the reveal camera catches the motion
 local onMatchWinCb: ((boolean) -> ())? = nil
 local onMatchTimeoutCb: (() -> ())? = nil
 
@@ -166,6 +170,16 @@ function ObjectiveService.SetCallbacks(
 	onActAdvanceCb = onActAdvance
 	onMatchWinCb = onMatchWin
 	onMatchTimeoutCb = onMatchTimeout
+end
+
+function ObjectiveService.SetRevealCallback(cb: (any) -> ())
+	onRevealCb = cb
+end
+
+local function playReveal(spec: any)
+	if onRevealCb then
+		onRevealCb(spec)
+	end
 end
 
 function ObjectiveService.GetLogsFound(): number
@@ -740,22 +754,52 @@ function ObjectiveService.StartAct2RoutingConsole(player: Player, routeKey: stri
 	return true
 end
 
+local function getCollapseFocus(): Vector3?
+	local debris = if mapRef then mapRef:FindFirstChild("CollapseDebris") else nil
+	if not debris then return nil end
+	local sum, n = Vector3.zero, 0
+	for _, part in ipairs(debris:GetChildren()) do
+		if part:IsA("BasePart") then
+			sum += part.Position
+			n += 1
+		end
+	end
+	return if n > 0 then sum / n else nil
+end
+
 local function triggerAct2Collapse()
 	if not mapRef then return end
 	local debris = mapRef:FindFirstChild("CollapseDebris")
 	local collapsePos: Vector3? = nil
 	if debris then
+		local parts: { BasePart } = {}
 		for _, part in ipairs(debris:GetChildren()) do
 			if part:IsA("BasePart") then
-				part.Transparency = 0
 				part.CanCollide = true
 				collapsePos = part.Position
+				table.insert(parts, part)
 			end
 		end
+		-- Debris drops in during the reveal shot instead of popping in off-camera
+		task.delay(REVEAL_LEAD, function()
+			for i, part in ipairs(parts) do
+				if part.Parent then
+					local restCf = part.CFrame
+					part.CFrame = restCf + Vector3.new(0, 9 + (i % 3) * 2, 0)
+					part.Transparency = 0
+					TweenService:Create(part, TweenInfo.new(0.55 + (i % 4) * 0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+						CFrame = restCf,
+					}):Play()
+				end
+			end
+		end)
 	end
 	if collapsePos then
-		WorldSfxRemote:FireAllClients({ soundName = "BassRumble", position = collapsePos, maxDist = 200, volume = 0.8, pitch = 0.85 })
-		WorldSfxRemote:FireAllClients({ soundName = "LiftCreak", position = collapsePos, maxDist = 160, volume = 0.7, pitch = 0.78 })
+		local cPos = collapsePos
+		task.delay(REVEAL_LEAD, function()
+			WorldSfxRemote:FireAllClients({ soundName = "BassRumble", position = cPos, maxDist = 200, volume = 0.8, pitch = 0.85 })
+			WorldSfxRemote:FireAllClients({ soundName = "LiftCreak", position = cPos, maxDist = 160, volume = 0.7, pitch = 0.78 })
+		end)
 	end
 
 	local zones = mapRef:FindFirstChild("Zones")
@@ -1072,12 +1116,19 @@ local function unlockEmergencyExit()
 	local exitTun = if arch then arch:FindFirstChild("ExitTunnel") else nil
 	local exitDoor = if exitTun then exitTun:FindFirstChild("EmergencyExitDoor") else nil
 	if exitDoor and exitDoor:IsA("BasePart") then
-		fireAudioCue({ key = "SoundproofDoorUnlock", position = exitDoor.Position, maxDist = 150, volume = 0.85 })
+		local doorPos = exitDoor.Position
 		exitDoor.CanCollide = false
-		TweenService:Create(exitDoor, TweenInfo.new(1.8, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-			Position = exitDoor.Position + Vector3.new(0, 14, 0),
-			Transparency = 0.6,
-		}):Play()
+		playReveal({
+			shots = { { focus = doorPos, dur = 3.6, caption = "[DISPATCH] Emergency Exit East is OPEN. Evacuate — now!" } },
+		})
+		task.delay(REVEAL_LEAD, function()
+			if not exitDoor.Parent then return end
+			fireAudioCue({ key = "SoundproofDoorUnlock", position = doorPos, maxDist = 150, volume = 0.85 })
+			TweenService:Create(exitDoor, TweenInfo.new(1.8, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				Position = doorPos + Vector3.new(0, 14, 0),
+				Transparency = 0.6,
+			}):Play()
+		end)
 	end
 
 	local zones = mapRef:FindFirstChild("Zones")
@@ -1096,12 +1147,19 @@ local function triggerAct3CoreOpen()
 	local coreCorr = if arch then arch:FindFirstChild("CoreCorridor") else nil
 	local sealDoor = if coreCorr then coreCorr:FindFirstChild("CoreSealDoor") else nil
 	if sealDoor and sealDoor:IsA("BasePart") then
-		fireAudioCue({ key = "SoundproofDoorUnlock", position = sealDoor.Position, maxDist = 150, volume = 0.85 })
+		local doorPos = sealDoor.Position
 		sealDoor.CanCollide = false
-		TweenService:Create(sealDoor, TweenInfo.new(2.0, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-			Position = sealDoor.Position + Vector3.new(0, 14, 0),
-			Transparency = 0.6,
-		}):Play()
+		playReveal({
+			shots = { { focus = doorPos, dur = 3.8, caption = "[DISPATCH] The Core seal is lifting. Whatever is down there... it heard that." } },
+		})
+		task.delay(REVEAL_LEAD, function()
+			if not sealDoor.Parent then return end
+			fireAudioCue({ key = "SoundproofDoorUnlock", position = doorPos, maxDist = 150, volume = 0.85 })
+			TweenService:Create(sealDoor, TweenInfo.new(2.0, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				Position = doorPos + Vector3.new(0, 14, 0),
+				Transparency = 0.6,
+			}):Play()
+		end)
 	end
 
 	local coreRoom = if arch then arch:FindFirstChild("CoreChamber") else nil
@@ -1129,6 +1187,7 @@ local function triggerAct3CoreOpen()
 		while activeRunToken == token and currentAct == 3 and escapeTimer > 0 do
 			task.wait(1)
 			if activeRunToken ~= token or currentAct ~= 3 then return end
+			if Shared:GetAttribute("CutsceneActive") == true then continue end
 			escapeTimer = math.max(0, escapeTimer - 1)
 			Shared:SetAttribute("EscapeTimer", escapeTimer)
 
@@ -1240,10 +1299,39 @@ function ObjectiveService.HandleChallengeAction(player: Player, payload: unknown
 
 				if dampenersDone >= Config.DampenersTotal then
 					currentAct = 2
+					local cFocus = getCollapseFocus()
+					if cFocus then
+						playReveal({
+							shots = { { focus = cFocus, dur = 3.6, caption = "[DISPATCH] Structural collapse behind you! The only way is deeper." } },
+						})
+					end
 					triggerAct2Collapse()
 					if onActAdvanceCb then onActAdvanceCb(2) end
 					ObjectiveService.Broadcast(Config.Acts[2].radio)
 				else
+					-- Reveal the nearest remaining dampener to the solver (next minigame)
+					local bestModel: Model? = nil
+					local bestDist = math.huge
+					for _, m in pairs(dampenerModels) do
+						if m.PrimaryPart and m:GetAttribute("Completed") ~= true then
+							local d = (m.PrimaryPart.Position - att.stationPos).Magnitude
+							if d < bestDist then
+								bestDist = d
+								bestModel = m
+							end
+						end
+					end
+					if bestModel and bestModel.PrimaryPart then
+						local left = Config.DampenersTotal - dampenersDone
+						playReveal({
+							targets = { player },
+							shots = { {
+								focus = bestModel.PrimaryPart.Position,
+								dur = 2.8,
+								caption = string.format("NEXT: Acoustic Dampener — %d remaining. Keep it quiet.", left),
+							} },
+						})
+					end
 					ObjectiveService.Broadcast(string.format("[DISPATCH] Dampener stabilized (%d/%d). Watch your noise.", dampenersDone, Config.DampenersTotal))
 				end
 			else
@@ -1310,15 +1398,40 @@ function ObjectiveService.HandleChallengeAction(player: Player, payload: unknown
 					setModelVisualState(r.panelModel, Config.Colors.CyanZero, false)
 					updateRouterScreenGui(r.panelModel, string.upper(routeKey) .. " PANEL A", nil, true)
 				end
+				local isFinalRelay = relaysDone >= Config.RelaysTotal
+				local revealShots = {}
 				if r.doorPart and r.doorPart.Parent then
-					local pfMod = r.doorPart:FindFirstChildOfClass("PathfindingModifier")
+					local door = r.doorPart
+					local doorPos = door.Position
+					local pfMod = door:FindFirstChildOfClass("PathfindingModifier")
 					if pfMod then pfMod.PassThrough = true end
-					r.doorPart.CanCollide = false
-					TweenService:Create(r.doorPart, TweenInfo.new(1.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-						Position = r.doorPart.Position + Vector3.new(0, 14, 0),
-						Transparency = 0.55,
-					}):Play()
-					fireAudioCue({ key = "SoundproofDoorUnlock", position = r.doorPart.Position, maxDist = 110, volume = 0.85 })
+					door.CanCollide = false
+					table.insert(revealShots, { focus = doorPos, dur = 2.8, caption = string.format("%s soundproof door UNLOCKED.", string.upper(routeKey)) })
+					task.delay(if isFinalRelay then 0 else REVEAL_LEAD, function()
+						if not door.Parent then return end
+						TweenService:Create(door, TweenInfo.new(1.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+							Position = doorPos + Vector3.new(0, 14, 0),
+							Transparency = 0.55,
+						}):Play()
+						fireAudioCue({ key = "SoundproofDoorUnlock", position = doorPos, maxDist = 110, volume = 0.85 })
+					end)
+				end
+				if not isFinalRelay then
+					-- Next minigame: the other route's Panel A
+					for key, other in pairs(routeStates) do
+						if key ~= routeKey and not other.completed and other.panelModel then
+							local pivot = other.panelModel:GetPivot().Position
+							table.insert(revealShots, {
+								focus = pivot,
+								dur = 2.6,
+								caption = string.format("NEXT: %s Panel A — read the code, route it from Console B.", string.upper(key)),
+							})
+							break
+						end
+					end
+					if #revealShots > 0 then
+						playReveal({ targets = { player }, shots = revealShots })
+					end
 				end
 				if r.doorLight then r.doorLight.Color = Config.Colors.CyanZero end
 				NoiseService.AddBurst(player, Config.NoiseInteractBurst, att.stationPos)
