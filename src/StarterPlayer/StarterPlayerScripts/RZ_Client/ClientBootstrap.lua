@@ -25,6 +25,7 @@ local StoreController = require(script.Parent:WaitForChild("StoreController"))
 local EchoClientController = require(script.Parent:WaitForChild("EchoClientController"))
 local HorrorAtmosphereController = require(script.Parent:WaitForChild("HorrorAtmosphereController"))
 local UiScaleController = require(script.Parent:WaitForChild("UiScaleController"))
+local SpectateController = require(script.Parent:WaitForChild("SpectateController"))
 
 local localPlayer = Players.LocalPlayer
 
@@ -44,6 +45,7 @@ EchoClientController.Init()
 HorrorAtmosphereController.Init()
 MenuController.Init()
 UiScaleController.Init()
+SpectateController.Init()
 
 local function applyClientViewState()
 	local inMenu = localPlayer:GetAttribute("InMenu") == true

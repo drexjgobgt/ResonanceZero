@@ -16,6 +16,7 @@ local MANAGED_GUIS = {
 	StoreGui = { baseW = 1280, baseH = 720, minScale = 0.58, maxScale = 1.10 },
 	EndScreenGui = { baseW = 1280, baseH = 720, minScale = 0.58, maxScale = 1.12 },
 	ChallengeGui = { baseW = 1280, baseH = 720, minScale = 0.58, maxScale = 1.12 },
+	RZ_SpectateGui = { baseW = 1280, baseH = 720, minScale = 0.56, maxScale = 1.12 },
 	RZ_SubtitleGui = { baseW = 1280, baseH = 720, minScale = 0.56, maxScale = 1.12 },
 }
 

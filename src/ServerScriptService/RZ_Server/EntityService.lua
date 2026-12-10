@@ -552,6 +552,8 @@ local function capturePlayer(victim: Player): (boolean, string?)
 			local hrp = if char then char:FindFirstChild("HumanoidRootPart") else nil
 			local hum = if char then char:FindFirstChildOfClass("Humanoid") else nil
 			if hrp and hrp:IsA("BasePart") then
+				-- Remember where the player fell so the spectator camera has a fallback view
+				victim:SetAttribute("DeathPos", hrp.Position)
 				hrp.Anchored = false
 				hrp.AssemblyLinearVelocity = Vector3.zero
 				hrp.CFrame = CFrame.new(0, 5, 18)
@@ -567,6 +569,15 @@ local function capturePlayer(victim: Player): (boolean, string?)
 
 		return true, "ELIMINATED"
 	end
+end
+
+-- Public helpers used by the squad-wipe revive (MatchService)
+function EntityService.GetSafeRespawnCFrame(): CFrame
+	local cf = pickSafeRespawnCFrame()
+	if echoRoot and echoRoot.Parent and (echoRoot.Position - cf.Position).Magnitude < 35 then
+		pushEchoAwayFrom(cf.Position)
+	end
+	return cf
 end
 
 function EntityService.CapturePlayerFromMimic(victim: Player): (boolean, string?)

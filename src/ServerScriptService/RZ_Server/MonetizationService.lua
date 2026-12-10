@@ -31,7 +31,36 @@ local PRODUCT_GRANTS: { [string]: GrantFn } = {
 		data.phantomTokens += Config.Products.PhantomScare5.tokens
 		return true
 	end,
+	-- Banked durably first; MatchService consumes the credit only when a revive is actually applied
+	ReviveLife = function(data)
+		data.reviveCredits = (data.reviveCredits or 0) + Config.Products.ReviveLife.reviveCredits
+		return true
+	end,
 }
+
+-- Optional per-product prompt gates (one-per-match rules enforced at PROMPT time, never at receipt time)
+local promptGates: { [string]: (Player) -> boolean } = {}
+-- Callbacks fired after a receipt was durably granted (PurchaseGranted)
+local grantedCallbacks: { [string]: { (Player) -> () } } = {}
+
+function MonetizationService.SetProductPromptGate(productKey: string, gate: (Player) -> boolean)
+	promptGates[productKey] = gate
+end
+
+function MonetizationService.OnProductGranted(productKey: string, cb: (Player) -> ())
+	grantedCallbacks[productKey] = grantedCallbacks[productKey] or {}
+	table.insert(grantedCallbacks[productKey], cb)
+end
+
+-- Server-side prompt entry used by other services (validates the gate first)
+function MonetizationService.PromptProduct(player: Player, productKey: string): boolean
+	local spec = Config.Products[productKey]
+	if not spec or spec.id <= 0 then return false end
+	local gate = promptGates[productKey]
+	if gate and not gate(player) then return false end
+	MarketplaceService:PromptProductPurchase(player, spec.id)
+	return true
+end
 
 -- Map productId -> productKey and assert at startup that EVERY configured product has a grant function
 local productKeyById: { [number]: string } = {}
@@ -179,7 +208,9 @@ local function processReceipt(receiptInfo: { [string]: any }): Enum.ProductPurch
 	local decision = WAIT
 	local newlyGranted = false
 	local spec = Config.Products[productKey]
-	local grantSummary = string.format("+%d Phantom Scare token(s)", spec.tokens)
+	local grantSummary = if spec.reviveCredits
+		then string.format("+%d Second Wind revive credit(s)", spec.reviveCredits)
+		else string.format("+%d Phantom Scare token(s)", spec.tokens or 0)
 
 	local ok, err = pcall(function()
 		local status = DataService.WaitForProfileAsync(player, PROFILE_WAIT_SEC)
@@ -214,7 +245,19 @@ local function processReceipt(receiptInfo: { [string]: any }): Enum.ProductPurch
 	end
 
 	-- One-off economy analytics only after durable PurchaseGranted and only on first grant
-	if decision == Enum.ProductPurchaseDecision.PurchaseGranted and newlyGranted then
+	if decision == Enum.ProductPurchaseDecision.PurchaseGranted and newlyGranted and spec.reviveCredits then
+		pcall(function()
+			AnalyticsService:LogEconomyEvent(
+				player,
+				Enum.AnalyticsEconomyFlowType.Source,
+				"ReviveCredits",
+				spec.reviveCredits,
+				DataService.GetReviveCredits(player),
+				Enum.AnalyticsEconomyTransactionType.IAP.Name,
+				productKey
+			)
+		end)
+	elseif decision == Enum.ProductPurchaseDecision.PurchaseGranted and newlyGranted then
 		pcall(function()
 			AnalyticsService:LogEconomyEvent(
 				player,
@@ -226,6 +269,13 @@ local function processReceipt(receiptInfo: { [string]: any }): Enum.ProductPurch
 				productKey
 			)
 		end)
+	end
+
+	-- Hand off to gameplay (e.g. apply the revive) only after the grant is durable
+	if decision == Enum.ProductPurchaseDecision.PurchaseGranted then
+		for _, cb in ipairs(grantedCallbacks[productKey] or {}) do
+			task.spawn(cb, player)
+		end
 	end
 
 	return decision
@@ -293,9 +343,7 @@ function MonetizationService.Init()
 		end
 
 		if action == "BuyProduct" then
-			local spec = Config.Products[key]
-			if not spec or spec.id <= 0 then return end
-			MarketplaceService:PromptProductPurchase(player, spec.id)
+			MonetizationService.PromptProduct(player, key)
 		elseif action == "BuyPass" then
 			local spec = Config.Passes[key]
 			if not spec or spec.id <= 0 then return end

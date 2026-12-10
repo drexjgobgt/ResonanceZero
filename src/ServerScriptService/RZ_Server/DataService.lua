@@ -59,6 +59,7 @@ export type ProfileData = {
 	bestTime: number?,
 	runs: number,
 	phantomTokens: number,
+	reviveCredits: number,
 	equipped: {
 		flashlight: string,
 		headgear: string,
@@ -145,6 +146,7 @@ local function createFreshProfile(): ProfileData
 		bestTime = nil,
 		runs = 0,
 		phantomTokens = 0,
+		reviveCredits = 0,
 		equipped = Config.GetDefaultEquipped(),
 		receipts = {},
 		receiptOrder = {},
@@ -228,6 +230,9 @@ local function reconcileProfile(raw: unknown): ProfileData
 	end
 	if isFiniteNumber(t.phantomTokens) and (t.phantomTokens :: number) >= 0 then
 		fresh.phantomTokens = math.min(9999, math.floor(t.phantomTokens :: number))
+	end
+	if isFiniteNumber(t.reviveCredits) and (t.reviveCredits :: number) >= 0 then
+		fresh.reviveCredits = math.min(99, math.floor(t.reviveCredits :: number))
 	end
 
 	if typeof(t.equipped) == "table" then
@@ -318,6 +323,7 @@ local function clonePlainForSave(data: ProfileData, lease: LeaseInfo?): { [strin
 		bestTime = data.bestTime,
 		runs = data.runs,
 		phantomTokens = data.phantomTokens,
+		reviveCredits = data.reviveCredits,
 		equipped = {
 			flashlight = data.equipped.flashlight,
 			headgear = data.equipped.headgear,
@@ -337,6 +343,7 @@ local function applyPlayerAttributes(player: Player, data: ProfileData)
 		player:SetAttribute("Unlocked_" .. logId, true)
 	end
 	player:SetAttribute("PhantomTokens", data.phantomTokens)
+	player:SetAttribute("ReviveCredits", data.reviveCredits or 0)
 	player:SetAttribute("Equipped_Flashlight", data.equipped.flashlight)
 	player:SetAttribute("Equipped_Headgear", data.equipped.headgear)
 	player:SetAttribute("AllowPlayerScares", data.settings.AllowPlayerScares)
@@ -716,6 +723,24 @@ function DataService.SpendPhantomToken(player: Player): boolean
 		return false
 	end
 	entry.data.phantomTokens -= 1
+	entry.dirty = true
+	syncClient(player, entry)
+	return true
+end
+
+function DataService.GetReviveCredits(player: Player): number
+	local entry = sessions[player]
+	return if entry then (entry.data.reviveCredits or 0) else 0
+end
+
+-- Synchronous check-and-spend with zero yields (consumed only when a revive is actually applied)
+function DataService.SpendReviveCredit(player: Player): boolean
+	local entry = sessions[player]
+	if not entry or not entry.writable then return false end
+	if (entry.data.reviveCredits or 0) < 1 then
+		return false
+	end
+	entry.data.reviveCredits -= 1
 	entry.dirty = true
 	syncClient(player, entry)
 	return true

@@ -133,6 +133,16 @@ local function onPlayerRemoving(player: Player)
 end
 
 MenuActionRemote.OnServerEvent:Connect(function(player: Player, action: unknown, arg1: unknown, arg2: unknown)
+	-- Spectator / revive actions use their own buckets so camera switching never eats menu actions
+	if action == "SpectateTarget" then
+		if not checkRate(player, "SpectateTarget", 0.15) then return end
+		MatchService.SetSpectateTarget(player, arg1)
+		return
+	elseif action == "UseRevive" then
+		if not checkRate(player, "UseRevive", Config.RemoteRateLimits.ReviveAction) then return end
+		MatchService.RequestRevive(player)
+		return
+	end
 	if not checkRate(player, "MenuAction", Config.RemoteRateLimits.MenuAction) then return end
 	if typeof(action) ~= "string" or #action > 32 then return end
 
@@ -258,6 +268,26 @@ if RunService:IsStudio() then
 				maxLives = player:GetAttribute("MaxLives"),
 				alive = player:GetAttribute("Alive"),
 				invulnerable = player:GetAttribute("Invulnerable"),
+			}
+		elseif cmd == "TestRevivePurchase" then
+			-- Exercises the real ProcessReceipt -> durable credit -> MatchService revive path with a mock profile
+			if DataService.GetStatus(player) ~= "ready" then
+				DataService._InstallMockSessionForStudioTest(player, function() return true end)
+			end
+			local decision = MonetizationService._TestProcessReceipt({
+				PurchaseId = "studio-revive-" .. tostring(os.clock()),
+				ProductId = Config.Products.ReviveLife.id,
+				PlayerId = player.UserId,
+				CurrencySpent = 0,
+			})
+			task.wait(0.5)
+			return {
+				ok = true,
+				decision = tostring(decision),
+				credits = DataService.GetReviveCredits(player),
+				alive = player:GetAttribute("Alive"),
+				lives = player:GetAttribute("Lives"),
+				revivesUsed = player:GetAttribute("RevivesUsed"),
 			}
 		elseif cmd == "TeleportTo" and typeof(arg1) == "Vector3" then
 			local char = player.Character

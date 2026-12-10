@@ -482,14 +482,13 @@ local function updateHideAndSpectatorUI()
 		oldBanner.Visible = false
 	end
 
+	-- Legacy SpectatorPanel retired: SpectateController owns the downed/spectator UI + camera
 	local specPanel = hudGui:FindFirstChild("SpectatorPanel") :: Frame?
 	if specPanel then
-		specPanel.Visible = isSpec
+		specPanel.Visible = false
 	end
 
-	if isSpec then
-		applySpectatorTarget(0)
-	else
+	if not isSpec then
 		restoreLocalCameraSubject()
 	end
 	updateSubtitlePosition()
@@ -1685,7 +1684,7 @@ function HudController.Init()
 	-- Keyboard / Gamepad Left/Right spectator cycling
 	UserInputService.InputBegan:Connect(function(input, gp)
 		if gp then return end
-		if localPlayer:GetAttribute("Spectating") ~= true then return end
+		if true then return end -- legacy cycling retired (SpectateController handles Q/E, arrows, L1/R1)
 		if input.KeyCode == Enum.KeyCode.Left or input.KeyCode == Enum.KeyCode.A or input.KeyCode == Enum.KeyCode.Q or input.KeyCode == Enum.KeyCode.ButtonL1 then
 			AudioController.PlayUiClick(0.95)
 			applySpectatorTarget(-1)

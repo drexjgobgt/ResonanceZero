@@ -23,6 +23,7 @@ local ObjectiveService = require(script.Parent:WaitForChild("ObjectiveService"))
 local EntityService = require(script.Parent:WaitForChild("EntityService"))
 local DataService = require(script.Parent:WaitForChild("DataService"))
 local PhantomScareService = require(script.Parent:WaitForChild("PhantomScareService"))
+local MonetizationService = require(script.Parent:WaitForChild("MonetizationService"))
 
 local MatchService = {}
 
@@ -34,6 +35,34 @@ local studioFastLift = false
 local cutsceneToken = 0
 local cutsceneSkippedBy: { [Player]: boolean } = {}
 local cutsceneActive = false
+
+-- Per-player revive offer tokens (offer opens when THAT player loses their last life)
+local reviveOfferTokens: { [Player]: number } = {}
+-- Spectator streaming anchors (StreamingEnabled: keep the spectated area replicated)
+local spectateFocus: { [Player]: BasePart } = {}
+
+local function clearSpectateFocus(player: Player)
+	local part = spectateFocus[player]
+	if part then
+		part:Destroy()
+	end
+	spectateFocus[player] = nil
+	if player.Parent == Players then
+		player.ReplicationFocus = nil
+	end
+end
+
+local function closeReviveOffer(player: Player)
+	reviveOfferTokens[player] = (reviveOfferTokens[player] or 0) + 1
+	if player.Parent == Players then
+		player:SetAttribute("ReviveOfferEndsAt", nil)
+	end
+end
+
+local function isReviveOfferOpen(player: Player): boolean
+	local endsAt = player:GetAttribute("ReviveOfferEndsAt")
+	return typeof(endsAt) == "number" and workspace:GetServerTimeNow() < endsAt
+end
 
 function MatchService.SetLobbyResetCallback(fn: () -> ())
 	onLobbyResetCb = fn
@@ -206,6 +235,9 @@ end
 
 function MatchService.TeleportToLobby(player: Player)
 	local maxLives = getMaxLivesForDifficulty()
+	closeReviveOffer(player)
+	clearSpectateFocus(player)
+	player:SetAttribute("DeathPos", nil)
 	player:SetAttribute("Alive", false)
 	player:SetAttribute("InMatch", false)
 	player:SetAttribute("Spectating", false)
@@ -222,7 +254,16 @@ function MatchService.TeleportToLobby(player: Player)
 	teleportPlayerToCFrame(player, CFrame.new(offsetX, 4.5, offsetZ) * CFrame.Angles(0, math.pi, 0))
 end
 
+local leaveMatchToLobby: (Player) -> ()
+
 function MatchService.ReturnPlayerToLobby(player: Player)
+	local st = MatchService.GetState()
+	if (st == "Act1" or st == "Act2" or st == "Act3") and table.find(activeParticipants, player) then
+		-- Mid-match exit is only for players who are out of lives (Exit to Lobby on the down screen)
+		if player:GetAttribute("Alive") == true then return end
+		leaveMatchToLobby(player)
+		return
+	end
 	MatchService.TeleportToLobby(player)
 	if MatchService.GetState() == "Ending" then
 		local stillInEnding = false
@@ -388,6 +429,10 @@ function MatchService.EndMatch(result: "Victory" | "TrueEnding" | "Defeat")
 	local token = matchToken
 
 	setState("Ending", 0)
+	for _, p in ipairs(activeParticipants) do
+		closeReviveOffer(p)
+		clearSpectateFocus(p)
+	end
 	EntityService.Despawn()
 	NoiseService.ClearWorldNoise()
 	HideService.ReleaseAll()
@@ -462,16 +507,146 @@ function MatchService.CheckAllEliminated()
 	if st ~= "Act1" and st ~= "Act2" and st ~= "Act3" then return end
 
 	local aliveCount = 0
+	local pendingOffer = false
 	for _, p in ipairs(activeParticipants) do
 		if p.Parent == Players and p:GetAttribute("Alive") == true then
 			aliveCount += 1
+		elseif p.Parent == Players and isReviveOfferOpen(p) then
+			pendingOffer = true
 		end
 	end
 
 	if aliveCount <= 0 then
+		-- Someone is still deciding on a Second Wind revive: hold Defeat until their offer closes
+		if pendingOffer then return end
 		MatchService.EndMatch("Defeat")
 	else
 		ObjectiveService.CheckExtractionAfterCasualty()
+	end
+end
+
+-- === Second Wind revive (per-player offer) & spectator support ===
+
+local function getRevivesUsed(player: Player): number
+	return math.max(0, math.floor(tonumber(player:GetAttribute("RevivesUsed")) or 0))
+end
+
+function MatchService.IsReviveEligible(player: Player): boolean
+	local st = MatchService.GetState()
+	if st ~= "Act1" and st ~= "Act2" and st ~= "Act3" then return false end
+	if player.Parent ~= Players or not table.find(activeParticipants, player) then return false end
+	if player:GetAttribute("InMatch") ~= true or player:GetAttribute("Alive") == true then return false end
+	if getRevivesUsed(player) >= Config.RevivesPerPlayerPerMatch then return false end
+	return isReviveOfferOpen(player)
+end
+
+-- Opened by the elimination callback once the final-heart jumpscare has finished
+local function scheduleReviveOffer(player: Player, durationSec: number)
+	local tok = (reviveOfferTokens[player] or 0) + 1
+	reviveOfferTokens[player] = tok
+	local mTok = matchToken
+	player:SetAttribute("ReviveOfferEndsAt", workspace:GetServerTimeNow() + durationSec)
+	task.delay(durationSec + 0.2, function()
+		if reviveOfferTokens[player] ~= tok or matchToken ~= mTok then return end
+		closeReviveOffer(player)
+		MatchService.CheckAllEliminated()
+	end)
+end
+
+local function openReviveOffer(player: Player)
+	if getRevivesUsed(player) >= Config.RevivesPerPlayerPerMatch then return end
+	scheduleReviveOffer(player, Config.ReviveOfferDuration)
+end
+
+local function applyRevive(player: Player): boolean
+	if not MatchService.IsReviveEligible(player) then return false end
+	if not DataService.SpendReviveCredit(player) then return false end
+
+	player:SetAttribute("RevivesUsed", getRevivesUsed(player) + 1)
+	closeReviveOffer(player)
+	clearSpectateFocus(player)
+	HideService.ExitHide(player, true)
+	NoiseService.ResetPlayer(player)
+
+	player:SetAttribute("Spectating", false)
+	player:SetAttribute("Lives", 1)
+	player:SetAttribute("Invulnerable", true)
+	teleportPlayerToCFrame(player, EntityService.GetSafeRespawnCFrame())
+	player:SetAttribute("Alive", true)
+	player:SetAttribute("DeathPos", nil)
+
+	local mTok = matchToken
+	task.delay(Config.LifeLostInvulnDuration + 1.5, function()
+		if matchToken == mTok and player.Parent == Players and player:GetAttribute("Alive") == true then
+			player:SetAttribute("Invulnerable", false)
+		end
+	end)
+	return true
+end
+
+-- Client asked to revive: use a banked credit if present, otherwise open the purchase prompt
+function MatchService.RequestRevive(player: Player)
+	if not MatchService.IsReviveEligible(player) then return end
+	if DataService.GetReviveCredits(player) >= 1 then
+		applyRevive(player)
+	elseif MonetizationService.PromptProduct(player, "ReviveLife") then
+		-- Never let the offer expire while the purchase dialog is open
+		local endsAt = tonumber(player:GetAttribute("ReviveOfferEndsAt")) or 0
+		local remaining = endsAt - workspace:GetServerTimeNow()
+		if remaining < 30 then
+			scheduleReviveOffer(player, 30)
+		end
+	end
+end
+
+function MatchService.SetSpectateTarget(player: Player, targetUserId: unknown)
+	if not table.find(activeParticipants, player) or player:GetAttribute("Alive") == true then return end
+	local target = if typeof(targetUserId) == "number" then Players:GetPlayerByUserId(targetUserId) else nil
+	if target and target ~= player and table.find(activeParticipants, target) and target:GetAttribute("Alive") == true then
+		local char = target.Character
+		local hrp = if char then char:FindFirstChild("HumanoidRootPart") else nil
+		if hrp and hrp:IsA("BasePart") then
+			local old = spectateFocus[player]
+			if old then old:Destroy() end
+			spectateFocus[player] = nil
+			player.ReplicationFocus = hrp
+			return
+		end
+	end
+	-- No living teammate to watch: keep the area where this player fell streamed in
+	local dp = player:GetAttribute("DeathPos")
+	if typeof(dp) == "Vector3" then
+		local part: BasePart? = spectateFocus[player]
+		if not part or not part.Parent then
+			local p = Instance.new("Part")
+			p.Name = "RZ_SpectateFocus_" .. tostring(player.UserId)
+			p.Size = Vector3.one
+			p.Anchored = true
+			p.CanCollide = false
+			p.CanQuery = false
+			p.CanTouch = false
+			p.Transparency = 1
+			p.Parent = workspace
+			spectateFocus[player] = p
+			part = p
+		end
+		local focusPart = part :: BasePart
+		focusPart.Position = dp
+		player.ReplicationFocus = focusPart
+	end
+end
+
+leaveMatchToLobby = function(player: Player)
+	local idx = table.find(activeParticipants, player)
+	if idx then
+		table.remove(activeParticipants, idx)
+	end
+	DataService.RecordMatchEnd(player, false, math.max(1, math.floor(os.clock() - matchStartTime)))
+	MatchService.TeleportToLobby(player)
+	if #activeParticipants == 0 then
+		MatchService.FinishResetToLobby()
+	else
+		MatchService.CheckAllEliminated()
 	end
 end
 
@@ -509,6 +684,9 @@ function MatchService.StartDescent(readyPlayers: { Player })
 		p:SetAttribute("Alive", true)
 		p:SetAttribute("Spectating", false)
 		p:SetAttribute("Extracted", false)
+		p:SetAttribute("RevivesUsed", 0)
+		p:SetAttribute("DeathPos", nil)
+		closeReviveOffer(p)
 		p:SetAttribute("MaxLives", startLives)
 		p:SetAttribute("Lives", startLives)
 		p:SetAttribute("Invulnerable", false)
@@ -664,6 +842,8 @@ function MatchService.StartDescent(readyPlayers: { Player })
 end
 
 function MatchService.HandlePlayerLeaving(player: Player)
+	clearSpectateFocus(player)
+	reviveOfferTokens[player] = nil
 	local idx = table.find(activeParticipants, player)
 	if idx then
 		table.remove(activeParticipants, idx)
@@ -698,8 +878,21 @@ function MatchService.Init()
 		end
 	)
 
-	EntityService.SetCaptureCallback(function(_victim: Player)
+	EntityService.SetCaptureCallback(function(victim: Player)
+		-- The player just lost their LAST life: offer Second Wind before anything else
+		if victim.Parent == Players and table.find(activeParticipants, victim) then
+			openReviveOffer(victim)
+		end
 		MatchService.CheckAllEliminated()
+	end)
+
+	-- Prompt-time gate: only an eligible downed player without a banked credit may be prompted
+	MonetizationService.SetProductPromptGate("ReviveLife", function(player: Player)
+		return MatchService.IsReviveEligible(player) and DataService.GetReviveCredits(player) < 1
+	end)
+	-- Receipt durably granted (credit banked + saved): apply it now if the offer is still open
+	MonetizationService.OnProductGranted("ReviveLife", function(player: Player)
+		applyRevive(player)
 	end)
 
 	local rem = getCutsceneRemote()

@@ -20,6 +20,12 @@ Config.LivesHardcore = 2
 Config.LifeLostRespawnDelay = 1.8
 Config.LifeLostInvulnDuration = 4.0
 
+-- Per-player revive offer when a player loses their LAST life ("Second Wind" developer product) & spectator
+Config.ReviveOfferDuration = 20        -- seconds the revive offer stays open (real timer)
+Config.RevivesPerPlayerPerMatch = 1    -- enforced at prompt time AND at consume time
+Config.SpectateZoomMin = 7
+Config.SpectateZoomMax = 16
+
 -- Opening Lift Scene Timeline (seconds from Descent start)
 Config.LiftTimeline = {
 	DoorCloseAt = 0.0,
@@ -233,6 +239,7 @@ Config.RemoteRateLimits = {
 	MovementState = 0.08,
 	UpdateSettings = 0.4,
 	StoreAction = 0.6,
+	ReviveAction = 0.5,
 	EquipCosmetic = 0.3,
 	PhantomScare = 1.0,
 	ObjectiveChallenge = 0.25,
@@ -512,6 +519,16 @@ Config.Products = {
 		description = "Grants 5 cosmetic Phantom Scare tokens. Respects Reduce Flashing, victim opt-out, and 90s cooldown.",
 		icon = "rbxassetid://133653633780263",
 		order = 2,
+	},
+	-- Last-life revive (not listed in the Store; prompted only from the revive offer when eligible)
+	ReviveLife = {
+		id = 3742257421,
+		name = "Second Wind (Revive 1 Life)",
+		reviveCredits = 1,
+		description = "Revives you with 1 life after you lose your last life. Usable once per match.",
+		icon = "rbxassetid://88963008124478",
+		order = 3,
+		hiddenInStore = true,
 	},
 }
 
