@@ -25,7 +25,7 @@ local PROFILES = {
 		CCContrast = 0.14,
 		CCBrightness = 0.0,
 		CCTint = Color3.fromRGB(205, 232, 242),
-		BloomIntensity = 0.26,
+		BloomIntensity = 0.10,
 	},
 	Lobby = {
 		ClockTime = 14,
@@ -40,7 +40,7 @@ local PROFILES = {
 		CCContrast = 0.06,
 		CCBrightness = 0.0,
 		CCTint = Color3.fromRGB(228, 238, 245),
-		BloomIntensity = 0.16,
+		BloomIntensity = 0.06,
 	},
 	Map = {
 		ClockTime = 0,
@@ -55,7 +55,7 @@ local PROFILES = {
 		CCContrast = 0.16,
 		CCBrightness = 0.01,
 		CCTint = Color3.fromRGB(206, 224, 232),
-		BloomIntensity = 0.22,
+		BloomIntensity = 0.09,
 	},
 	Area_Hub = {
 		ClockTime = 0,
@@ -70,7 +70,7 @@ local PROFILES = {
 		CCContrast = 0.15,
 		CCBrightness = 0.01,
 		CCTint = Color3.fromRGB(210, 226, 234),
-		BloomIntensity = 0.22,
+		BloomIntensity = 0.09,
 	},
 	Area_Engine = {
 		ClockTime = 0,
@@ -85,7 +85,7 @@ local PROFILES = {
 		CCContrast = 0.17,
 		CCBrightness = 0.0,
 		CCTint = Color3.fromRGB(228, 214, 200),
-		BloomIntensity = 0.24,
+		BloomIntensity = 0.10,
 	},
 	Area_Sonar = {
 		ClockTime = 0,
@@ -100,7 +100,7 @@ local PROFILES = {
 		CCContrast = 0.17,
 		CCBrightness = 0.0,
 		CCTint = Color3.fromRGB(198, 228, 234),
-		BloomIntensity = 0.26,
+		BloomIntensity = 0.10,
 	},
 	Area_Archive = {
 		ClockTime = 0,
@@ -115,7 +115,7 @@ local PROFILES = {
 		CCContrast = 0.18,
 		CCBrightness = 0.0,
 		CCTint = Color3.fromRGB(220, 216, 204),
-		BloomIntensity = 0.20,
+		BloomIntensity = 0.08,
 	},
 	Area_Core = {
 		ClockTime = 0,
@@ -130,7 +130,7 @@ local PROFILES = {
 		CCContrast = 0.18,
 		CCBrightness = 0.0,
 		CCTint = Color3.fromRGB(238, 198, 194),
-		BloomIntensity = 0.28,
+		BloomIntensity = 0.11,
 	},
 	Act3 = {
 		ClockTime = 0,
@@ -145,7 +145,7 @@ local PROFILES = {
 		CCContrast = 0.20,
 		CCBrightness = 0.0,
 		CCTint = Color3.fromRGB(246, 186, 180),
-		BloomIntensity = 0.30,
+		BloomIntensity = 0.12,
 	},
 }
 
@@ -206,6 +206,9 @@ function LightingProfiles.Apply(profileName: string, instant: boolean?)
 	local bloom = Lighting:FindFirstChildOfClass("BloomEffect")
 	if bloom then
 		bloom.Enabled = not graphicsLow
+		-- Soft bloom: only genuinely bright sources glow (Neon strips/signs no longer flare)
+		bloom.Threshold = 1.7
+		bloom.Size = 14
 		if not graphicsLow then
 			playTween(bloom, ti, {
 				Intensity = p.BloomIntensity,

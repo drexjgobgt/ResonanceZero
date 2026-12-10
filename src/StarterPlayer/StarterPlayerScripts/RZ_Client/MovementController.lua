@@ -249,10 +249,35 @@ function MovementController.Init()
 		return thigh, shin - thigh, -shin
 	end
 
-	local CROUCH_EXTRA_ROOT_DROP = 0.15 -- pelvis drop on top of the HipHeight drop
-	local GAIT_STRIDE = 0.42 -- foot travel forward/back while crouch-walking (studs)
-	local GAIT_LIFT = 0.28 -- swing-foot lift (studs)
-	local GAIT_RATE = 1.9 -- phase radians per stud travelled
+	-- ===== Procedural SNEAK (stealth creep) =====
+	-- Hunched torso, pelvis that shifts weight over the planted foot, slow careful heel-to-toe
+	-- steps with feet that never slide (stance speed matches ground speed), raised "creeping"
+	-- hands with dropped wrists, and a nervous head scan when standing still. Zero camera motion.
+	local CROUCH_EXTRA_ROOT_DROP = 0.18 -- pelvis drop on top of the HipHeight drop
+	local SNEAK_STRIDE = 0.62 -- foot travels +/- this far from the hip during a step (studs)
+	local SNEAK_LIFT = 0.36 -- swing-foot lift (studs)
+	local SNEAK_RATE = math.pi / (2 * SNEAK_STRIDE) -- phase rad per stud => planted feet stay planted
+	local TWO_PI = math.pi * 2
+	local sneakClock: { [Model]: number } = setmetatable({}, { __mode = "k" }) :: any
+
+	local function smooth01(x: number): number
+		x = math.clamp(x, 0, 1)
+		return x * x * (3 - 2 * x)
+	end
+
+	-- One leg's cycle. ph 0..pi = stance (foot planted, slides back under the hip linearly),
+	-- pi..2pi = swing (foot peels off, arcs forward, sets down heel-first).
+	-- Returns forward (-1..1), lift (0..1), swing progress (0..1, 0 while planted).
+	local function footCycle(ph: number): (number, number, number)
+		ph = ph % TWO_PI
+		if ph < math.pi then
+			return 1 - 2 * (ph / math.pi), 0, 0
+		end
+		local sw = (ph - math.pi) / math.pi
+		-- lift peaks early (careful high step), forward travel eases in/out
+		local lift = math.sin(math.pi * sw ^ 0.8) -- peaks early, back to 0 only as the foot plants
+		return -1 + 2 * smooth01(sw), lift, sw
+	end
 
 	local function applyCrouchPose(char: Model, alpha: number, dt: number)
 		if alpha <= 0.005 then return end
@@ -260,8 +285,6 @@ function MovementController.Init()
 		local hum = char:FindFirstChildOfClass("Humanoid")
 		local hrp = char:FindFirstChild("HumanoidRootPart") :: BasePart?
 		if lowerTorso and hum and hrp then
-			-- R15 tactical crouch: pelvis drop + IK legs that keep both feet ON the floor, and a procedural
-			-- crouch-walk gait that REPLACES the avatar's own walk legs so every player crouch-walks identically.
 			local info = getRigInfo(char)
 			local rootM = findMotor(char, "LowerTorso", "Root")
 			local waistM = findMotor(char, "UpperTorso", "Waist")
@@ -274,16 +297,13 @@ function MovementController.Init()
 			local rAnkle = findMotor(char, "RightFoot", "RightAnkle")
 			local lShoulder = findMotor(char, "LeftUpperArm", "LeftShoulder")
 			local rShoulder = findMotor(char, "RightUpperArm", "RightShoulder")
+			local lElbow = findMotor(char, "LeftLowerArm", "LeftElbow")
+			local rElbow = findMotor(char, "RightLowerArm", "RightElbow")
+			local lWrist = findMotor(char, "LeftHand", "LeftWrist")
+			local rWrist = findMotor(char, "RightHand", "RightWrist")
 
-			-- Total body drop = HipHeight already removed (server/local) + our extra pelvis drop.
-			local baseHH = info.baseHH or hum.HipHeight
-			local hhDrop = math.max(0, baseHH - hum.HipHeight)
-			local rootDrop = CROUCH_EXTRA_ROOT_DROP * alpha
-			local legLen = info.l1 + info.l2
-			-- restSpan = measured standing hip->ankle height (more exact than l1+l2 for bent idle poses / custom rigs)
-			local span = math.min(info.restSpan or legLen, legLen)
-			local totalDrop = math.min(hhDrop + rootDrop, span * 0.62)
-			local down = span - totalDrop
+			local clock = (sneakClock[char] or 0) + dt
+			sneakClock[char] = clock
 
 			-- Gait phase from horizontal ground speed (direction-aware so walking backwards steps backwards)
 			local vel = hrp.AssemblyLinearVelocity
@@ -291,18 +311,43 @@ function MovementController.Init()
 			local speed = flat.Magnitude
 			local moving = math.clamp((speed - 0.4) / 2.0, 0, 1)
 			local dir = if speed > 0.4 and flat:Dot(hrp.CFrame.LookVector) < -0.2 then -1 else 1
-			local ph = (gaitPhase[char] or 0) + dt * speed * GAIT_RATE * dir
-			gaitPhase[char] = ph % (math.pi * 2)
+			local ph = ((gaitPhase[char] or 0) + dt * speed * SNEAK_RATE * dir) % TWO_PI
+			gaitPhase[char] = ph
 
-			local stride = GAIT_STRIDE * moving
-			local lift = GAIT_LIFT * moving
-			local lFwd = math.sin(ph) * stride + 0.08
-			local rFwd = -math.sin(ph) * stride + 0.08
-			local lDown = down - math.max(0, math.cos(ph)) * lift
-			local rDown = down - math.max(0, -math.cos(ph)) * lift
+			-- Body height: HipHeight already removed (server/local) + our pelvis drop + step bob / breathing
+			local baseHH = info.baseHH or hum.HipHeight
+			local hhDrop = math.max(0, baseHH - hum.HipHeight)
+			local legLen = info.l1 + info.l2
+			local span = math.min(info.restSpan or legLen, legLen)
+			-- dips as each foot plants (twice per cycle); slow breathing when still
+			local bob = 0.06 * moving * (0.5 + 0.5 * math.cos(2 * ph))
+				+ 0.025 * (1 - moving) * (0.5 + 0.5 * math.sin(clock * 2.1))
+			local totalDrop = math.min(hhDrop + CROUCH_EXTRA_ROOT_DROP + bob, span * 0.66)
+			local down = span - totalDrop
 
-			local lH, lK, lA = solveLeg(info.l1, info.l2, lFwd, lDown)
-			local rH, rK, rA = solveLeg(info.l1, info.l2, rFwd, rDown)
+			-- Weight shift over the planted foot + hips turning with the leading leg
+			-- Weight shift + counter-rotation live in the UPPER body only: moving the pelvis sideways or
+			-- yawing it would drag the planted foot across the floor (the IK legs are sagittal-plane only).
+			local sway = math.rad(4) * moving * math.sin(ph) -- torso leans over the planted foot
+			local hipYaw = math.rad(-7) * moving * math.cos(ph)
+
+			local lF, lLift, lSw = footCycle(ph)
+			local rF, rLift, rSw = footCycle(ph + math.pi)
+			local stride = SNEAK_STRIDE * moving
+			local lift = SNEAK_LIFT * moving
+			-- Foot roll: toe points down as the foot peels off, toe up just before the heel sets down
+			local function roll(sw: number, liftAmt: number): number
+				if sw <= 0 then return 0 end
+				-- toe-down fades as the foot travels; toe-up is back to flat exactly when the foot plants
+				local toeDown = -0.45 * liftAmt * (1 - sw)
+				local toeUp = 0.22 * math.sin(math.pi * math.clamp((sw - 0.55) / 0.45, 0, 1))
+				return (toeDown + toeUp) * moving
+			end
+			local lRoll, rRoll = roll(lSw, lLift), roll(rSw, rLift)
+			-- a rolled foot reaches lower (toe or heel tips down): raise the ankle so it never clips the floor
+			local FOOT_TIP = 0.5
+			local lH, lK, lA = solveLeg(info.l1, info.l2, lF * stride + 0.1, down - lLift * lift - math.abs(math.sin(lRoll)) * FOOT_TIP)
+			local rH, rK, rA = solveLeg(info.l1, info.l2, rF * stride + 0.1, down - rLift * lift - math.abs(math.sin(rRoll)) * FOOT_TIP)
 
 			local function blend(m: any, target: CFrame)
 				if m then
@@ -310,24 +355,34 @@ function MovementController.Init()
 				end
 			end
 			if rootM then
-				-- Override (not add to) the walk animation's pelvis bob/tilt, otherwise the feet dip into the floor mid-stride
-				rootM.Transform = rootM.Transform:Lerp(CFrame.new(0, -CROUCH_EXTRA_ROOT_DROP, 0), alpha)
+				-- Override (not add to) the walk animation's pelvis so the feet stay glued to the floor
+				blend(rootM, CFrame.new(0, -(CROUCH_EXTRA_ROOT_DROP + bob), 0))
 			end
-			blend(lHip, CFrame.Angles(lH, 0, math.rad(-4)))
-			blend(rHip, CFrame.Angles(rH, 0, math.rad(4)))
+			-- Knees slightly out for a wide, quiet stance
+			blend(lHip, CFrame.Angles(lH, 0, math.rad(-7)))
+			blend(rHip, CFrame.Angles(rH, 0, math.rad(7)))
 			blend(lKnee, CFrame.Angles(lK, 0, 0))
 			blend(rKnee, CFrame.Angles(rK, 0, 0))
-			blend(lAnkle, CFrame.Angles(lA, 0, 0))
-			blend(rAnkle, CFrame.Angles(rA, 0, 0))
-			-- Arms: low ready pose with a small counter-swing in time with the legs
-			blend(lShoulder, CFrame.Angles(math.rad(18) - math.sin(ph) * 0.35 * moving, 0, 0))
-			blend(rShoulder, CFrame.Angles(math.rad(18) + math.sin(ph) * 0.35 * moving, 0, 0))
-			if waistM then
-				waistM.Transform = waistM.Transform * CFrame.Angles(math.rad(-20) * alpha, 0, 0)
-			end
-			if neckM then
-				neckM.Transform = neckM.Transform * CFrame.Angles(math.rad(15) * alpha, 0, 0)
-			end
+			blend(lAnkle, CFrame.Angles(lA + lRoll, 0, math.rad(4)))
+			blend(rAnkle, CFrame.Angles(rA + rRoll, 0, math.rad(-4)))
+
+			-- Hunched spine, shoulders counter-rotating against the hips, slight roll with the weight shift
+			local hunch = math.rad(-30 - 6 * moving)
+			blend(waistM, CFrame.Angles(hunch, -hipYaw, sway))
+			-- Head stays level (compensates the hunch) and scans left/right when standing still
+			local scan = math.rad(16) * (1 - moving) * math.sin(clock * 0.55)
+				+ math.rad(5) * (1 - moving) * math.sin(clock * 1.7)
+			blend(neckM, CFrame.Angles(math.rad(26 + 4 * moving), scan, 0))
+
+			-- Creeping hands: upper arms forward and tucked, forearms raised, wrists dropped;
+			-- a small counter-swing to the opposite leg while moving
+			local swing = 0.18 * moving * math.cos(ph)
+			blend(lShoulder, CFrame.Angles(math.rad(42) - swing, 0, math.rad(12)))
+			blend(rShoulder, CFrame.Angles(math.rad(42) + swing, 0, math.rad(-12)))
+			blend(lElbow, CFrame.Angles(math.rad(62) + swing * 0.5, 0, 0))
+			blend(rElbow, CFrame.Angles(math.rad(62) - swing * 0.5, 0, 0))
+			blend(lWrist, CFrame.Angles(math.rad(-38), 0, math.rad(-6)))
+			blend(rWrist, CFrame.Angles(math.rad(-38), 0, math.rad(6)))
 		elseif lowerTorso == nil then
 			-- R6 fallback crouch bend
 			local rootJ = findMotor(char, "HumanoidRootPart", "RootJoint")
