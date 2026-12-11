@@ -101,8 +101,33 @@ local function findNearestObjective(fromPos: Vector3): (Vector3?, string, number
 
 	local inter = map:FindFirstChild("Interactive")
 	if act == 1 and inter then
+		local carryingFuse = tostring(localPlayer:GetAttribute("CarryingFuse") or "") ~= ""
 		local damps = inter:FindFirstChild("Dampeners")
-		if damps then
+		if carryingFuse and damps then
+			for _, m in ipairs(damps:GetChildren()) do
+				if m:IsA("Model") and m.PrimaryPart and m:GetAttribute("Completed") ~= true and m:GetAttribute("Powered") ~= true then
+					consider(m.PrimaryPart.Position, "OFFLINE DAMPENER")
+				end
+			end
+		end
+		if bestPos == nil and damps then
+			for _, m in ipairs(damps:GetChildren()) do
+				if m:IsA("Model") and m.PrimaryPart and m:GetAttribute("Completed") ~= true and m:GetAttribute("Powered") == true then
+					consider(m.PrimaryPart.Position, "DAMPENER")
+				end
+			end
+		end
+		if bestPos == nil then
+			local fuses = inter:FindFirstChild("FuseCells")
+			if fuses then
+				for _, fm in ipairs(fuses:GetChildren()) do
+					if fm:IsA("Model") and fm.PrimaryPart and fm.PrimaryPart.Transparency < 0.5 then
+						consider(fm.PrimaryPart.Position, "FUSE CELL")
+					end
+				end
+			end
+		end
+		if bestPos == nil and damps then
 			for _, m in ipairs(damps:GetChildren()) do
 				if m:IsA("Model") and m.PrimaryPart and m:GetAttribute("Completed") ~= true then
 					consider(m.PrimaryPart.Position, "DAMPENER")
@@ -110,28 +135,47 @@ local function findNearestObjective(fromPos: Vector3): (Vector3?, string, number
 			end
 		end
 	elseif act == 2 and inter then
-		local cachedSummary = ChallengeController.GetCachedPatternSummary()
+		local carryingKey = localPlayer:GetAttribute("CarryingOverrideKey") == true
 		local relays = inter:FindFirstChild("Relays")
-		if not cachedSummary then
+		if carryingKey and relays then
+			local archRelay = relays:FindFirstChild("RZ_PH_Relay_03")
+			if archRelay and archRelay:IsA("Model") and archRelay.PrimaryPart and archRelay:GetAttribute("Completed") ~= true then
+				consider(archRelay.PrimaryPart.Position, "ARCHIVE CONSOLE B")
+			end
+		end
+		local cachedSummary = ChallengeController.GetCachedPatternSummary()
+		if bestPos == nil and not cachedSummary then
 			local rt = map:FindFirstChild("RZ_RuntimeInteractive")
 			local act2 = if rt then rt:FindFirstChild("Act2Routing") else nil
 			if act2 then
-				for _, side in ipairs({ "West", "East" }) do
-					local relayName = if side == "West" then "RZ_PH_Relay_01" else "RZ_PH_Relay_02"
-					local relayM = if relays then relays:FindFirstChild(relayName) else nil
+				local sideSpecs = {
+					{ side = "West", relayName = "RZ_PH_Relay_01" },
+					{ side = "East", relayName = "RZ_PH_Relay_02" },
+					{ side = "Archive", relayName = "RZ_PH_Relay_03" },
+				}
+				for _, sp in ipairs(sideSpecs) do
+					local relayM = if relays then relays:FindFirstChild(sp.relayName) else nil
 					if not relayM or relayM:GetAttribute("Completed") ~= true then
-						local pm = act2:FindFirstChild("PatternPanel_" .. side)
+						local pm = act2:FindFirstChild("PatternPanel_" .. sp.side)
 						if pm and pm:IsA("Model") and pm.PrimaryPart then
-							consider(pm.PrimaryPart.Position, side:upper() .. " PANEL A")
+							consider(pm.PrimaryPart.Position, sp.side:upper() .. " PANEL A")
 						end
 					end
 				end
+			end
+			-- Also point to Override Keycard if visible
+			local keys = inter:FindFirstChild("CipherKeys")
+			local keyM = if keys then keys:FindFirstChild("RZ_PH_OverrideKey_01") else nil
+			if keyM and keyM:IsA("Model") and keyM.PrimaryPart and keyM.PrimaryPart.Transparency < 0.5 then
+				consider(keyM.PrimaryPart.Position, "OVERRIDE KEY")
 			end
 		end
 		if bestPos == nil and relays then
 			for _, m in ipairs(relays:GetChildren()) do
 				if m:IsA("Model") and m.PrimaryPart and m:GetAttribute("Completed") ~= true then
-					local side = if m.Name == "RZ_PH_Relay_01" then "WEST" else "EAST"
+					local side = if m.Name == "RZ_PH_Relay_01" then "WEST"
+						elseif m.Name == "RZ_PH_Relay_02" then "EAST"
+						else "ARCHIVE"
 					consider(m.PrimaryPart.Position, side .. " CONSOLE B")
 				end
 			end
@@ -144,9 +188,42 @@ local function findNearestObjective(fromPos: Vector3): (Vector3?, string, number
 		elseif inter then
 			local coreSys = inter:FindFirstChild("CoreSystem")
 			if coreSys then
-				for _, m in ipairs(coreSys:GetChildren()) do
-					if m:IsA("Model") and string.sub(m.Name, 1, 16) == "RZ_PH_PhasePanel" and m.PrimaryPart and m:GetAttribute("Completed") ~= true then
-						consider(m.PrimaryPart.Position, "PHASE PANEL")
+				if Shared:GetAttribute("Act3CorePurgeReady") == true then
+					local cc = coreSys:FindFirstChild("RZ_PH_CoreConsole")
+					if cc and cc:IsA("Model") and cc.PrimaryPart then
+						consider(cc.PrimaryPart.Position, "CORE PURGE")
+					end
+				else
+					-- First guide to incomplete Substation Breakers
+					for _, m in ipairs(coreSys:GetChildren()) do
+						if m:IsA("Model") and string.sub(m.Name, 1, 16) == "RZ_PH_SubBreaker" and m.PrimaryPart and m:GetAttribute("Completed") ~= true then
+							consider(m.PrimaryPart.Position, "SUB BREAKER")
+						end
+					end
+					-- Then guide to uninspected Clue Terminals
+					if bestPos == nil then
+						for _, m in ipairs(coreSys:GetChildren()) do
+							if m:IsA("Model") and string.sub(m.Name, 1, 18) == "RZ_PH_ClueTerminal" and m.PrimaryPart and m:GetAttribute("ClueInspected") ~= true then
+								consider(m.PrimaryPart.Position, "CLUE TERMINAL")
+							end
+						end
+					end
+					-- Then guide to next required Phase Console in sequence
+					if bestPos == nil then
+						local nextSid = tostring(Shared:GetAttribute("Act3NextPhase") or "")
+						if nextSid ~= "" then
+							local nm = coreSys:FindFirstChild(nextSid)
+							if nm and nm:IsA("Model") and nm.PrimaryPart then
+								consider(nm.PrimaryPart.Position, "NEXT PHASE PANEL")
+							end
+						end
+					end
+					if bestPos == nil then
+						for _, m in ipairs(coreSys:GetChildren()) do
+							if m:IsA("Model") and string.sub(m.Name, 1, 16) == "RZ_PH_PhasePanel" and m.PrimaryPart and m:GetAttribute("Completed") ~= true then
+								consider(m.PrimaryPart.Position, "PHASE PANEL")
+							end
+						end
 					end
 				end
 			end

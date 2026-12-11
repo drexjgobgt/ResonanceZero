@@ -1,11 +1,9 @@
 --!strict
 -- StarterPlayerScripts.RZ_Client.ChallengeController
--- Client UI & interaction controller for Sprint 4 Redesigned Objectives:
--- Act 1 Frequency Tuning (dual-waveform oscilloscope, Freq + Phase controls, tolerance zone & live feedback)
--- Act 2 Signal Routing (Panel A coloured 4-tone chips + audible sequence + persistent HUD code strip + Console B coloured keypad)
--- Act 3 Core Phase Alignment (sweeping needle lock-in band)
--- Includes clear Goal headers, control hints, first-time dismissable tutorial cards (session attribute),
--- and centralized CursorController unlock/relock on open/close.
+-- Client UI & interaction controller for Expanded Multi-Stage Objectives:
+-- Act 1: 3-Band Frequency + Phase Calibration with Deterministic Acoustic Drift
+-- Act 2: Panel A Mimic Spoof Filter (2 channels) -> Verified 5/6-Tone HUD Strip -> Console B Sequence + Mimic Handshake Filter
+-- Act 3: Multi-Hit Needle Alignment (Substation Breakers 2x, Ordered Phase Consoles 3x, Central Core Purge 3x)
 
 local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
@@ -24,7 +22,7 @@ local CursorController = require(script.Parent:WaitForChild("CursorController"))
 
 local ChallengeController = {}
 
-type ChallengeKind = "None" | "Act1Tune" | "Act2Pattern" | "Act2Route" | "Act3Phase"
+type ChallengeKind = "None" | "Act1Tune" | "Act2Filter" | "Act2Pattern" | "Act2Route" | "Act2Handshake" | "Act3Phase"
 
 local localPlayer = Players.LocalPlayer
 local challengeGui: ScreenGui? = nil
@@ -34,32 +32,49 @@ local activeAttemptId = 0
 local activeStationId = ""
 local activeIsSolo = false
 local activeExpiresAt = 0
-local activeWindowSec = 20
-local expiryHandledFor = 0 -- attemptId whose window already ran out (auto-close fired)
+local activeWindowSec = 26
+local expiryHandledFor = 0
 local tutorialOpen = false
 
--- Act 1 Tuning state
+-- Act 1 Multi-Band Tuning + Drift state
 local targetFreq = 4.5
 local targetPhase = 180
 local playerFreq = 2.0
 local playerPhase = 60
+local tuneBandIndex = 1
+local tuneBandsTotal = 3
+local tuneBandName = "SUB-BASS BAND"
+local tuneTolFreq = Config.TuneFreqTol
+local tuneTolPhase = Config.TunePhaseTol
+local tuneDriftFreqAmp = 0.0
+local tuneDriftPhaseAmp = 0
+local tuneDriftRate = 0.0
+local tuneBandStartedAt = 0.0
 
--- Act 2 Routing state
+-- Act 2 Routing & Mimic Filter state
 local enteredSeq: { string } = {}
+local activePatternLen = 5
 local cachedPattern: {
 	stationId: string,
 	tones: { string },
 }? = nil
 local patternReplayToken = 0
+local handshakePulseIndex = 1
+local handshakePulsesTotal = 3
 
--- Act 3 Phase sweeping needle state
+-- Act 3 Multi-Hit Needle state
+local phaseMode = "Phase" -- "Breaker" | "Phase" | "CorePurge"
+local phaseStationLabel = "PHASE CONSOLE"
+local phaseHitIndex = 1
+local phaseHitsRequired = 3
 local phaseZoneCenter = 50
 local phaseZoneTol = 18
+local phaseNeedleSpeed = 62
 local needlePos = 50
 local needleDir = 1
 local renderConn: RBXScriptConnection? = nil
 
--- Live Echo proximity reference (fed from HudController/NoiseMeterController)
+-- Live Echo proximity reference
 local liveEchoDist = 999
 local onStateChangeCb: ((boolean) -> ())? = nil
 local onThrowLureCb: (() -> ())? = nil
@@ -75,8 +90,10 @@ local echoWarnLbl: TextLabel? = nil
 local timerBarFill: Frame? = nil
 local statusBanner: TextLabel? = nil
 local tuneBody: Frame? = nil
-local routeBody: Frame? = nil
+local filterBody: Frame? = nil
 local patternBody: Frame? = nil
+local routeBody: Frame? = nil
+local handshakeBody: Frame? = nil
 local phaseBody: Frame? = nil
 
 -- Tutorial overlay refs
@@ -86,7 +103,6 @@ local tutTitleLbl: TextLabel? = nil
 local tutBodyLbl: TextLabel? = nil
 
 -- Act 1 Tune refs
-local scopeFrame: Frame? = nil
 local scopeStroke: UIStroke? = nil
 local targetTolBars: { Frame } = {}
 local targetWaveBars: { Frame } = {}
@@ -98,6 +114,14 @@ local freqValLbl: TextLabel? = nil
 local phaseValLbl: TextLabel? = nil
 local tuneLockBtn: TextButton? = nil
 
+-- Act 2 Filter refs
+type ChannelCardRef = {
+	telemetryLbl: TextLabel,
+	chipsRow: Frame,
+	selectBtn: TextButton,
+}
+local filterChannels: { ChannelCardRef } = {}
+
 -- Act 2 Pattern A refs
 type ToneChipRef = {
 	frame: Frame,
@@ -105,16 +129,24 @@ type ToneChipRef = {
 	numLbl: TextLabel,
 	toneLbl: TextLabel,
 }
+local patternChipsContainer: Frame? = nil
 local patternChipRefs: { ToneChipRef } = {}
 local patternGuideText: TextLabel? = nil
 
 -- Act 2 Route B refs
+local routeSlotsContainer: Frame? = nil
 local routeSlotChips: { ToneChipRef } = {}
 local routeCacheHintLbl: TextLabel? = nil
 local routeCacheChipsRow: Frame? = nil
 local routeLiveFeedbackLbl: TextLabel? = nil
 local routeControlsHintLbl: TextLabel? = nil
 local routeTransmitBtn: TextButton? = nil
+
+-- Act 2 Handshake refs
+local hsCounterLbl: TextLabel? = nil
+local hsToneBadge: TextLabel? = nil
+local hsHzLbl: TextLabel? = nil
+local hsTelemetryLbl: TextLabel? = nil
 
 -- Act 3 Phase refs
 local phaseLiveLbl: TextLabel? = nil
@@ -127,32 +159,37 @@ local GREEN_LOCKED = UiTheme.Palette.MossBright
 
 local TUTORIAL_CARDS: { [string]: { title: string, icon: string, body: string } } = {
 	Act1Tune = {
-		title = "HOW TO: ACOUSTIC DAMPENER TUNING",
+		title = "HOW TO: 3-BAND DAMPENER CALIBRATION",
 		icon = Config.Icons.Tuner,
-		body = "1. Use [A]/[D] (or -/+ buttons) to match FREQUENCY (Hz) and [W]/[S] to match PHASE (deg).\n"
-			.. "2. Overlap the YELLOW wave onto the CYAN target until both chips read LOCKED (green).\n"
-			.. "3. Press [SPACE] or click LOCK FREQUENCY. Wrong locks cause a loud NOISE SPIKE! Use [G] Lure if Echo is close.",
+		body = "1. Match FREQUENCY [A]/[D] and PHASE [W]/[S] until both chips read LOCKED (green), then press [SPACE].\n"
+			.. "2. Each Dampener requires 3 sequential bands (Sub-Bass, Carrier, Harmonic Lock). Bands 2 & 3 gently DRIFT - track the cyan target!\n"
+			.. "3. Locked bands are saved if you press [ESC] to hide from The Echo. Wrong locks cause a loud NOISE SPIKE!",
+	},
+	Act2Filter = {
+		title = "HOW TO: MIMIC SIGNAL INTERCEPT",
+		icon = Config.Icons.Objective,
+		body = "1. Two signal channels are competing on Panel A: one GENUINE facility code and one MIMIC SPOOF.\n"
+			.. "2. Read the Carrier Telemetry line: REAL channels show a POSITIVE Hz carrier & SYNC OK. MIMIC spoofs show NEGATIVE/0.0 Hz, 180 deg ECHO, or DUPLICATE BIOSIG.\n"
+			.. "3. Click SELECT on the genuine channel ([1] or [2]) to purge the Mimic and pin the code to your HUD.",
 	},
 	Act2Pattern = {
-		title = "HOW TO: SIGNAL ROUTING (PANEL A)",
+		title = "HOW TO: VERIFIED ROUTING CODE",
 		icon = Config.Icons.Objective,
-		body = "1. Read the 4 coloured tones shown in order (1 to 4) and listen to the tone sequence.\n"
-			.. "2. The code stays pinned on your top-right HUD (ROUTING CODE) until the door opens.\n"
-			.. "3. Walk to Console B (or tell your teammate in co-op) and enter the 4 colours to open the soundproof door.",
+		body = "1. The verified tone sequence stays pinned on your top-right HUD until the relay unlocks.\n"
+			.. "2. Walk to the matching Console B (or call out the colours to a teammate in co-op) and enter all tones in order.",
 	},
 	Act2Route = {
 		title = "HOW TO: ROUTING CONSOLE B",
 		icon = Config.Icons.Objective,
-		body = "1. Check your top-right ROUTING CODE strip from Panel A (or ask a teammate at Panel A).\n"
-			.. "2. Click the 4 matching coloured buttons — or press [1] LOW, [2] MID, [3] HIGH, [4] ZERO — in order.\n"
-			.. "3. Press [SPACE] or click TRANSMIT CODE to unlock the soundproof door!",
+		body = "1. Enter all 5 (or 6 for Archive) coloured tones from Panel A using [1] LOW, [2] MID, [3] HIGH, [4] ZERO.\n"
+			.. "2. Press [SPACE] to transmit, then clear the Mimic Handshake Filter (Accept positive Hz pulses, Reject negative/echo spoofs).",
 	},
 	Act3Phase = {
-		title = "HOW TO: CORE PHASE ALIGNMENT",
+		title = "HOW TO: MULTI-LOCK PHASE ALIGNMENT",
 		icon = Config.Icons.Interact,
-		body = "1. Watch the white needle sweep across the oscilloscope track.\n"
-			.. "2. Press [SPACE] or click LOCK PHASE while the needle is inside the CYAN TARGET ZONE.\n"
-			.. "3. All 3 Core Consoles must be primed before their hold timers decay! Use Blast Doors or [G] Lure to stall The Echo.",
+		body = "1. Watch the white needle sweep across the oscilloscope track and press [SPACE] when it enters the CYAN TARGET ZONE.\n"
+			.. "2. Lock multiple consecutive hits (2x on Substation Breakers, 3x on Phase Consoles & Core Purge). Each hit speeds up slightly!\n"
+			.. "3. Act 3 Phase Consoles MUST be primed in the exact order shown on the 4 Sequence Clue Terminals.",
 	},
 }
 
@@ -168,7 +205,7 @@ function ChallengeController.GetCachedPatternSummary(): (string?, number)
 	if not cachedPattern or #cachedPattern.tones == 0 then return nil, 0 end
 	local summary = string.format("%s: %s",
 		string.upper(cachedPattern.stationId),
-		table.concat(cachedPattern.tones, " • "))
+		table.concat(cachedPattern.tones, " - "))
 	return summary, 999
 end
 
@@ -249,9 +286,10 @@ local function dismissTutorial(markSeen: boolean)
 	if markSeen and activeKind ~= "None" then
 		localPlayer:SetAttribute("RZ_TutSeen_" .. activeKind, true)
 	end
-	-- The solve window only starts once the HOW-TO card is closed (server restarts it once per attempt)
-	if wasOpen and isOpen and activeAttemptId > 0 and activeExpiresAt > 0 and activeWindowSec > 0 then
-		activeExpiresAt = os.clock() + activeWindowSec
+	if markSeen and wasOpen and isOpen and activeAttemptId > 0 and activeExpiresAt > 0 and activeWindowSec > 0 then
+		local now = os.clock()
+		activeExpiresAt = now + activeWindowSec
+		tuneBandStartedAt = now
 		expiryHandledFor = 0
 		if ObjectiveChallengeRemote then
 			ObjectiveChallengeRemote:FireServer({ action = "Ready", attemptId = activeAttemptId })
@@ -269,8 +307,7 @@ local function showTutorialForKind(kind: ChallengeKind, forceShow: boolean)
 		return
 	end
 	local attrKey = "RZ_TutSeen_" .. kind
-	-- Act 2 Panel A & Console B are self-explanatory with coloured chips & step hints; open tutorial only via [?] HELP
-	if not forceShow and (kind == "Act2Pattern" or kind == "Act2Route" or localPlayer:GetAttribute(attrKey) == true) then
+	if not forceShow and (kind == "Act2Pattern" or kind == "Act2Route" or kind == "Act2Handshake" or localPlayer:GetAttribute(attrKey) == true) then
 		dismissTutorial(false)
 		return
 	end
@@ -320,20 +357,29 @@ local function signedPhaseDiffDeg(cur: number, target: number): number
 	return d
 end
 
+local function getDriftedTargets(): (number, number)
+	local elapsed = if tutorialOpen then 0 else math.max(0, os.clock() - tuneBandStartedAt)
+	local curFreq = math.clamp(targetFreq + tuneDriftFreqAmp * math.sin(elapsed * tuneDriftRate), Config.TuneFreqMin, Config.TuneFreqMax)
+	local curPhase = (targetPhase + tuneDriftPhaseAmp * math.sin(elapsed * tuneDriftRate * 0.85)) % 360
+	if curPhase < 0 then curPhase += 360 end
+	return curFreq, curPhase
+end
+
 local function updateWaveforms(t: number)
-	local freqDiff = playerFreq - targetFreq
+	local curTargetFreq, curTargetPhase = getDriftedTargets()
+	local freqDiff = playerFreq - curTargetFreq
 	local absFreq = math.abs(freqDiff)
-	local phaseSigned = signedPhaseDiffDeg(playerPhase, targetPhase)
+	local phaseSigned = signedPhaseDiffDeg(playerPhase, curTargetPhase)
 	local absPhase = math.abs(phaseSigned)
 
-	local freqLocked = absFreq <= Config.TuneFreqTol
-	local phaseLocked = absPhase <= Config.TunePhaseTol
+	local freqLocked = absFreq <= tuneTolFreq
+	local phaseLocked = absPhase <= tuneTolPhase
 	local bothLocked = freqLocked and phaseLocked
 
 	local count = #targetWaveBars
 	for i = 1, count do
 		local x = (i - 1) / math.max(1, count - 1)
-		local radTarget = x * targetFreq * math.pi * 1.4 + math.rad(targetPhase) + t * 2.2
+		local radTarget = x * curTargetFreq * math.pi * 1.4 + math.rad(curTargetPhase) + t * 2.2
 		local radPlayer = x * playerFreq * math.pi * 1.4 + math.rad(playerPhase) + t * 2.2
 
 		local yT = 0.5 + math.sin(radTarget) * 0.34
@@ -362,7 +408,6 @@ local function updateWaveforms(t: number)
 		scopeStroke.Transparency = if bothLocked then 0.1 else 0.45
 	end
 
-	-- Match alignment meter (0..100%)
 	local freqScore = math.clamp(1 - (absFreq / 3.5), 0, 1)
 	local phaseScore = math.clamp(1 - (absPhase / 180), 0, 1)
 	local combined = if bothLocked then 1.0 else math.clamp(freqScore * 0.55 + phaseScore * 0.45, 0.04, 0.88)
@@ -371,19 +416,18 @@ local function updateWaveforms(t: number)
 		tuneMatchFill.BackgroundColor3 = if bothLocked then GREEN_LOCKED elseif combined >= 0.72 then Config.Colors.WarnAmber else Config.Colors.DangerRed
 	end
 
-	-- Live feedback chips
 	if tuneFreqChip then
 		if freqLocked then
 			tuneFreqChip.Text = "FREQ: LOCKED"
 			tuneFreqChip.TextColor3 = GREEN_LOCKED
-		elseif absFreq <= Config.TuneFreqTol * 2.2 then
-			tuneFreqChip.Text = if freqDiff < 0 then "FREQ: CLOSE (NUDGE +)" else "FREQ: CLOSE (NUDGE -)"
+		elseif absFreq <= tuneTolFreq * 2.2 then
+			tuneFreqChip.Text = if freqDiff < 0 then "FREQ: CLOSE (+D)" else "FREQ: CLOSE (-A)"
 			tuneFreqChip.TextColor3 = Config.Colors.WarnAmber
 		elseif freqDiff < 0 then
-			tuneFreqChip.Text = "FREQ: TOO LOW (+)"
+			tuneFreqChip.Text = "FREQ: TOO LOW (+D)"
 			tuneFreqChip.TextColor3 = Config.Colors.DangerRed
 		else
-			tuneFreqChip.Text = "FREQ: TOO HIGH (-)"
+			tuneFreqChip.Text = "FREQ: TOO HIGH (-A)"
 			tuneFreqChip.TextColor3 = Config.Colors.DangerRed
 		end
 	end
@@ -392,7 +436,7 @@ local function updateWaveforms(t: number)
 		if phaseLocked then
 			tunePhaseChip.Text = "PHASE: LOCKED"
 			tunePhaseChip.TextColor3 = GREEN_LOCKED
-		elseif absPhase <= Config.TunePhaseTol * 2.2 then
+		elseif absPhase <= tuneTolPhase * 2.2 then
 			tunePhaseChip.Text = if phaseSigned > 0 then "PHASE: CLOSE (+W)" else "PHASE: CLOSE (-S)"
 			tunePhaseChip.TextColor3 = Config.Colors.WarnAmber
 		else
@@ -402,19 +446,21 @@ local function updateWaveforms(t: number)
 	end
 
 	if freqValLbl then
-		freqValLbl.Text = string.format("FREQ [A/D]: %.1f Hz  (TARGET %.1f Hz)", playerFreq, targetFreq)
+		local driftTag = if tuneDriftFreqAmp > 0 then " [DRIFT]" else ""
+		freqValLbl.Text = string.format("FREQ [A/D]: %.1f Hz (TGT %.1f)%s", playerFreq, curTargetFreq, driftTag)
 		freqValLbl.TextColor3 = if freqLocked then GREEN_LOCKED else Config.Colors.BoneWhite
 	end
 	if phaseValLbl then
-		phaseValLbl.Text = string.format("PHASE [W/S]: %d deg", math.floor(playerPhase + 0.5))
+		local pDriftTag = if tuneDriftPhaseAmp > 0 then " [DRIFT]" else ""
+		phaseValLbl.Text = string.format("PHASE [W/S]: %d deg%s", math.floor(playerPhase + 0.5), pDriftTag)
 		phaseValLbl.TextColor3 = if phaseLocked then GREEN_LOCKED else Config.Colors.BoneWhite
 	end
 	if tuneLockBtn then
 		if bothLocked then
-			tuneLockBtn.Text = "READY — PRESS [SPACE] OR CLICK TO LOCK!"
+			tuneLockBtn.Text = string.format("LOCK BAND %d/%d NOW! [SPACE]", tuneBandIndex, tuneBandsTotal)
 			UiTheme.ApplyButton(tuneLockBtn, GREEN_LOCKED, { fillMix = 0.28, textColor = GREEN_LOCKED, strokeThickness = 2.0 })
 		else
-			tuneLockBtn.Text = "LOCK FREQUENCY [SPACE]  (ALIGN FREQ + PHASE FIRST)"
+			tuneLockBtn.Text = string.format("LOCK BAND %d/%d [SPACE] (ALIGN FREQ + PHASE FIRST)", tuneBandIndex, tuneBandsTotal)
 			UiTheme.ApplyButton(tuneLockBtn, UiTheme.Palette.Teal, { fillMix = 0.14, textColor = UiTheme.Palette.Bone, strokeThickness = 1.5 })
 		end
 	end
@@ -449,7 +495,7 @@ playToneSequence = function(pattern: { string }, highlightPatternChips: boolean)
 					end
 				end
 			end
-			task.wait(0.38)
+			task.wait(0.34)
 		end
 		if patternReplayToken == tok and highlightPatternChips then
 			for _, chip in ipairs(patternChipRefs) do
@@ -461,56 +507,167 @@ playToneSequence = function(pattern: { string }, highlightPatternChips: boolean)
 	end)
 end
 
+local function rebuildPatternChips(tones: { string })
+	if not patternChipsContainer then return end
+	for _, c in ipairs(patternChipsContainer:GetChildren()) do
+		if c:IsA("GuiObject") then c:Destroy() end
+	end
+	table.clear(patternChipRefs)
+
+	local count = math.max(1, #tones)
+	local frac = 1 / count
+	local gap = if count >= 6 then 6 else 8
+
+	for i, tone in ipairs(tones) do
+		local toneCol = getToneColor(tone)
+		local chip = Instance.new("Frame")
+		chip.Name = "PatternChip_" .. tostring(i)
+		chip.LayoutOrder = i
+		chip.Size = UDim2.new(frac, -gap, 1, 0)
+		chip.BackgroundColor3 = UiTheme.DarkTint(toneCol, 0.25)
+		chip.BorderSizePixel = 0
+		chip.ZIndex = 35
+		chip.Parent = patternChipsContainer
+
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0, 6)
+		corner.Parent = chip
+
+		local st = makeStroke(chip, toneCol, 2.0, 0.05)
+
+		local numLbl = Instance.new("TextLabel")
+		numLbl.Name = "StepNum"
+		numLbl.Position = UDim2.fromOffset(6, 6)
+		numLbl.Size = UDim2.new(1, -12, 0, 20)
+		numLbl.BackgroundTransparency = 1
+		numLbl.Font = Enum.Font.ArimoBold
+		numLbl.Text = "#" .. tostring(i)
+		numLbl.TextColor3 = UiTheme.Palette.BoneMuted
+		numLbl.TextSize = 14
+		numLbl.TextXAlignment = Enum.TextXAlignment.Left
+		numLbl.ZIndex = 36
+		numLbl.Parent = chip
+
+		local toneLbl = Instance.new("TextLabel")
+		toneLbl.Name = "ToneName"
+		toneLbl.Position = UDim2.fromOffset(4, 28)
+		toneLbl.Size = UDim2.new(1, -8, 1, -34)
+		toneLbl.BackgroundTransparency = 1
+		toneLbl.Font = Enum.Font.Oswald
+		toneLbl.Text = tone
+		toneLbl.TextColor3 = toneCol
+		toneLbl.TextSize = if count >= 6 then 26 else 30
+		toneLbl.ZIndex = 36
+		toneLbl.Parent = chip
+
+		table.insert(patternChipRefs, {
+			frame = chip,
+			stroke = st,
+			numLbl = numLbl,
+			toneLbl = toneLbl,
+		})
+	end
+end
+
+local function rebuildRouteSlotChips(count: number)
+	if not routeSlotsContainer then return end
+	for _, c in ipairs(routeSlotsContainer:GetChildren()) do
+		if c:IsA("GuiObject") then c:Destroy() end
+	end
+	table.clear(routeSlotChips)
+
+	local n = math.max(1, count)
+	local frac = 1 / n
+	local gap = if n >= 6 then 6 else 8
+
+	for i = 1, n do
+		local sl = Instance.new("Frame")
+		sl.Name = "Slot_" .. tostring(i)
+		sl.LayoutOrder = i
+		sl.Size = UDim2.new(frac, -gap, 1, 0)
+		sl.BackgroundColor3 = Config.Colors.InkPanel
+		sl.BorderSizePixel = 0
+		sl.ZIndex = 35
+		sl.Parent = routeSlotsContainer
+
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0, 6)
+		corner.Parent = sl
+
+		local st = makeStroke(sl, Config.Colors.BoneMuted, 1.5, 0.45)
+
+		local numLbl = Instance.new("TextLabel")
+		numLbl.Name = "SlotNum"
+		numLbl.Position = UDim2.fromOffset(6, 4)
+		numLbl.Size = UDim2.new(1, -12, 0, 16)
+		numLbl.BackgroundTransparency = 1
+		numLbl.Font = Enum.Font.ArimoBold
+		numLbl.Text = tostring(i)
+		numLbl.TextColor3 = Config.Colors.BoneMuted
+		numLbl.TextSize = 13
+		numLbl.TextXAlignment = Enum.TextXAlignment.Left
+		numLbl.ZIndex = 36
+		numLbl.Parent = sl
+
+		local toneLbl = Instance.new("TextLabel")
+		toneLbl.Name = "SlotTone"
+		toneLbl.Position = UDim2.fromOffset(2, 20)
+		toneLbl.Size = UDim2.new(1, -4, 1, -24)
+		toneLbl.BackgroundTransparency = 1
+		toneLbl.Font = Enum.Font.Oswald
+		toneLbl.Text = "---"
+		toneLbl.TextColor3 = Config.Colors.BoneMuted
+		toneLbl.TextSize = if n >= 6 then 21 else 24
+		toneLbl.ZIndex = 36
+		toneLbl.Parent = sl
+
+		table.insert(routeSlotChips, {
+			frame = sl,
+			stroke = st,
+			numLbl = numLbl,
+			toneLbl = toneLbl,
+		})
+	end
+end
+
 local function refreshRouteCacheReminder()
 	if not (routeCacheHintLbl and routeCacheChipsRow) then return end
 	for _, c in ipairs(routeCacheChipsRow:GetChildren()) do
 		if c:IsA("GuiObject") then c:Destroy() end
 	end
 	if cachedPattern and #cachedPattern.tones > 0 then
-		routeCacheHintLbl.Text = string.format("ROUTING CODE (%s):", string.upper(cachedPattern.stationId))
+		routeCacheHintLbl.Text = string.format("CODE (%s):", string.upper(cachedPattern.stationId))
 		routeCacheHintLbl.TextColor3 = Config.Colors.CyanZero
 		routeCacheChipsRow.Visible = true
+		local chipW = if #cachedPattern.tones >= 6 then 46 else 52
 		for i, tone in ipairs(cachedPattern.tones) do
 			local toneCol = getToneColor(tone)
 			local chip = Instance.new("TextLabel")
 			chip.Name = "RemChip_" .. tostring(i)
 			chip.LayoutOrder = i * 2 - 1
-			chip.Size = UDim2.new(0, 62, 0, 26)
+			chip.Size = UDim2.new(0, chipW, 0, 24)
 			chip.BackgroundColor3 = UiTheme.DarkTint(toneCol, 0.25)
 			chip.BorderSizePixel = 0
 			chip.Font = Enum.Font.Oswald
 			chip.Text = tone
 			chip.TextColor3 = toneCol
-			chip.TextSize = 16
+			chip.TextSize = 14
 			chip.ZIndex = 35
 			chip.Parent = routeCacheChipsRow
-			makeStroke(chip, toneCol, 1.6, 0.1)
+			makeStroke(chip, toneCol, 1.4, 0.1)
 			local cr = Instance.new("UICorner")
 			cr.CornerRadius = UDim.new(0, 4)
 			cr.Parent = chip
-			if i < #cachedPattern.tones then
-				local sep = Instance.new("TextLabel")
-				sep.Name = "Sep_" .. tostring(i)
-				sep.LayoutOrder = i * 2
-				sep.Size = UDim2.new(0, 10, 0, 26)
-				sep.BackgroundTransparency = 1
-				sep.Font = Enum.Font.ArimoBold
-				sep.Text = "•"
-				sep.TextColor3 = Config.Colors.BoneMuted
-				sep.TextSize = 14
-				sep.ZIndex = 35
-				sep.Parent = routeCacheChipsRow
-			end
 		end
 	else
-		routeCacheHintLbl.Text = "NO CODE CACHED — Read Panel A first (or ask your teammate at Panel A)"
+		routeCacheHintLbl.Text = "NO CODE CACHED - Filter Panel A first (or ask teammate)"
 		routeCacheHintLbl.TextColor3 = Config.Colors.WarnAmber
 		routeCacheChipsRow.Visible = false
 	end
 end
 
 local function refreshRouteSlots()
-	for i = 1, 4 do
+	for i = 1, activePatternLen do
 		local chip = routeSlotChips[i]
 		local v = enteredSeq[i]
 		if chip then
@@ -537,13 +694,13 @@ local function refreshRouteSlots()
 		end
 	end
 
-	local ready = (#enteredSeq == Config.RoutePatternLength)
+	local ready = (#enteredSeq == activePatternLen)
 	if routeLiveFeedbackLbl then
 		if ready then
-			routeLiveFeedbackLbl.Text = "ENTERED: 4 / 4 TONES — READY TO TRANSMIT!"
+			routeLiveFeedbackLbl.Text = string.format("ENTERED: %d / %d TONES - READY TO TRANSMIT!", activePatternLen, activePatternLen)
 			routeLiveFeedbackLbl.TextColor3 = GREEN_LOCKED
 		else
-			routeLiveFeedbackLbl.Text = string.format("ENTERED: %d / 4 TONES — SELECT TONE #%d", #enteredSeq, #enteredSeq + 1)
+			routeLiveFeedbackLbl.Text = string.format("ENTERED: %d / %d TONES - SELECT TONE #%d", #enteredSeq, activePatternLen, #enteredSeq + 1)
 			routeLiveFeedbackLbl.TextColor3 = Config.Colors.BoneWhite
 		end
 	end
@@ -552,10 +709,30 @@ local function refreshRouteSlots()
 			routeTransmitBtn.Text = "TRANSMIT CODE [SPACE]"
 			UiTheme.ApplyButton(routeTransmitBtn, GREEN_LOCKED, { fillMix = 0.28, textColor = GREEN_LOCKED, strokeThickness = 2.0 })
 		else
-			routeTransmitBtn.Text = string.format("ENTER %d MORE TONE(S) TO TRANSMIT", Config.RoutePatternLength - #enteredSeq)
+			routeTransmitBtn.Text = string.format("ENTER %d MORE TONE(S) TO TRANSMIT", activePatternLen - #enteredSeq)
 			UiTheme.ApplyButton(routeTransmitBtn, UiTheme.Palette.BorderMuted, { fillMix = 0.10, textColor = UiTheme.Palette.BoneMuted, strokeThickness = 1.3 })
 		end
 	end
+end
+
+local function submitChannelChoice(chIndex: number)
+	if not isOpen or tutorialOpen or activeKind ~= "Act2Filter" or not ObjectiveChallengeRemote then return end
+	AudioController.PlayUiClick(1.1)
+	ObjectiveChallengeRemote:FireServer({
+		action = "Submit",
+		attemptId = activeAttemptId,
+		channel = chIndex,
+	})
+end
+
+local function submitHandshakeDecision(decision: "Accept" | "Reject")
+	if not isOpen or tutorialOpen or activeKind ~= "Act2Handshake" or not ObjectiveChallengeRemote then return end
+	AudioController.PlayUiClick(if decision == "Accept" then 1.15 else 0.9)
+	ObjectiveChallengeRemote:FireServer({
+		action = "Submit",
+		attemptId = activeAttemptId,
+		decision = decision,
+	})
 end
 
 local function submitActiveChallenge()
@@ -572,9 +749,9 @@ local function submitActiveChallenge()
 		AudioController.PlayUiClick(1.0)
 		ChallengeController.Close(false)
 	elseif activeKind == "Act2Route" then
-		if #enteredSeq ~= Config.RoutePatternLength then
+		if #enteredSeq ~= activePatternLen then
 			AudioController.PlayUiError()
-			setStatus("ENTER ALL 4 TONES BEFORE TRANSMITTING.", Config.Colors.WarnAmber)
+			setStatus(string.format("ENTER ALL %d TONES BEFORE TRANSMITTING.", activePatternLen), Config.Colors.WarnAmber)
 			return
 		end
 		AudioController.PlayUiClick(1.15)
@@ -604,7 +781,6 @@ local function startAnimLoop()
 		t += dt
 		local now = os.clock()
 
-		-- Update Echo proximity & Noise safety strip (crucial for Solo awareness)
 		if echoWarnLbl then
 			local noise = tonumber(localPlayer:GetAttribute("Noise")) or 0
 			local stock = tonumber(localPlayer:GetAttribute("LureStock")) or 0
@@ -617,7 +793,6 @@ local function startAnimLoop()
 			end
 		end
 
-		-- Window ran out: tell the player, then close (Abort clears the server attempt)
 		if activeExpiresAt > 0 and activeWindowSec > 0 and not tutorialOpen
 			and now > activeExpiresAt + 0.3 and activeAttemptId > 0 and expiryHandledFor ~= activeAttemptId then
 			expiryHandledFor = activeAttemptId
@@ -630,7 +805,6 @@ local function startAnimLoop()
 			end)
 		end
 
-		-- Countdown bar
 		if timerBarFill then
 			if tutorialOpen and activeExpiresAt > 0 then
 				timerBarFill.Size = UDim2.fromScale(1, 1)
@@ -649,8 +823,7 @@ local function startAnimLoop()
 			updateWaveforms(t)
 		elseif activeKind == "Act3Phase" and phaseNeedle then
 			if not tutorialOpen then
-				local speed = 64 -- units/sec across 0..100 track
-				needlePos += needleDir * speed * dt
+				needlePos += needleDir * phaseNeedleSpeed * dt
 				if needlePos >= 98 then
 					needlePos = 98
 					needleDir = -1
@@ -664,19 +837,19 @@ local function startAnimLoop()
 			phaseNeedle.BackgroundColor3 = if inBand then GREEN_LOCKED else Config.Colors.BoneWhite
 			if phaseLiveLbl then
 				if inBand then
-					phaseLiveLbl.Text = "NEEDLE: IN TARGET ZONE — PRESS [SPACE] OR CLICK LOCK NOW!"
+					phaseLiveLbl.Text = string.format("LOCK %d/%d: IN TARGET ZONE - PRESS [SPACE] NOW!", phaseHitIndex, phaseHitsRequired)
 					phaseLiveLbl.TextColor3 = GREEN_LOCKED
 				else
-					phaseLiveLbl.Text = "NEEDLE: OUTSIDE ZONE — WAIT FOR CYAN TARGET BAND..."
+					phaseLiveLbl.Text = string.format("LOCK %d/%d: WAIT FOR CYAN TARGET BAND...", phaseHitIndex, phaseHitsRequired)
 					phaseLiveLbl.TextColor3 = Config.Colors.WarnAmber
 				end
 			end
 			if phaseAlignBtn then
 				if inBand then
-					phaseAlignBtn.Text = "LOCK NOW! [SPACE]"
+					phaseAlignBtn.Text = string.format("LOCK HIT %d/%d NOW! [SPACE]", phaseHitIndex, phaseHitsRequired)
 					UiTheme.ApplyButton(phaseAlignBtn, GREEN_LOCKED, { fillMix = 0.28, textColor = GREEN_LOCKED, strokeThickness = 2.0 })
 				else
-					phaseAlignBtn.Text = "LOCK PHASE ALIGNMENT [SPACE]"
+					phaseAlignBtn.Text = string.format("LOCK ALIGNMENT (%d/%d) [SPACE]", phaseHitIndex, phaseHitsRequired)
 					UiTheme.ApplyButton(phaseAlignBtn, UiTheme.Palette.Teal, { fillMix = 0.14, textColor = UiTheme.Palette.Bone, strokeThickness = 1.5 })
 				end
 			end
@@ -701,7 +874,6 @@ local function buildChallengeGui(): ScreenGui
 	sg.SafeAreaCompatibility = Enum.SafeAreaCompatibility.None
 	sg.Parent = pg
 
-	-- Subtle dark backdrop (modal centered)
 	local dimmer = Instance.new("Frame")
 	dimmer.Name = "Dimmer"
 	dimmer.Size = UDim2.fromScale(1, 1)
@@ -716,7 +888,7 @@ local function buildChallengeGui(): ScreenGui
 	card.Name = "ChallengeCard"
 	card.AnchorPoint = Vector2.new(0.5, 0.5)
 	card.Position = UDim2.fromScale(0.5, 0.5)
-	card.Size = UDim2.fromOffset(700, 520)
+	card.Size = UDim2.fromOffset(720, 540)
 	card.ZIndex = 32
 	card.Parent = sg
 	UiTheme.ApplyPanel(card, {
@@ -737,7 +909,6 @@ local function buildChallengeGui(): ScreenGui
 	pad.PaddingBottom = UDim.new(0, 12)
 	pad.Parent = card
 
-	-- Top Row: Title + Help [?] + Abort
 	local topRow = Instance.new("Frame")
 	topRow.Size = UDim2.new(1, 0, 0, 40)
 	topRow.BackgroundTransparency = 1
@@ -750,7 +921,8 @@ local function buildChallengeGui(): ScreenGui
 	hdr.Font = Enum.Font.Oswald
 	hdr.Text = "ACOUSTIC TUNER // 0.0 Hz"
 	hdr.TextColor3 = Config.Colors.BoneWhite
-	hdr.TextSize = 25
+	hdr.TextSize = 24
+	hdr.TextTruncate = Enum.TextTruncate.AtEnd
 	hdr.TextXAlignment = Enum.TextXAlignment.Left
 	hdr.ZIndex = 34
 	hdr.Parent = topRow
@@ -774,7 +946,6 @@ local function buildChallengeGui(): ScreenGui
 		ChallengeController.Close(true)
 	end)
 
-	-- Safety Strip: Echo proximity + Noise dB + Quick Lure throw
 	local sStrip = Instance.new("Frame")
 	sStrip.Name = "SafetyStrip"
 	sStrip.Position = UDim2.fromOffset(0, 46)
@@ -804,7 +975,6 @@ local function buildChallengeGui(): ScreenGui
 		if onThrowLureCb then onThrowLureCb() end
 	end)
 
-	-- Countdown Progress Bar
 	local tBg = Instance.new("Frame")
 	tBg.Position = UDim2.fromOffset(0, 90)
 	tBg.Size = UDim2.new(1, 0, 0, 6)
@@ -821,7 +991,6 @@ local function buildChallengeGui(): ScreenGui
 	tFill.Parent = tBg
 	timerBarFill = tFill
 
-	-- Goal Instruction Header Strip
 	local goalBar = Instance.new("Frame")
 	goalBar.Name = "GoalHeaderBar"
 	goalBar.Position = UDim2.fromOffset(0, 102)
@@ -847,14 +1016,13 @@ local function buildChallengeGui(): ScreenGui
 	gLbl.Font = Enum.Font.ArimoBold
 	gLbl.Text = "GOAL: Match the target signal."
 	gLbl.TextColor3 = Config.Colors.BoneWhite
-	gLbl.TextSize = 15
+	gLbl.TextSize = 14
 	gLbl.TextWrapped = true
 	gLbl.TextXAlignment = Enum.TextXAlignment.Left
 	gLbl.ZIndex = 34
 	gLbl.Parent = goalBar
 	goalHeaderLbl = gLbl
 
-	-- Status Feedback Banner
 	local stBanner = Instance.new("TextLabel")
 	stBanner.Position = UDim2.fromOffset(0, 142)
 	stBanner.Size = UDim2.new(1, 0, 0, 22)
@@ -882,14 +1050,13 @@ local function buildChallengeGui(): ScreenGui
 
 	local scope = Instance.new("Frame")
 	scope.Name = "Oscilloscope"
-	scope.Size = UDim2.new(1, 0, 0, 92)
+	scope.Size = UDim2.new(1, 0, 0, 96)
 	scope.BackgroundColor3 = Color3.fromRGB(7, 10, 12)
 	scope.BorderSizePixel = 0
 	scope.ClipsDescendants = true
 	scope.ZIndex = 34
 	scope.Parent = tb
 	scopeStroke = makeStroke(scope, Config.Colors.CyanZero, 1.2, 0.45)
-	scopeFrame = scope
 
 	local centerLine = Instance.new("Frame")
 	centerLine.Position = UDim2.fromScale(0, 0.5)
@@ -905,7 +1072,7 @@ local function buildChallengeGui(): ScreenGui
 	legend.Size = UDim2.new(1, -16, 0, 16)
 	legend.BackgroundTransparency = 1
 	legend.Font = Enum.Font.ArimoBold
-	legend.Text = "CYAN = TARGET ZONE   |   YELLOW = YOUR WAVE (TURNS GREEN WHEN LOCKED)"
+	legend.Text = "CYAN = TARGET ZONE  |  YELLOW = YOUR WAVE (GREEN WHEN LOCKED)"
 	legend.TextColor3 = Config.Colors.BoneMuted
 	legend.TextSize = 12
 	legend.TextXAlignment = Enum.TextXAlignment.Right
@@ -915,8 +1082,7 @@ local function buildChallengeGui(): ScreenGui
 	table.clear(targetTolBars)
 	table.clear(targetWaveBars)
 	table.clear(playerWaveBars)
-	for i = 1, 28 do
-		-- Visible tolerance halo around target waveform
+	for _ = 1, 28 do
 		local tol = Instance.new("Frame")
 		tol.AnchorPoint = Vector2.new(0.5, 0.5)
 		tol.Size = UDim2.fromOffset(14, 24)
@@ -947,10 +1113,8 @@ local function buildChallengeGui(): ScreenGui
 		table.insert(playerWaveBars, pDot)
 	end
 
-	-- Live Match Meter + Freq/Phase Status Chips
 	local liveRow = Instance.new("Frame")
-	liveRow.Name = "TuneLiveFeedback"
-	liveRow.Position = UDim2.fromOffset(0, 98)
+	liveRow.Position = UDim2.fromOffset(0, 102)
 	liveRow.Size = UDim2.new(1, 0, 0, 28)
 	liveRow.BackgroundTransparency = 1
 	liveRow.ZIndex = 34
@@ -995,7 +1159,6 @@ local function buildChallengeGui(): ScreenGui
 	mLbl.Parent = meterBg
 
 	local fChip = Instance.new("TextLabel")
-	fChip.Name = "FreqStatusChip"
 	fChip.Position = UDim2.new(0.44, 0, 0, 2)
 	fChip.Size = UDim2.new(0.27, 0, 0, 24)
 	fChip.BackgroundColor3 = Config.Colors.InkPanel
@@ -1010,7 +1173,6 @@ local function buildChallengeGui(): ScreenGui
 	tuneFreqChip = fChip
 
 	local pChip = Instance.new("TextLabel")
-	pChip.Name = "PhaseStatusChip"
 	pChip.Position = UDim2.new(0.73, 0, 0, 2)
 	pChip.Size = UDim2.new(0.27, 0, 0, 24)
 	pChip.BackgroundColor3 = Config.Colors.InkPanel
@@ -1024,63 +1186,60 @@ local function buildChallengeGui(): ScreenGui
 	makeStroke(pChip, Config.Colors.BoneMuted, 1, 0.55)
 	tunePhaseChip = pChip
 
-	-- Freq Row
 	local fRow = Instance.new("Frame")
-	fRow.Position = UDim2.fromOffset(0, 134)
+	fRow.Position = UDim2.fromOffset(0, 138)
 	fRow.Size = UDim2.new(1, 0, 0, 44)
 	fRow.BackgroundTransparency = 1
 	fRow.ZIndex = 34
 	fRow.Parent = tb
 
 	local fLbl = Instance.new("TextLabel")
-	fLbl.Size = UDim2.new(0.47, 0, 1, 0)
+	fLbl.Size = UDim2.new(0.48, 0, 1, 0)
 	fLbl.BackgroundTransparency = 1
 	fLbl.Font = Enum.Font.SpecialElite
 	fLbl.Text = "FREQ [A/D]: 2.0 Hz"
 	fLbl.TextColor3 = Config.Colors.BoneWhite
-	fLbl.TextSize = 16
+	fLbl.TextSize = 15
 	fLbl.TextXAlignment = Enum.TextXAlignment.Left
 	fLbl.ZIndex = 35
 	fLbl.Parent = fRow
 	freqValLbl = fLbl
 
 	makeButton(fRow, "Btn_FreqDownBig", "-1.0", Config.Colors.InkPanel, Config.Colors.BoneWhite, UDim2.fromOffset(72, 42), UDim2.new(0.49, 0, 0, 1)).Activated:Connect(function() stepFreq(-1.0) end)
-	makeButton(fRow, "Btn_FreqDown", "-0.2 [A]", Config.Colors.InkPanel, Config.Colors.CyanZero, UDim2.fromOffset(78, 42), UDim2.new(0.61, 0, 0, 1)).Activated:Connect(function() stepFreq(-0.2) end)
-	makeButton(fRow, "Btn_FreqUp", "+0.2 [D]", Config.Colors.InkPanel, Config.Colors.CyanZero, UDim2.fromOffset(78, 42), UDim2.new(0.74, 0, 0, 1)).Activated:Connect(function() stepFreq(0.2) end)
+	makeButton(fRow, "Btn_FreqDown", "-0.2 [A]", Config.Colors.InkPanel, Config.Colors.CyanZero, UDim2.fromOffset(80, 42), UDim2.new(0.61, 0, 0, 1)).Activated:Connect(function() stepFreq(-0.2) end)
+	makeButton(fRow, "Btn_FreqUp", "+0.2 [D]", Config.Colors.InkPanel, Config.Colors.CyanZero, UDim2.fromOffset(80, 42), UDim2.new(0.74, 0, 0, 1)).Activated:Connect(function() stepFreq(0.2) end)
 	makeButton(fRow, "Btn_FreqUpBig", "+1.0", Config.Colors.InkPanel, Config.Colors.BoneWhite, UDim2.fromOffset(72, 42), UDim2.new(0.88, 0, 0, 1)).Activated:Connect(function() stepFreq(1.0) end)
 
-	-- Phase Row
 	local pRow = Instance.new("Frame")
-	pRow.Position = UDim2.fromOffset(0, 184)
+	pRow.Position = UDim2.fromOffset(0, 190)
 	pRow.Size = UDim2.new(1, 0, 0, 44)
 	pRow.BackgroundTransparency = 1
 	pRow.ZIndex = 34
 	pRow.Parent = tb
 
 	local pLbl = Instance.new("TextLabel")
-	pLbl.Size = UDim2.new(0.47, 0, 1, 0)
+	pLbl.Size = UDim2.new(0.48, 0, 1, 0)
 	pLbl.BackgroundTransparency = 1
 	pLbl.Font = Enum.Font.SpecialElite
 	pLbl.Text = "PHASE [W/S]: 60 deg"
 	pLbl.TextColor3 = Config.Colors.BoneWhite
-	pLbl.TextSize = 16
+	pLbl.TextSize = 15
 	pLbl.TextXAlignment = Enum.TextXAlignment.Left
 	pLbl.ZIndex = 35
 	pLbl.Parent = pRow
 	phaseValLbl = pLbl
 
 	makeButton(pRow, "Btn_PhaseDownBig", "-45", Config.Colors.InkPanel, Config.Colors.BoneWhite, UDim2.fromOffset(72, 42), UDim2.new(0.49, 0, 0, 1)).Activated:Connect(function() stepPhase(-45) end)
-	makeButton(pRow, "Btn_PhaseDown", "-10 [S]", Config.Colors.InkPanel, Config.Colors.CyanZero, UDim2.fromOffset(78, 42), UDim2.new(0.61, 0, 0, 1)).Activated:Connect(function() stepPhase(-10) end)
-	makeButton(pRow, "Btn_PhaseUp", "+10 [W]", Config.Colors.InkPanel, Config.Colors.CyanZero, UDim2.fromOffset(78, 42), UDim2.new(0.74, 0, 0, 1)).Activated:Connect(function() stepPhase(10) end)
+	makeButton(pRow, "Btn_PhaseDown", "-10 [S]", Config.Colors.InkPanel, Config.Colors.CyanZero, UDim2.fromOffset(80, 42), UDim2.new(0.61, 0, 0, 1)).Activated:Connect(function() stepPhase(-10) end)
+	makeButton(pRow, "Btn_PhaseUp", "+10 [W]", Config.Colors.InkPanel, Config.Colors.CyanZero, UDim2.fromOffset(80, 42), UDim2.new(0.74, 0, 0, 1)).Activated:Connect(function() stepPhase(10) end)
 	makeButton(pRow, "Btn_PhaseUpBig", "+45", Config.Colors.InkPanel, Config.Colors.BoneWhite, UDim2.fromOffset(72, 42), UDim2.new(0.88, 0, 0, 1)).Activated:Connect(function() stepPhase(45) end)
 
 	local tuneControlsHint = Instance.new("TextLabel")
-	tuneControlsHint.Name = "ControlsHint"
-	tuneControlsHint.Position = UDim2.fromOffset(0, 234)
-	tuneControlsHint.Size = UDim2.new(1, 0, 0, 32)
+	tuneControlsHint.Position = UDim2.fromOffset(0, 242)
+	tuneControlsHint.Size = UDim2.new(1, 0, 0, 34)
 	tuneControlsHint.BackgroundTransparency = 1
 	tuneControlsHint.Font = Enum.Font.Arimo
-	tuneControlsHint.Text = "CONTROLS: [A]/[D] or [-][+] Freq (hold SHIFT for big step) • [W]/[S] or [-][+] Phase • [SPACE] Lock when GREEN • Wrong lock = NOISE SPIKE!"
+	tuneControlsHint.Text = "CONTROLS: [A]/[D] Freq (SHIFT = big step) | [W]/[S] Phase | [SPACE] Lock Band | Locked bands save if you abort!"
 	tuneControlsHint.TextColor3 = Config.Colors.BoneMuted
 	tuneControlsHint.TextSize = 13
 	tuneControlsHint.TextWrapped = true
@@ -1088,11 +1247,79 @@ local function buildChallengeGui(): ScreenGui
 	tuneControlsHint.ZIndex = 34
 	tuneControlsHint.Parent = tb
 
-	local lockBtn = makeButton(tb, "Btn_LockFrequency", "LOCK FREQUENCY [SPACE]", Config.Colors.BoneWhite, Config.Colors.InkDark, UDim2.new(1, 0, 0, 48), UDim2.new(0, 0, 1, -48))
+	local lockBtn = makeButton(tb, "Btn_LockFrequency", "LOCK BAND [SPACE]", Config.Colors.BoneWhite, Config.Colors.InkDark, UDim2.new(1, 0, 0, 48), UDim2.new(0, 0, 1, -48))
 	lockBtn.Activated:Connect(submitActiveChallenge)
 	tuneLockBtn = lockBtn
 
-	-- === BODY 2A: ACT 2 PATTERN PANEL A READOUT ===
+	-- === BODY 2F: ACT 2 PANEL A MIMIC FILTER ===
+	local fltB = Instance.new("Frame")
+	fltB.Name = "Act2FilterBody"
+	fltB.Position = UDim2.fromOffset(0, 168)
+	fltB.Size = UDim2.new(1, 0, 1, -168)
+	fltB.BackgroundTransparency = 1
+	fltB.Visible = false
+	fltB.ZIndex = 33
+	fltB.Parent = card
+	filterBody = fltB
+
+	table.clear(filterChannels)
+	for chIdx = 1, 2 do
+		local chCard = Instance.new("Frame")
+		chCard.Name = "ChannelCard_" .. tostring(chIdx)
+		chCard.Position = UDim2.fromOffset(0, (chIdx - 1) * 168)
+		chCard.Size = UDim2.new(1, 0, 0, 156)
+		chCard.BackgroundColor3 = Color3.fromRGB(13, 17, 22)
+		chCard.BorderSizePixel = 0
+		chCard.ZIndex = 34
+		chCard.Parent = fltB
+		makeStroke(chCard, Config.Colors.CyanZero, 1.4, 0.45)
+
+		local telLbl = Instance.new("TextLabel")
+		telLbl.Position = UDim2.fromOffset(12, 8)
+		telLbl.Size = UDim2.new(1, -24, 0, 24)
+		telLbl.BackgroundTransparency = 1
+		telLbl.Font = Enum.Font.SpecialElite
+		telLbl.Text = "CHANNEL " .. tostring(chIdx)
+		telLbl.TextColor3 = Config.Colors.CyanZero
+		telLbl.TextSize = 15
+		telLbl.TextXAlignment = Enum.TextXAlignment.Left
+		telLbl.ZIndex = 35
+		telLbl.Parent = chCard
+
+		local row = Instance.new("Frame")
+		row.Position = UDim2.fromOffset(12, 38)
+		row.Size = UDim2.new(1, -24, 0, 56)
+		row.BackgroundTransparency = 1
+		row.ZIndex = 35
+		row.Parent = chCard
+		local lay = Instance.new("UIListLayout")
+		lay.FillDirection = Enum.FillDirection.Horizontal
+		lay.SortOrder = Enum.SortOrder.LayoutOrder
+		lay.Padding = UDim.new(0, 6)
+		lay.Parent = row
+
+		local selBtn = makeButton(
+			chCard,
+			"Btn_SelectCh_" .. tostring(chIdx),
+			string.format("VERIFY & CACHE CHANNEL %d [%d]", chIdx, chIdx),
+			Config.Colors.InkPanel,
+			Config.Colors.BoneWhite,
+			UDim2.new(1, -24, 0, 42),
+			UDim2.fromOffset(12, 104)
+		)
+		selBtn.TextSize = 17
+		selBtn.Activated:Connect(function()
+			submitChannelChoice(chIdx)
+		end)
+
+		table.insert(filterChannels, {
+			telemetryLbl = telLbl,
+			chipsRow = row,
+			selectBtn = selBtn,
+		})
+	end
+
+	-- === BODY 2A: ACT 2 VERIFIED PATTERN PANEL A READOUT ===
 	local patB = Instance.new("Frame")
 	patB.Name = "Act2PatternBody"
 	patB.Position = UDim2.fromOffset(0, 168)
@@ -1110,65 +1337,15 @@ local function buildChallengeGui(): ScreenGui
 	patChipsRow.BackgroundTransparency = 1
 	patChipsRow.ZIndex = 34
 	patChipsRow.Parent = patB
+	patternChipsContainer = patChipsRow
 
 	local patChipsLayout = Instance.new("UIListLayout")
 	patChipsLayout.FillDirection = Enum.FillDirection.Horizontal
 	patChipsLayout.SortOrder = Enum.SortOrder.LayoutOrder
-	patChipsLayout.Padding = UDim.new(0, 12)
+	patChipsLayout.Padding = UDim.new(0, 8)
 	patChipsLayout.Parent = patChipsRow
 
-	table.clear(patternChipRefs)
-	for i = 1, 4 do
-		local chip = Instance.new("Frame")
-		chip.Name = "PatternChip_" .. tostring(i)
-		chip.LayoutOrder = i
-		chip.Size = UDim2.new(0.25, -9, 1, 0)
-		chip.BackgroundColor3 = UiTheme.DarkTint(UiTheme.Palette.Teal, 0.25)
-		chip.BorderSizePixel = 0
-		chip.ZIndex = 35
-		chip.Parent = patChipsRow
-
-		local corner = Instance.new("UICorner")
-		corner.CornerRadius = UDim.new(0, 6)
-		corner.Parent = chip
-
-		local st = makeStroke(chip, UiTheme.Palette.TealBright, 2.0, 0.08)
-
-		local numLbl = Instance.new("TextLabel")
-		numLbl.Name = "StepNum"
-		numLbl.Position = UDim2.fromOffset(8, 6)
-		numLbl.Size = UDim2.new(1, -16, 0, 22)
-		numLbl.BackgroundTransparency = 1
-		numLbl.Font = Enum.Font.ArimoBold
-		numLbl.Text = "TONE " .. tostring(i)
-		numLbl.TextColor3 = UiTheme.Palette.BoneMuted
-		numLbl.TextTransparency = 0.1
-		numLbl.TextSize = 14
-		numLbl.TextXAlignment = Enum.TextXAlignment.Left
-		numLbl.ZIndex = 36
-		numLbl.Parent = chip
-
-		local toneLbl = Instance.new("TextLabel")
-		toneLbl.Name = "ToneName"
-		toneLbl.Position = UDim2.fromOffset(4, 30)
-		toneLbl.Size = UDim2.new(1, -8, 1, -36)
-		toneLbl.BackgroundTransparency = 1
-		toneLbl.Font = Enum.Font.Oswald
-		toneLbl.Text = "LOW"
-		toneLbl.TextColor3 = UiTheme.Palette.Bone
-		toneLbl.TextSize = 34
-		toneLbl.ZIndex = 36
-		toneLbl.Parent = chip
-
-		table.insert(patternChipRefs, {
-			frame = chip,
-			stroke = st,
-			numLbl = numLbl,
-			toneLbl = toneLbl,
-		})
-	end
-
-	local replayBtn = makeButton(patB, "Btn_ReplayTones", "REPLAY 4 TONES", Config.Colors.InkPanel, Config.Colors.CyanZero, UDim2.new(1, 0, 0, 44), UDim2.fromOffset(0, 122))
+	local replayBtn = makeButton(patB, "Btn_ReplayTones", "REPLAY TONES", Config.Colors.InkPanel, Config.Colors.CyanZero, UDim2.new(1, 0, 0, 44), UDim2.fromOffset(0, 122))
 	replayBtn.TextSize = 18
 	replayBtn.Activated:Connect(function()
 		if cachedPattern and #cachedPattern.tones > 0 and playToneSequence then
@@ -1178,7 +1355,7 @@ local function buildChallengeGui(): ScreenGui
 
 	local guideBox = Instance.new("Frame")
 	guideBox.Position = UDim2.fromOffset(0, 174)
-	guideBox.Size = UDim2.new(1, 0, 0, 86)
+	guideBox.Size = UDim2.new(1, 0, 0, 96)
 	guideBox.BackgroundColor3 = Color3.fromRGB(14, 18, 22)
 	guideBox.BorderSizePixel = 0
 	guideBox.ZIndex = 34
@@ -1186,7 +1363,6 @@ local function buildChallengeGui(): ScreenGui
 	makeStroke(guideBox, Config.Colors.BoneMuted, 1, 0.5)
 
 	local pGuide = Instance.new("TextLabel")
-	pGuide.Name = "PatternGuideText"
 	pGuide.Position = UDim2.fromOffset(14, 8)
 	pGuide.Size = UDim2.new(1, -28, 1, -16)
 	pGuide.BackgroundTransparency = 1
@@ -1201,7 +1377,7 @@ local function buildChallengeGui(): ScreenGui
 	pGuide.Parent = guideBox
 	patternGuideText = pGuide
 
-	local gotItBtn = makeButton(patB, "Btn_ClosePattern", "GOT IT — GO TO CONSOLE B [SPACE]", Config.Colors.BoneWhite, Config.Colors.InkDark, UDim2.new(1, 0, 0, 48), UDim2.new(0, 0, 1, -48))
+	local gotItBtn = makeButton(patB, "Btn_ClosePattern", "GOT IT - GO TO CONSOLE B [SPACE]", Config.Colors.BoneWhite, Config.Colors.InkDark, UDim2.new(1, 0, 0, 48), UDim2.new(0, 0, 1, -48))
 	gotItBtn.Activated:Connect(function()
 		AudioController.PlayUiClick(1.0)
 		ChallengeController.Close(false)
@@ -1219,7 +1395,6 @@ local function buildChallengeGui(): ScreenGui
 	routeBody = rtB
 
 	local cacheBar = Instance.new("Frame")
-	cacheBar.Name = "CacheReminderBar"
 	cacheBar.Position = UDim2.fromOffset(0, 0)
 	cacheBar.Size = UDim2.new(1, 0, 0, 34)
 	cacheBar.BackgroundColor3 = Color3.fromRGB(13, 18, 22)
@@ -1229,24 +1404,22 @@ local function buildChallengeGui(): ScreenGui
 	makeStroke(cacheBar, Config.Colors.CyanZero, 1, 0.55)
 
 	local cacheLbl = Instance.new("TextLabel")
-	cacheLbl.Name = "CacheLabel"
 	cacheLbl.Position = UDim2.fromOffset(10, 0)
-	cacheLbl.Size = UDim2.new(0.42, 0, 1, 0)
+	cacheLbl.Size = UDim2.new(0.36, 0, 1, 0)
 	cacheLbl.BackgroundTransparency = 1
 	cacheLbl.Font = Enum.Font.Oswald
-	cacheLbl.Text = "ROUTING CODE:"
+	cacheLbl.Text = "CODE:"
 	cacheLbl.TextColor3 = Config.Colors.CyanZero
-	cacheLbl.TextSize = 16
+	cacheLbl.TextSize = 15
 	cacheLbl.TextXAlignment = Enum.TextXAlignment.Left
 	cacheLbl.ZIndex = 35
 	cacheLbl.Parent = cacheBar
 	routeCacheHintLbl = cacheLbl
 
 	local remRow = Instance.new("Frame")
-	remRow.Name = "CacheChipsRow"
 	remRow.AnchorPoint = Vector2.new(1, 0.5)
-	remRow.Position = UDim2.new(1, -10, 0.5, 0)
-	remRow.Size = UDim2.new(0, 300, 0, 28)
+	remRow.Position = UDim2.new(1, -8, 0.5, 0)
+	remRow.Size = UDim2.new(0, 400, 0, 26)
 	remRow.BackgroundTransparency = 1
 	remRow.ZIndex = 35
 	remRow.Parent = cacheBar
@@ -1263,73 +1436,23 @@ local function buildChallengeGui(): ScreenGui
 	local slotsRow = Instance.new("Frame")
 	slotsRow.Name = "EnteredChipsRow"
 	slotsRow.Position = UDim2.fromOffset(0, 42)
-	slotsRow.Size = UDim2.new(1, 0, 0, 72)
+	slotsRow.Size = UDim2.new(1, 0, 0, 74)
 	slotsRow.BackgroundTransparency = 1
 	slotsRow.ZIndex = 34
 	slotsRow.Parent = rtB
+	routeSlotsContainer = slotsRow
 	local sLayout = Instance.new("UIListLayout")
 	sLayout.FillDirection = Enum.FillDirection.Horizontal
 	sLayout.SortOrder = Enum.SortOrder.LayoutOrder
-	sLayout.Padding = UDim.new(0, 12)
+	sLayout.Padding = UDim.new(0, 8)
 	sLayout.Parent = slotsRow
 
-	table.clear(routeSlotChips)
-	for i = 1, 4 do
-		local sl = Instance.new("Frame")
-		sl.Name = "Slot_" .. tostring(i)
-		sl.LayoutOrder = i
-		sl.Size = UDim2.new(0.25, -9, 1, 0)
-		sl.BackgroundColor3 = Config.Colors.InkPanel
-		sl.BorderSizePixel = 0
-		sl.ZIndex = 35
-		sl.Parent = slotsRow
-
-		local corner = Instance.new("UICorner")
-		corner.CornerRadius = UDim.new(0, 6)
-		corner.Parent = sl
-
-		local st = makeStroke(sl, Config.Colors.BoneMuted, 1.5, 0.45)
-
-		local numLbl = Instance.new("TextLabel")
-		numLbl.Name = "SlotNum"
-		numLbl.Position = UDim2.fromOffset(8, 4)
-		numLbl.Size = UDim2.new(1, -16, 0, 18)
-		numLbl.BackgroundTransparency = 1
-		numLbl.Font = Enum.Font.ArimoBold
-		numLbl.Text = tostring(i)
-		numLbl.TextColor3 = Config.Colors.BoneMuted
-		numLbl.TextSize = 13
-		numLbl.TextXAlignment = Enum.TextXAlignment.Left
-		numLbl.ZIndex = 36
-		numLbl.Parent = sl
-
-		local toneLbl = Instance.new("TextLabel")
-		toneLbl.Name = "SlotTone"
-		toneLbl.Position = UDim2.fromOffset(4, 22)
-		toneLbl.Size = UDim2.new(1, -8, 1, -26)
-		toneLbl.BackgroundTransparency = 1
-		toneLbl.Font = Enum.Font.Oswald
-		toneLbl.Text = "---"
-		toneLbl.TextColor3 = Config.Colors.BoneMuted
-		toneLbl.TextSize = 26
-		toneLbl.ZIndex = 36
-		toneLbl.Parent = sl
-
-		table.insert(routeSlotChips, {
-			frame = sl,
-			stroke = st,
-			numLbl = numLbl,
-			toneLbl = toneLbl,
-		})
-	end
-
 	local rtLive = Instance.new("TextLabel")
-	rtLive.Name = "RouteLiveFeedback"
-	rtLive.Position = UDim2.fromOffset(0, 120)
+	rtLive.Position = UDim2.fromOffset(0, 122)
 	rtLive.Size = UDim2.new(1, 0, 0, 22)
 	rtLive.BackgroundTransparency = 1
 	rtLive.Font = Enum.Font.ArimoBold
-	rtLive.Text = "ENTERED: 0 / 4 TONES — SELECT TONE #1"
+	rtLive.Text = "ENTERED: 0 / 5 TONES"
 	rtLive.TextColor3 = Config.Colors.BoneWhite
 	rtLive.TextSize = 15
 	rtLive.TextXAlignment = Enum.TextXAlignment.Left
@@ -1338,8 +1461,7 @@ local function buildChallengeGui(): ScreenGui
 	routeLiveFeedbackLbl = rtLive
 
 	local toneRow = Instance.new("Frame")
-	toneRow.Name = "ToneButtonsRow"
-	toneRow.Position = UDim2.fromOffset(0, 148)
+	toneRow.Position = UDim2.fromOffset(0, 150)
 	toneRow.Size = UDim2.new(1, 0, 0, 64)
 	toneRow.BackgroundTransparency = 1
 	toneRow.ZIndex = 34
@@ -1365,7 +1487,7 @@ local function buildChallengeGui(): ScreenGui
 			strokeThickness = 2.0,
 		})
 		tbBtn.Activated:Connect(function()
-			if #enteredSeq >= Config.RoutePatternLength then return end
+			if #enteredSeq >= activePatternLen then return end
 			playSingleTone(tone)
 			table.insert(enteredSeq, tone)
 			refreshRouteSlots()
@@ -1373,12 +1495,11 @@ local function buildChallengeGui(): ScreenGui
 	end
 
 	local routeControlsHint = Instance.new("TextLabel")
-	routeControlsHint.Name = "RouteControlsHint"
-	routeControlsHint.Position = UDim2.fromOffset(0, 218)
-	routeControlsHint.Size = UDim2.new(1, 0, 0, 40)
+	routeControlsHint.Position = UDim2.fromOffset(0, 222)
+	routeControlsHint.Size = UDim2.new(1, 0, 0, 42)
 	routeControlsHint.BackgroundTransparency = 1
 	routeControlsHint.Font = Enum.Font.Arimo
-	routeControlsHint.Text = "CONTROLS: Click colours or press [1] LOW • [2] MID • [3] HIGH • [4] ZERO  |  [X] Clear  |  [SPACE] Transmit"
+	routeControlsHint.Text = "CONTROLS: [1] LOW | [2] MID | [3] HIGH | [4] ZERO  |  [X] Clear  |  [SPACE] Transmit"
 	routeControlsHint.TextColor3 = Config.Colors.BoneMuted
 	routeControlsHint.TextSize = 14
 	routeControlsHint.TextWrapped = true
@@ -1399,7 +1520,103 @@ local function buildChallengeGui(): ScreenGui
 	transmitBtn.Activated:Connect(submitActiveChallenge)
 	routeTransmitBtn = transmitBtn
 
-	-- === BODY 3: ACT 3 SWEEPING PHASE ALIGNMENT ===
+	-- === BODY 2H: ACT 2 CONSOLE B MIMIC HANDSHAKE FILTER ===
+	local hsB = Instance.new("Frame")
+	hsB.Name = "Act2HandshakeBody"
+	hsB.Position = UDim2.fromOffset(0, 168)
+	hsB.Size = UDim2.new(1, 0, 1, -168)
+	hsB.BackgroundTransparency = 1
+	hsB.Visible = false
+	hsB.ZIndex = 33
+	hsB.Parent = card
+	handshakeBody = hsB
+
+	local hsCount = Instance.new("TextLabel")
+	hsCount.Position = UDim2.fromOffset(0, 4)
+	hsCount.Size = UDim2.new(1, 0, 0, 28)
+	hsCount.BackgroundTransparency = 1
+	hsCount.Font = Enum.Font.Oswald
+	hsCount.Text = "HANDSHAKE PULSE 1 / 3"
+	hsCount.TextColor3 = Config.Colors.CyanZero
+	hsCount.TextSize = 22
+	hsCount.TextXAlignment = Enum.TextXAlignment.Center
+	hsCount.ZIndex = 35
+	hsCount.Parent = hsB
+	hsCounterLbl = hsCount
+
+	local hsCard = Instance.new("Frame")
+	hsCard.Position = UDim2.fromOffset(0, 40)
+	hsCard.Size = UDim2.new(1, 0, 0, 184)
+	hsCard.BackgroundColor3 = Color3.fromRGB(10, 14, 18)
+	hsCard.BorderSizePixel = 0
+	hsCard.ZIndex = 34
+	hsCard.Parent = hsB
+	makeStroke(hsCard, Config.Colors.CyanZero, 1.5, 0.35)
+
+	local hTone = Instance.new("TextLabel")
+	hTone.AnchorPoint = Vector2.new(0.5, 0)
+	hTone.Position = UDim2.new(0.5, 0, 0, 16)
+	hTone.Size = UDim2.fromOffset(180, 48)
+	hTone.BackgroundColor3 = Color3.fromRGB(20, 28, 34)
+	hTone.BorderSizePixel = 0
+	hTone.Font = Enum.Font.Oswald
+	hTone.Text = "CARRIER: MID"
+	hTone.TextColor3 = Config.Colors.CyanZero
+	hTone.TextSize = 26
+	hTone.ZIndex = 35
+	hTone.Parent = hsCard
+	hsToneBadge = hTone
+
+	local hHz = Instance.new("TextLabel")
+	hHz.Position = UDim2.fromOffset(12, 74)
+	hHz.Size = UDim2.new(1, -24, 0, 44)
+	hHz.BackgroundTransparency = 1
+	hHz.Font = Enum.Font.Oswald
+	hHz.Text = "+4.2 Hz"
+	hHz.TextColor3 = Config.Colors.BoneWhite
+	hHz.TextSize = 36
+	hHz.ZIndex = 35
+	hHz.Parent = hsCard
+	hsHzLbl = hHz
+
+	local hTel = Instance.new("TextLabel")
+	hTel.Position = UDim2.fromOffset(12, 126)
+	hTel.Size = UDim2.new(1, -24, 0, 42)
+	hTel.BackgroundTransparency = 1
+	hTel.Font = Enum.Font.SpecialElite
+	hTel.Text = "PHASE: 0 deg SYNC | CARRIER VALID"
+	hTel.TextColor3 = Config.Colors.BoneMuted
+	hTel.TextSize = 18
+	hTel.TextWrapped = true
+	hTel.ZIndex = 35
+	hTel.Parent = hsCard
+	hsTelemetryLbl = hTel
+
+	local hsGuide = Instance.new("TextLabel")
+	hsGuide.Position = UDim2.fromOffset(0, 232)
+	hsGuide.Size = UDim2.new(1, 0, 0, 32)
+	hsGuide.BackgroundTransparency = 1
+	hsGuide.Font = Enum.Font.Arimo
+	hsGuide.Text = "RULE: ACCEPT positive (+) SYNC carriers. REJECT negative (-), 0.0 Hz, or 180 deg ECHO Mimic spoofs!"
+	hsGuide.TextColor3 = Config.Colors.WarnAmber
+	hsGuide.TextSize = 14
+	hsGuide.TextWrapped = true
+	hsGuide.ZIndex = 34
+	hsGuide.Parent = hsB
+
+	local acceptBtn = makeButton(hsB, "Btn_HsAccept", "[1] ACCEPT GENUINE", GREEN_LOCKED, GREEN_LOCKED, UDim2.new(0.49, 0, 0, 56), UDim2.new(0, 0, 1, -56))
+	acceptBtn.TextSize = 21
+	acceptBtn.Activated:Connect(function()
+		submitHandshakeDecision("Accept")
+	end)
+
+	local rejectBtn = makeButton(hsB, "Btn_HsReject", "[2] REJECT MIMIC", Config.Colors.DangerRed, Config.Colors.DangerRed, UDim2.new(0.49, 0, 0, 56), UDim2.new(0.51, 0, 1, -56))
+	rejectBtn.TextSize = 21
+	rejectBtn.Activated:Connect(function()
+		submitHandshakeDecision("Reject")
+	end)
+
+	-- === BODY 3: ACT 3 MULTI-HIT PHASE ALIGNMENT ===
 	local phB = Instance.new("Frame")
 	phB.Name = "Act3PhaseBody"
 	phB.Position = UDim2.fromOffset(0, 168)
@@ -1411,7 +1628,6 @@ local function buildChallengeGui(): ScreenGui
 	phaseBody = phB
 
 	local phLive = Instance.new("TextLabel")
-	phLive.Name = "PhaseLiveLabel"
 	phLive.Position = UDim2.fromOffset(0, 4)
 	phLive.Size = UDim2.new(1, 0, 0, 26)
 	phLive.BackgroundTransparency = 1
@@ -1425,9 +1641,8 @@ local function buildChallengeGui(): ScreenGui
 	phaseLiveLbl = phLive
 
 	local track = Instance.new("Frame")
-	track.Name = "PhaseTrack"
 	track.Position = UDim2.fromOffset(0, 38)
-	track.Size = UDim2.new(1, 0, 0, 86)
+	track.Size = UDim2.new(1, 0, 0, 88)
 	track.BackgroundColor3 = Color3.fromRGB(8, 11, 14)
 	track.BorderSizePixel = 0
 	track.ZIndex = 34
@@ -1435,7 +1650,6 @@ local function buildChallengeGui(): ScreenGui
 	makeStroke(track, Config.Colors.BoneMuted, 1.5, 0.3)
 
 	local band = Instance.new("Frame")
-	band.Name = "TargetBand"
 	band.AnchorPoint = Vector2.new(0.5, 0)
 	band.Position = UDim2.fromScale(0.5, 0)
 	band.Size = UDim2.fromScale(0.36, 1)
@@ -1459,7 +1673,6 @@ local function buildChallengeGui(): ScreenGui
 	bandLbl.Parent = band
 
 	local needle = Instance.new("Frame")
-	needle.Name = "Needle"
 	needle.AnchorPoint = Vector2.new(0.5, 0.5)
 	needle.Position = UDim2.fromScale(0.5, 0.5)
 	needle.Size = UDim2.new(0, 8, 1, 14)
@@ -1470,8 +1683,8 @@ local function buildChallengeGui(): ScreenGui
 	phaseNeedle = needle
 
 	local phGuideBox = Instance.new("Frame")
-	phGuideBox.Position = UDim2.fromOffset(0, 140)
-	phGuideBox.Size = UDim2.new(1, 0, 0, 114)
+	phGuideBox.Position = UDim2.fromOffset(0, 142)
+	phGuideBox.Size = UDim2.new(1, 0, 0, 120)
 	phGuideBox.BackgroundColor3 = Color3.fromRGB(14, 18, 22)
 	phGuideBox.BorderSizePixel = 0
 	phGuideBox.ZIndex = 34
@@ -1479,7 +1692,6 @@ local function buildChallengeGui(): ScreenGui
 	makeStroke(phGuideBox, Config.Colors.BoneMuted, 1, 0.5)
 
 	local phGuide = Instance.new("TextLabel")
-	phGuide.Name = "PhaseGuideText"
 	phGuide.Position = UDim2.fromOffset(14, 10)
 	phGuide.Size = UDim2.new(1, -28, 1, -20)
 	phGuide.BackgroundTransparency = 1
@@ -1494,7 +1706,7 @@ local function buildChallengeGui(): ScreenGui
 	phGuide.Parent = phGuideBox
 	phaseGuideText = phGuide
 
-	local alignBtn = makeButton(phB, "Btn_AlignPhase", "LOCK PHASE ALIGNMENT [SPACE]", Config.Colors.BoneWhite, Config.Colors.InkDark, UDim2.new(1, 0, 0, 50), UDim2.new(0, 0, 1, -50))
+	local alignBtn = makeButton(phB, "Btn_AlignPhase", "LOCK ALIGNMENT [SPACE]", Config.Colors.BoneWhite, Config.Colors.InkDark, UDim2.new(1, 0, 0, 50), UDim2.new(0, 0, 1, -50))
 	alignBtn.Activated:Connect(submitActiveChallenge)
 	phaseAlignBtn = alignBtn
 
@@ -1526,7 +1738,6 @@ local function buildChallengeGui(): ScreenGui
 	tutPad.Parent = tutOv
 
 	local tIcon = Instance.new("ImageLabel")
-	tIcon.Name = "TutorialIcon"
 	tIcon.Size = UDim2.fromOffset(44, 44)
 	tIcon.Position = UDim2.fromOffset(0, 0)
 	tIcon.BackgroundTransparency = 1
@@ -1538,28 +1749,26 @@ local function buildChallengeGui(): ScreenGui
 	tutIconImg = tIcon
 
 	local tTitle = Instance.new("TextLabel")
-	tTitle.Name = "TutorialTitle"
 	tTitle.Position = UDim2.fromOffset(56, 2)
 	tTitle.Size = UDim2.new(1, -56, 0, 40)
 	tTitle.BackgroundTransparency = 1
 	tTitle.Font = Enum.Font.Oswald
 	tTitle.Text = "HOW TO PLAY"
 	tTitle.TextColor3 = Config.Colors.CyanZero
-	tTitle.TextSize = 26
+	tTitle.TextSize = 25
 	tTitle.TextXAlignment = Enum.TextXAlignment.Left
 	tTitle.ZIndex = 52
 	tTitle.Parent = tutOv
 	tutTitleLbl = tTitle
 
 	local tBody = Instance.new("TextLabel")
-	tBody.Name = "TutorialBody"
 	tBody.Position = UDim2.fromOffset(0, 62)
 	tBody.Size = UDim2.new(1, 0, 1, -134)
 	tBody.BackgroundTransparency = 1
 	tBody.Font = Enum.Font.Arimo
 	tBody.Text = ""
 	tBody.TextColor3 = Config.Colors.BoneWhite
-	tBody.TextSize = 18
+	tBody.TextSize = 17
 	tBody.TextWrapped = true
 	tBody.TextXAlignment = Enum.TextXAlignment.Left
 	tBody.TextYAlignment = Enum.TextYAlignment.Top
@@ -1568,7 +1777,7 @@ local function buildChallengeGui(): ScreenGui
 	tBody.Parent = tutOv
 	tutBodyLbl = tBody
 
-	local tutBtn = makeButton(tutOv, "Btn_DismissTutorial", "GOT IT — START [SPACE]", Config.Colors.CyanZero, Config.Colors.InkDark, UDim2.new(1, 0, 0, 50), UDim2.new(0, 0, 1, -50))
+	local tutBtn = makeButton(tutOv, "Btn_DismissTutorial", "GOT IT - START [SPACE]", Config.Colors.CyanZero, Config.Colors.InkDark, UDim2.new(1, 0, 0, 50), UDim2.new(0, 0, 1, -50))
 	tutBtn.ZIndex = 53
 	tutBtn.Activated:Connect(function()
 		AudioController.PlayUiClick(1.1)
@@ -1578,19 +1787,93 @@ local function buildChallengeGui(): ScreenGui
 	return sg
 end
 
-local function showBody(kind: "Act1Tune" | "Act2Pattern" | "Act2Route" | "Act3Phase")
+local function showBody(kind: ChallengeKind)
 	if tuneBody then tuneBody.Visible = (kind == "Act1Tune") end
+	if filterBody then filterBody.Visible = (kind == "Act2Filter") end
 	if patternBody then patternBody.Visible = (kind == "Act2Pattern") end
 	if routeBody then routeBody.Visible = (kind == "Act2Route") end
+	if handshakeBody then handshakeBody.Visible = (kind == "Act2Handshake") end
 	if phaseBody then phaseBody.Visible = (kind == "Act3Phase") end
 	if challengeGui then challengeGui.Enabled = true end
+	local wasOpen = isOpen
 	isOpen = true
 	activeKind = kind
-	CursorController.ClearManualFreeCursor()
-	CursorController.PushUnlock("Minigame")
+	if not wasOpen then
+		CursorController.ClearManualFreeCursor()
+		CursorController.PushUnlock("Minigame")
+		if onStateChangeCb then onStateChangeCb(true) end
+	end
 	showTutorialForKind(kind, false)
-	if onStateChangeCb then onStateChangeCb(true) end
 	startAnimLoop()
+end
+
+local function populateFilterChannels(channels: { any })
+	for chIdx = 1, 2 do
+		local ref = filterChannels[chIdx]
+		local data = channels[chIdx]
+		if ref and typeof(data) == "table" then
+			local tel = tostring(data.telemetry or "")
+			local isSuspicious = string.find(tel, "%-") ~= nil or string.find(tel, "ECHO") ~= nil or string.find(tel, "DUPLICATE") ~= nil or string.find(tel, "MISMATCH") ~= nil or string.find(tel, "NULL") ~= nil
+			ref.telemetryLbl.Text = string.format("CHANNEL %d  |  %s", chIdx, tel)
+			ref.telemetryLbl.TextColor3 = if isSuspicious then Config.Colors.WarnAmber else Config.Colors.CyanZero
+
+			for _, c in ipairs(ref.chipsRow:GetChildren()) do
+				if c:IsA("GuiObject") then c:Destroy() end
+			end
+			local tones = if typeof(data.tones) == "table" then data.tones :: { string } else {}
+			local n = math.max(1, #tones)
+			local frac = 1 / n
+			for i, tone in ipairs(tones) do
+				local col = getToneColor(tone)
+				local chip = Instance.new("TextLabel")
+				chip.LayoutOrder = i
+				chip.Size = UDim2.new(frac, -5, 1, 0)
+				chip.BackgroundColor3 = UiTheme.DarkTint(col, 0.25)
+				chip.BorderSizePixel = 0
+				chip.Font = Enum.Font.Oswald
+				chip.Text = string.format("%d: %s", i, tone)
+				chip.TextColor3 = col
+				chip.TextSize = if n >= 6 then 18 else 21
+				chip.ZIndex = 36
+				chip.Parent = ref.chipsRow
+				makeStroke(chip, col, 1.5, 0.15)
+				local cr = Instance.new("UICorner")
+				cr.CornerRadius = UDim.new(0, 4)
+				cr.Parent = chip
+			end
+		end
+	end
+end
+
+local function applyAct1BandPayload(payload: any)
+	tuneBandIndex = tonumber(payload.bandIndex) or 1
+	tuneBandsTotal = tonumber(payload.bandsTotal) or Config.DampenerBandsPerStation
+	tuneBandName = tostring(payload.bandName or ("BAND " .. tostring(tuneBandIndex)))
+	targetFreq = tonumber(payload.targetFreq) or 5.0
+	targetPhase = tonumber(payload.targetPhase) or 180
+	tuneTolFreq = tonumber(payload.tolFreq) or Config.TuneFreqTol
+	tuneTolPhase = tonumber(payload.tolPhase) or Config.TunePhaseTol
+	tuneDriftFreqAmp = tonumber(payload.driftFreqAmp) or 0
+	tuneDriftPhaseAmp = tonumber(payload.driftPhaseAmp) or 0
+	tuneDriftRate = tonumber(payload.driftRate) or 0
+	activeWindowSec = tonumber(payload.windowSec) or 26
+	local now = os.clock()
+	tuneBandStartedAt = now
+	activeExpiresAt = now + activeWindowSec
+	expiryHandledFor = 0
+	playerFreq = if targetFreq > 5.0 then 2.2 else 7.4
+	playerPhase = (targetPhase + 115) % 360
+	local driftNote = if tuneDriftFreqAmp > 0 then " [DRIFTING]" else ""
+	if headerTitle then
+		headerTitle.Text = string.format("ACT I // BAND %d/%d: %s%s", tuneBandIndex, tuneBandsTotal, tuneBandName, driftNote)
+	end
+end
+
+local function updatePhaseZoneVisuals()
+	if phaseZoneBand then
+		phaseZoneBand.Position = UDim2.fromScale(phaseZoneCenter / 100, 0)
+		phaseZoneBand.Size = UDim2.fromScale(math.clamp((phaseZoneTol * 2) / 100, 0.08, 0.6), 1)
+	end
 end
 
 local function handleServerMessage(payload: any)
@@ -1615,83 +1898,89 @@ local function handleServerMessage(payload: any)
 		activeAttemptId = tonumber(payload.attemptId) or 0
 		activeStationId = tostring(payload.stationId or "")
 		activeIsSolo = payload.isSolo == true
-		targetFreq = tonumber(payload.targetFreq) or 5.0
-		targetPhase = tonumber(payload.targetPhase) or 180
-		activeWindowSec = tonumber(payload.windowSec) or 22
-		activeExpiresAt = os.clock() + activeWindowSec
-		-- Start player dial intentionally offset from target
-		playerFreq = if targetFreq > 5.0 then 2.2 else 7.4
-		playerPhase = (targetPhase + 115) % 360
-		if headerTitle then headerTitle.Text = "ACT I // DAMPENER FREQUENCY TUNING" end
-		setGoalHeader("GOAL: Overlap the YELLOW wave onto the CYAN target (match FREQ & PHASE), then LOCK.")
-		setStatus("Align FREQ [A/D] & PHASE [W/S] until GREEN, then press [SPACE] or LOCK.", Config.Colors.BoneWhite)
+		applyAct1BandPayload(payload)
+		setGoalHeader("GOAL: Match FREQ & PHASE across all 3 bands. Track the cyan wave if it drifts!")
+		setStatus("Align FREQ [A/D] & PHASE [W/S] until GREEN, then press [SPACE] to lock band.", Config.Colors.BoneWhite)
 		showBody("Act1Tune")
+	elseif kind == "Act1TuneBandAdvance" then
+		AudioController.PlayUiClick(1.25)
+		applyAct1BandPayload(payload)
+		setStatus(tostring(payload.message or "BAND LOCKED! NEXT BAND..."), GREEN_LOCKED)
 	elseif kind == "Act1TuneResult" then
 		local ok = payload.ok == true
 		local msg = tostring(payload.message or "")
 		setStatus(msg, if ok then GREEN_LOCKED else Config.Colors.DangerRed)
 		if ok then
+			local doneAid = activeAttemptId
 			task.delay(0.65, function()
-				if activeKind == "Act1Tune" then
+				if activeKind == "Act1Tune" and activeAttemptId == doneAid then
 					ChallengeController.Close(false)
 				end
 			end)
 		end
+	elseif kind == "Act2PatternIntercept" then
+		activeAttemptId = tonumber(payload.attemptId) or 0
+		activeStationId = tostring(payload.stationId or "Bypass")
+		activeIsSolo = payload.isSolo == true
+		activePatternLen = tonumber(payload.patternLen) or 5
+		activeWindowSec = 45
+		activeExpiresAt = os.clock() + 45
+		expiryHandledFor = 0
+		if headerTitle then headerTitle.Text = string.upper(activeStationId) .. " PANEL A // MIMIC FILTER" end
+		setGoalHeader("GOAL: Select the GENUINE channel (POSITIVE Hz & SYNC OK). Reject the MIMIC SPOOF!")
+		if typeof(payload.channels) == "table" then
+			populateFilterChannels(payload.channels)
+		end
+		if typeof(payload.warning) == "string" and payload.warning ~= "" then
+			AudioController.PlayUiError()
+			setStatus(payload.warning, Config.Colors.DangerRed)
+		else
+			setStatus("Compare both Carrier Telemetry lines and press [1] or [2] to verify the genuine signal.", Config.Colors.BoneWhite)
+		end
+		showBody("Act2Filter")
 	elseif kind == "Act2PatternRead" then
 		local pat = if typeof(payload.pattern) == "table" then payload.pattern :: { string } else {}
 		local sid = tostring(payload.stationId or "Bypass")
 		activeIsSolo = payload.isSolo == true
+		activePatternLen = #pat
 		cachedPattern = {
 			stationId = sid,
 			tones = pat,
 		}
 		activeExpiresAt = 0
 		activeWindowSec = 0
-		if headerTitle then headerTitle.Text = string.upper(sid) .. " BYPASS // PANEL A CODE" end
-
-		for i = 1, 4 do
-			local chip = patternChipRefs[i]
-			local tone = pat[i] or "ZERO"
-			if chip then
-				local toneCol = getToneColor(tone)
-				chip.frame.BackgroundColor3 = UiTheme.DarkTint(toneCol, 0.25)
-				chip.stroke.Color = toneCol
-				chip.stroke.Thickness = 2.0
-				chip.stroke.Transparency = 0.05
-				chip.numLbl.Text = "TONE " .. tostring(i)
-				chip.numLbl.TextColor3 = UiTheme.Palette.BoneMuted
-				chip.toneLbl.Text = tone
-				chip.toneLbl.TextColor3 = toneCol
-			end
-		end
+		if headerTitle then headerTitle.Text = string.upper(sid) .. " BYPASS // VERIFIED CODE" end
+		rebuildPatternChips(pat)
 
 		if activeIsSolo then
-			setGoalHeader("1. Code saved to your HUD! Next: enter these 4 colours at " .. string.upper(sid) .. " Console B.")
+			setGoalHeader(string.format("1. Mimic purged! Enter these %d colours at %s Console B.", #pat, string.upper(sid)))
 			if patternGuideText then
 				patternGuideText.Text = string.format(
 					"NEXT STEPS (SOLO):\n"
-						.. "• Your code stays visible on the top-right HUD (ROUTING CODE) until the door opens.\n"
-						.. "• Walk to %s Console B and press the 4 matching coloured buttons in order.",
+						.. "- Verified %d-tone code is pinned to your top-right HUD.\n"
+						.. "- Carry it to %s Console B, enter the colours, and pass the Mimic Handshake.",
+					#pat,
 					string.upper(sid)
 				)
 			end
 		else
-			setGoalHeader("1. Read these 4 colours to your teammate at " .. string.upper(sid) .. " Console B (or enter them yourself).")
+			setGoalHeader(string.format("1. Mimic purged! Call out these %d colours to %s Console B.", #pat, string.upper(sid)))
 			if patternGuideText then
 				patternGuideText.Text = string.format(
 					"NEXT STEPS (CO-OP):\n"
-						.. "• Call out all 4 colours in order (1 -> 4) to your teammate at %s Console B, or walk over yourself.\n"
-						.. "• Code is also pinned on your top-right HUD. Beware fake Mimic whispers!",
+						.. "- Call out all %d colours in order to your teammate at %s Console B, or walk over yourself.\n"
+						.. "- Code is pinned on your HUD. Ignore distorted Mimic whispers!",
+					#pat,
 					string.upper(sid)
 				)
 			end
 		end
-		setStatus("PLAYING 4 TONES IN ORDER... CODE PINNED TO TOP-RIGHT HUD.", Config.Colors.CyanZero)
+		setStatus("SIGNAL VERIFIED! PLAYING TONES & PINNING TO TOP-RIGHT HUD.", GREEN_LOCKED)
 		if onRoutingCodeChangedCb then
 			onRoutingCodeChangedCb(sid, pat, false)
 		end
 		if onStepHintCb then
-			onStepHintCb(string.format("2. Enter the code at Console B (%s)", sid))
+			onStepHintCb(string.format("2. Enter verified code at Console B (%s)", sid))
 		end
 		showBody("Act2Pattern")
 		if not tutorialOpen and playToneSequence then
@@ -1701,25 +1990,63 @@ local function handleServerMessage(payload: any)
 		activeAttemptId = tonumber(payload.attemptId) or 0
 		activeStationId = tostring(payload.stationId or "")
 		activeIsSolo = payload.isSolo == true
-		activeWindowSec = 45
-		activeExpiresAt = os.clock() + 45
+		activePatternLen = tonumber(payload.patternLen) or 5
+		activeWindowSec = 60
+		activeExpiresAt = os.clock() + 60
+		expiryHandledFor = 0
 		table.clear(enteredSeq)
+		rebuildRouteSlotChips(activePatternLen)
 		refreshRouteCacheReminder()
 		refreshRouteSlots()
 		if headerTitle then headerTitle.Text = string.upper(activeStationId) .. " BYPASS // CONSOLE B" end
-		if activeIsSolo then
-			setGoalHeader("2. Press the 4 matching colours from Panel A in order, then click TRANSMIT.")
-			if routeControlsHintLbl then
-				routeControlsHintLbl.Text = "CONTROLS: Click colours or press [1] LOW • [2] MID • [3] HIGH • [4] ZERO  |  [X] Clear  |  [SPACE] Transmit"
+		setGoalHeader(string.format("2. Enter all %d tones from Panel A, press [SPACE], then filter the Mimic Handshake.", activePatternLen))
+		if routeControlsHintLbl then
+			routeControlsHintLbl.Text = "CONTROLS: [1] LOW | [2] MID | [3] HIGH | [4] ZERO  |  [X] Clear  |  [SPACE] Transmit"
+		end
+		setStatus(string.format("Select all %d coloured tones in order, then press [SPACE].", activePatternLen), Config.Colors.BoneWhite)
+		showBody("Act2Route")
+	elseif kind == "Act2HandshakeStep" then
+		activeAttemptId = tonumber(payload.attemptId) or activeAttemptId
+		handshakePulseIndex = tonumber(payload.pulseIndex) or 1
+		handshakePulsesTotal = tonumber(payload.pulsesTotal) or 3
+		activeWindowSec = tonumber(payload.windowSec) or 35
+		activeExpiresAt = os.clock() + activeWindowSec
+		expiryHandledFor = 0
+		if headerTitle then
+			headerTitle.Text = string.upper(activeStationId) .. " CONSOLE B // MIMIC HANDSHAKE"
+		end
+		setGoalHeader("STAGE 2: ACCEPT positive (+) SYNC carriers [1]. REJECT negative/echo Mimic spoofs [2]!")
+		if hsCounterLbl then
+			hsCounterLbl.Text = string.format("INCOMING PULSE %d / %d", handshakePulseIndex, handshakePulsesTotal)
+		end
+		local pulse = payload.pulse
+		if typeof(pulse) == "table" then
+			local tone = tostring(pulse.tone or "MID")
+			local hzText = tostring(pulse.hzText or "+4.2 Hz")
+			local tel = tostring(pulse.telemetry or "")
+			local isNeg = string.sub(hzText, 1, 1) == "-"
+			if hsToneBadge then
+				local col = getToneColor(tone)
+				hsToneBadge.Text = "TONE: " .. tone
+				hsToneBadge.TextColor3 = col
 			end
-		else
-			setGoalHeader("2. Enter the 4 colours from your teammate at Panel A, then click TRANSMIT.")
-			if routeControlsHintLbl then
-				routeControlsHintLbl.Text = "CONTROLS: Click colours or press [1][2][3][4]  |  [X] Clear  |  [SPACE] Transmit  •  Ignore fake Mimic whispers!"
+			if hsHzLbl then
+				hsHzLbl.Text = hzText
+				hsHzLbl.TextColor3 = if isNeg then Config.Colors.DangerRed else Config.Colors.CyanZero
+			end
+			if hsTelemetryLbl then
+				hsTelemetryLbl.Text = tel
+				hsTelemetryLbl.TextColor3 = if isNeg then Config.Colors.WarnAmber else Config.Colors.BoneWhite
 			end
 		end
-		setStatus("Select the 4 coloured tones in order, then press [SPACE] or TRANSMIT CODE.", Config.Colors.BoneWhite)
-		showBody("Act2Route")
+		if payload.failed == true then
+			AudioController.PlayUiError()
+			setStatus(tostring(payload.message or "HANDSHAKE MISMATCH - RETRYING!"), Config.Colors.DangerRed)
+		else
+			AudioController.PlayUiClick(1.18)
+			setStatus(tostring(payload.message or "VERIFY INCOMING CARRIER..."), GREEN_LOCKED)
+		end
+		showBody("Act2Handshake")
 	elseif kind == "Act2RouteResult" then
 		local ok = payload.ok == true
 		local softReset = payload.softReset == true
@@ -1728,9 +2055,10 @@ local function handleServerMessage(payload: any)
 			if onRoutingCodeChangedCb then
 				onRoutingCodeChangedCb(nil, nil, true)
 			end
-			setStatus(tostring(payload.message or "SIGNAL ROUTED — SOUNDPROOF DOOR OPENED!"), GREEN_LOCKED)
+			setStatus(tostring(payload.message or "SIGNAL ROUTED - SOUNDPROOF DOOR OPENED!"), GREEN_LOCKED)
+			local doneAid = activeAttemptId
 			task.delay(0.75, function()
-				if activeKind == "Act2Route" then
+				if (activeKind == "Act2Route" or activeKind == "Act2Handshake") and activeAttemptId == doneAid then
 					ChallengeController.Close(false)
 				end
 			end)
@@ -1738,15 +2066,16 @@ local function handleServerMessage(payload: any)
 			AudioController.PlayUiError()
 			table.clear(enteredSeq)
 			refreshRouteSlots()
-			setStatus(tostring(payload.message or "WRONG CODE — RESET. CHECK ROUTING CODE & TRY AGAIN."), Config.Colors.WarnAmber)
+			setStatus(tostring(payload.message or "WRONG CODE - RESET. CHECK ROUTING CODE & TRY AGAIN."), Config.Colors.WarnAmber)
 		else
 			cachedPattern = nil
 			if onRoutingCodeChangedCb then
 				onRoutingCodeChangedCb(nil, nil, false)
 			end
-			setStatus(tostring(payload.message or "SEQUENCE REJECTED — NOISE SPIKE! RE-CHECK PANEL A"), Config.Colors.DangerRed)
+			setStatus(tostring(payload.message or "SEQUENCE REJECTED - NOISE SPIKE! RE-CHECK PANEL A"), Config.Colors.DangerRed)
+			local doneAid = activeAttemptId
 			task.delay(0.85, function()
-				if activeKind == "Act2Route" then
+				if (activeKind == "Act2Route" or activeKind == "Act2Handshake") and activeAttemptId == doneAid then
 					ChallengeController.Close(false)
 				end
 			end)
@@ -1755,38 +2084,83 @@ local function handleServerMessage(payload: any)
 		activeAttemptId = tonumber(payload.attemptId) or 0
 		activeStationId = tostring(payload.stationId or "")
 		activeIsSolo = payload.isSolo == true
+		phaseMode = tostring(payload.mode or "Phase")
+		phaseStationLabel = tostring(payload.stationName or activeStationId)
+		phaseHitIndex = tonumber(payload.hitIndex) or 1
+		phaseHitsRequired = tonumber(payload.hitsRequired) or 3
 		phaseZoneCenter = tonumber(payload.targetZoneCenter) or 50
 		phaseZoneTol = tonumber(payload.targetZoneTol) or Config.PhaseAlignTol
-		activeWindowSec = tonumber(payload.windowSec) or 22
+		phaseNeedleSpeed = tonumber(payload.needleSpeed) or 62
+		activeWindowSec = tonumber(payload.windowSec) or 26
 		activeExpiresAt = os.clock() + activeWindowSec
+		expiryHandledFor = 0
 		needlePos = 10
 		needleDir = 1
-		if phaseZoneBand then
-			phaseZoneBand.Position = UDim2.fromScale(phaseZoneCenter / 100, 0)
-			phaseZoneBand.Size = UDim2.fromScale(math.clamp((phaseZoneTol * 2) / 100, 0.1, 0.6), 1)
+		updatePhaseZoneVisuals()
+
+		if phaseMode == "Breaker" then
+			if headerTitle then headerTitle.Text = "ACT III // SUBSTATION BREAKER SURGE" end
+			setGoalHeader(string.format("GOAL: Lock %d consecutive voltage hits inside the CYAN band to restore Substation power.", phaseHitsRequired))
+		elseif phaseMode == "CorePurge" then
+			if headerTitle then headerTitle.Text = "ACT III // ZERO-POINT CORE PURGE" end
+			setGoalHeader(string.format("FINAL OVERRIDE: Lock %d overdrive hits to purge 0.0 Hz and unseal East Airlock!", phaseHitsRequired))
+		else
+			if headerTitle then headerTitle.Text = "ACT III // PHASE ALIGN: " .. string.upper(phaseStationLabel) end
+			setGoalHeader(string.format("GOAL: Lock %d consecutive hits inside the CYAN band to prime %s.", phaseHitsRequired, phaseStationLabel))
 		end
-		if headerTitle then headerTitle.Text = "ACT III // CORE PHASE ALIGNMENT" end
-		setGoalHeader("GOAL: Press [SPACE] or click LOCK PHASE when the white needle is inside the CYAN TARGET ZONE.")
+
 		if phaseGuideText then
 			local holdSec = if activeIsSolo then math.floor(Config.PhaseHoldWindowSolo) else math.floor(Config.PhaseHoldWindowCoop)
-			local modeTip = if activeIsSolo
-				then string.format("SOLO: Primed consoles stay locked for %ds. Quickly chain all 3 Core Consoles before the first decays!", holdSec)
-				else string.format("CO-OP: Primed consoles hold for %ds. Split up with teammates to align all 3 Core Consoles together!", holdSec)
-			phaseGuideText.Text = modeTip
-				.. "\n• CONTROLS: Press [SPACE] / [ENTER] or click LOCK PHASE inside the cyan band.\n"
-				.. "• WARNING: Missing triggers a loud NOISE SPIKE! Seal Blast Doors or press [G] to throw a Noise Lure."
+			if phaseMode == "Breaker" then
+				phaseGuideText.Text = "SUBSTATION POWER RESTORATION:\n"
+					.. "- Restore both West Substation Breakers to unlock the 4 Core Phase Consoles.\n"
+					.. "- Missing resets your current streak and triggers a NOISE SPIKE!"
+			elseif phaseMode == "CorePurge" then
+				phaseGuideText.Text = "ZERO-POINT CORE OVERRIDE:\n"
+					.. "- Complete all 3 overdrive locks to open the Emergency Exit Airlock East.\n"
+					.. "- Be ready to sprint East and slam the Exit Tunnel Blast Door behind you!"
+			else
+				phaseGuideText.Text = string.format(
+					"ORDERED PHASE SYNCHRONIZATION (%ds HOLD, +%ds REFRESH PER CONSOLE):\n"
+						.. "- Prime ALPHA, BETA, GAMMA, and DELTA in the exact Sequence Clue order.\n"
+						.. "- Missing resets this console's 3-hit streak and triggers a NOISE SPIKE!",
+					holdSec,
+					math.floor(Config.PhaseHoldRefreshBonus)
+				)
+			end
 		end
-		setStatus("WAIT FOR THE NEEDLE TO TURN GREEN INSIDE THE CYAN BAND, THEN LOCK!", Config.Colors.BoneWhite)
+		setStatus("WAIT FOR THE NEEDLE TO TURN GREEN INSIDE THE CYAN BAND, THEN PRESS [SPACE]!", Config.Colors.BoneWhite)
 		showBody("Act3Phase")
+	elseif kind == "Act3HitAdvance" then
+		AudioController.PlayUiClick(1.25)
+		phaseHitIndex = tonumber(payload.hitIndex) or (phaseHitIndex + 1)
+		phaseHitsRequired = tonumber(payload.hitsRequired) or phaseHitsRequired
+		phaseZoneCenter = tonumber(payload.targetZoneCenter) or 50
+		phaseZoneTol = tonumber(payload.targetZoneTol) or phaseZoneTol
+		phaseNeedleSpeed = tonumber(payload.needleSpeed) or phaseNeedleSpeed
+		activeWindowSec = tonumber(payload.windowSec) or 24
+		activeExpiresAt = os.clock() + activeWindowSec
+		expiryHandledFor = 0
+		needleDir = -needleDir
+		updatePhaseZoneVisuals()
+		setStatus(tostring(payload.message or "LOCK CONFIRMED! NEXT HIT..."), GREEN_LOCKED)
 	elseif kind == "Act3PhaseResult" then
 		local ok = payload.ok == true
 		setStatus(tostring(payload.message or ""), if ok then GREEN_LOCKED else Config.Colors.DangerRed)
 		if ok then
+			local doneAid = activeAttemptId
 			task.delay(0.6, function()
-				if activeKind == "Act3Phase" then
+				if activeKind == "Act3Phase" and activeAttemptId == doneAid then
 					ChallengeController.Close(false)
 				end
 			end)
+		elseif payload.resetToHit1 == true then
+			AudioController.PlayUiError()
+			phaseHitIndex = 1
+			phaseZoneCenter = tonumber(payload.targetZoneCenter) or 50
+			phaseZoneTol = tonumber(payload.targetZoneTol) or phaseZoneTol
+			phaseNeedleSpeed = tonumber(payload.needleSpeed) or 62
+			updatePhaseZoneVisuals()
 		end
 	end
 end
@@ -1809,7 +2183,6 @@ function ChallengeController.Init()
 		end
 		if gp then return end
 
-		-- Dismiss first-time tutorial card cleanly on Space/Enter without submitting
 		if tutorialOpen then
 			if input.KeyCode == Enum.KeyCode.Space or input.KeyCode == Enum.KeyCode.Return then
 				AudioController.PlayUiClick(1.1)
@@ -1818,7 +2191,6 @@ function ChallengeController.Init()
 			return
 		end
 
-		-- Quick Lure throw from inside minigame
 		if input.KeyCode == Enum.KeyCode.G then
 			if onThrowLureCb then onThrowLureCb() end
 			return
@@ -1841,6 +2213,22 @@ function ChallengeController.Init()
 				stepPhase(-phaseStep)
 				return
 			end
+		elseif activeKind == "Act2Filter" then
+			if input.KeyCode == Enum.KeyCode.One then
+				submitChannelChoice(1)
+				return
+			elseif input.KeyCode == Enum.KeyCode.Two then
+				submitChannelChoice(2)
+				return
+			end
+		elseif activeKind == "Act2Handshake" then
+			if input.KeyCode == Enum.KeyCode.One then
+				submitHandshakeDecision("Accept")
+				return
+			elseif input.KeyCode == Enum.KeyCode.Two then
+				submitHandshakeDecision("Reject")
+				return
+			end
 		elseif activeKind == "Act2Route" then
 			local toneIdx: number? = nil
 			if input.KeyCode == Enum.KeyCode.One then
@@ -1857,7 +2245,7 @@ function ChallengeController.Init()
 				refreshRouteSlots()
 				return
 			end
-			if toneIdx and #enteredSeq < Config.RoutePatternLength then
+			if toneIdx and #enteredSeq < activePatternLen then
 				local tone = Config.RouteTones[toneIdx]
 				if tone then
 					playSingleTone(tone)

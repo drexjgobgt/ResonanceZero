@@ -1280,28 +1280,76 @@ local function handleLifeLostEvent(payload: any)
 	end)
 end
 
-local function computeObjectiveStepHint(actNum: number, exitUnlocked: boolean): string
+local function computeObjectiveStepHint(actNum: number, exitUnlocked: boolean, payload: any?): string
 	if actNum == 1 then
-		return "HINT: Follow [T] Tuner to Dampeners, match wave & [SPACE] lock. [G] Lure distracts Echo."
+		if tostring(localPlayer:GetAttribute("CarryingFuse") or "") ~= "" then
+			return "CARRYING FUSE CELL: Follow [T] Tuner to an offline (red) Dampener!"
+		end
+		return "HINT: Find 3 Fuse Cells for offline Dampeners & calibrate all 3 bands on 5 Dampeners."
 	elseif actNum == 2 then
+		if localPlayer:GetAttribute("CarryingOverrideKey") == true then
+			return "CARRYING OVERRIDE KEY: Insert it into Archive Console B (inside Archive Room)!"
+		end
 		if act2StepState == "enter" then
 			if act2StepStation ~= "" then
-				return string.format("2. Enter the code at Console B (%s)", act2StepStation)
+				return string.format("2. Enter verified code & pass Mimic Handshake at Console B (%s)", act2StepStation)
 			end
-			return "2. Enter the code at Console B"
+			return "2. Enter verified code & pass Mimic Handshake at Console B"
 		elseif act2StepState == "door" then
-			return "3. Go through the opened door"
+			return "3. Relay routed! Proceed to the next Panel A or grab Override Key in Records Annex."
 		else
-			return "1. Read the code at Panel A (West/East)"
+			return "1. Filter Mimic spoof at Panel A (Flooded Storage / Specimen Wing / NW Workshop)"
 		end
 	elseif actNum == 3 then
 		if exitUnlocked then
 			return "HINT: Follow [T] Tuner East to the open Airlock and step inside to evacuate!"
+		elseif typeof(payload) == "table" and payload.corePurgeReady == true then
+			return "FINAL STEP: Activate the Central Core Console for Zero-Point Purge!"
+		elseif typeof(payload) == "table" and (tonumber(payload.subBreakersDone) or 0) < (tonumber(payload.subBreakersTotal) or 2) then
+			return "1. Reset 2 Breakers in West Substation & inspect the 4 Sequence Clue Terminals."
 		else
-			return "HINT: Lock needle in cyan zone on all 3 Consoles. Seal Blast Doors to stall Echo."
+			return "2. Prime all 4 Phase Consoles IN CLUE ORDER (3 locks each), then purge the Core!"
 		end
 	end
 	return "HINT: Follow [T] Tuner Ping toward the active objective. Keep noise low."
+end
+
+local function updateAct3SequenceStrip(orderKnown: { string }?)
+	if not (routingCodePanel and routingCodeHeader and routingCodeChipsRow) then return end
+	if not orderKnown or #orderKnown == 0 then
+		routingCodePanel.Visible = false
+		return
+	end
+	routingCodeHeader.Text = "ACT III PHASE SEQUENCE (CLUE ORDER):"
+	for _, c in ipairs(routingCodeChipsRow:GetChildren()) do
+		if c:IsA("GuiObject") then c:Destroy() end
+	end
+	for i, label in ipairs(orderKnown) do
+		local known = (label ~= "???")
+		local col = if known then Config.Colors.CyanZero else Config.Colors.BoneMuted
+		local chip = Instance.new("TextLabel")
+		chip.Name = "Seq_" .. tostring(i)
+		chip.LayoutOrder = i
+		chip.Size = UDim2.new(0, 76, 0, 28)
+		chip.BackgroundColor3 = if known then UiTheme.DarkTint(col, 0.25) else UiTheme.Palette.BgPanel
+		chip.BorderSizePixel = 0
+		chip.Font = Enum.Font.Oswald
+		chip.Text = string.format("%d:%s", i, label)
+		chip.TextColor3 = col
+		chip.TextSize = 15
+		chip.ZIndex = 6
+		chip.Parent = routingCodeChipsRow
+		local st = Instance.new("UIStroke")
+		st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		st.Color = col
+		st.Thickness = 1.4
+		st.Transparency = if known then 0.15 else 0.55
+		st.Parent = chip
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0, 4)
+		corner.Parent = chip
+	end
+	routingCodePanel.Visible = (currentHudMode == "Gameplay")
 end
 
 function HudController.SetObjectiveStepHint(hintText: string)
@@ -1323,18 +1371,21 @@ function HudController.SetRoutingCode(stationId: string, pattern: { string })
 		if c:IsA("GuiObject") then c:Destroy() end
 	end
 
+	local count = #pattern
+	local chipW = if count >= 6 then 48 elseif count == 5 then 58 else 68
+	local useSep = (count <= 4)
 	for i, tone in ipairs(pattern) do
 		local toneCol = Config.RouteToneColors[tone] or UiTheme.Palette.TealBright
 		local chip = Instance.new("TextLabel")
 		chip.Name = "Chip_" .. tostring(i)
 		chip.LayoutOrder = i * 2 - 1
-		chip.Size = UDim2.new(0, 68, 0, 28)
+		chip.Size = UDim2.new(0, chipW, 0, 28)
 		chip.BackgroundColor3 = UiTheme.DarkTint(toneCol, 0.25)
 		chip.BorderSizePixel = 0
 		chip.Font = Enum.Font.Oswald
 		chip.Text = tone
 		chip.TextColor3 = toneCol
-		chip.TextSize = 17
+		chip.TextSize = if count >= 6 then 14 else 16
 		chip.ZIndex = 6
 		chip.Parent = routingCodeChipsRow
 
@@ -1349,7 +1400,7 @@ function HudController.SetRoutingCode(stationId: string, pattern: { string })
 		corner.CornerRadius = UDim.new(0, 4)
 		corner.Parent = chip
 
-		if i < #pattern then
+		if useSep and i < #pattern then
 			local dot = Instance.new("TextLabel")
 			dot.Name = "Sep_" .. tostring(i)
 			dot.LayoutOrder = i * 2
@@ -1894,7 +1945,14 @@ function HudController.Init()
 				objT.Text = tostring(payload.objectiveText or "")
 			end
 			if objectiveHintLabel then
-				objectiveHintLabel.Text = computeObjectiveStepHint(actNum, payload.exitUnlocked == true)
+				objectiveHintLabel.Text = computeObjectiveStepHint(actNum, payload.exitUnlocked == true, payload)
+			end
+			if actNum == 3 then
+				if payload.exitUnlocked == true or payload.corePurgeReady == true then
+					if routingCodePanel then routingCodePanel.Visible = false end
+				elseif typeof(payload.phaseOrderKnown) == "table" then
+					updateAct3SequenceStrip(payload.phaseOrderKnown :: { string })
+				end
 			end
 			if meta then
 				local logsStr = string.format("TAPES: %d/%d", tonumber(payload.logsFound) or 0, tonumber(payload.logsTotal) or 3)

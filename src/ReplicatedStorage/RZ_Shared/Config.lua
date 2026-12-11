@@ -58,7 +58,7 @@ Config.LiftBriefingSubtitles = {
 	{
 		t = 12.5,
 		dur = 4.2,
-		text = "[OPERATOR] Stabilize all three Acoustic Dampeners before the bulkhead seals you inside with whatever is down there.",
+		text = "[OPERATOR] Restore power and calibrate all five Acoustic Dampeners before the bulkhead seals you inside with whatever is down there.",
 	},
 	{
 		t = 16.9,
@@ -165,23 +165,52 @@ Config.MimicMaxLifetime = 55.0
 Config.MimicTunerDistortRadius = 32.0
 Config.ResonatorRadius = 22
 
--- Objectives (Sprint 4 Redesign)
-Config.DampenersTotal = 3
+-- Objectives (Expanded Multi-Stage 40-60 min Campaign)
+Config.DampenersTotal = 5
+Config.DampenerBandsPerStation = 3
+Config.DampenerFuseRequired = {
+	RZ_PH_AcousticDampener_02 = true,
+	RZ_PH_AcousticDampener_04 = true,
+	RZ_PH_AcousticDampener_05 = true,
+}
+Config.FuseCellsTotal = 3
 Config.DampenerHoldDuration = 0.35
-Config.TuneWindowCoop = 22.0
-Config.TuneWindowSolo = 28.0
-Config.TuneMinSolveSec = 0.55
+Config.TuneWindowCoop = 26.0
+Config.TuneWindowSolo = 34.0
+Config.TuneMinSolveSec = 0.45
 Config.TuneFreqMin = 1.0
 Config.TuneFreqMax = 9.0
 Config.TuneFreqTol = 0.45
 Config.TunePhaseTol = 24
+Config.TuneBandNames = { "SUB-BASS BAND", "CARRIER BAND", "HARMONIC LOCK" }
+Config.TuneBandRanges = {
+	{ 1.4, 3.8 },
+	{ 4.0, 6.6 },
+	{ 6.2, 8.6 },
+}
+Config.TuneBandFreqTol = { 0.48, 0.44, 0.40 }
+Config.TuneBandPhaseTol = { 26, 23, 21 }
+Config.TuneDriftFreqAmp = { 0.0, 0.55, 0.75 }
+Config.TuneDriftPhaseAmp = { 0, 0, 26 }
+Config.TuneDriftRateCoop = { 0.0, 0.68, 0.85 }
+Config.TuneDriftRateSolo = { 0.0, 0.48, 0.60 }
 Config.TuneFailNoiseBurst = 68
 Config.TuneAbortNoiseBurst = 12
 Config.TuneInteractMaxDist = 20
 
-Config.RelaysTotal = 2
+Config.RelaysTotal = 3
 Config.RelayHoldDuration = 0.35
-Config.RoutePatternLength = 4
+Config.RoutePatternLength = 5
+Config.RoutePatternLengthByKey = {
+	West = 5,
+	East = 5,
+	Archive = 6,
+}
+Config.RouteHandshakePulsesByKey = {
+	West = 3,
+	East = 3,
+	Archive = 4,
+}
 Config.RouteTones = { "LOW", "MID", "HIGH", "ZERO" }
 Config.RouteToneHz = {
 	LOW = 1.4,
@@ -201,18 +230,42 @@ Config.RouteTonePitch = {
 	HIGH = 1.40,
 	ZERO = 0.56,
 }
-Config.RouteSoloCacheDuration = 38.0
+Config.RouteSoloCacheDuration = 60.0
 Config.RouteFailNoiseBurst = 58
+Config.RouteMimicRejectNoiseBurst = 38
+Config.RouteHandshakeFailNoiseBurst = 44
 Config.RouteInteractMaxDist = 20
 
-Config.PhasePanelsTotal = 3
+Config.SubBreakersTotal = 2
+Config.SubBreakerHitsRequired = 2
+Config.SubBreakerTol = 18
+Config.PhaseCluesTotal = 4
+Config.PhasePanelsTotal = 4
 Config.PhaseHoldDuration = 0.35
-Config.PhaseHoldWindowCoop = 18.0
-Config.PhaseHoldWindowSolo = 26.0
+Config.PhaseHitsRequired = 3
 Config.PhaseAlignTol = 18
-Config.PhaseMinSolveSec = 0.35
+Config.PhaseAlignTolByHit = { 19, 16, 14 }
+Config.PhaseNeedleSpeedByHit = { 62, 72, 82 }
+Config.PhaseHoldWindowCoop = 110.0
+Config.PhaseHoldWindowSolo = 180.0
+Config.PhaseHoldRefreshBonus = 45.0
+Config.PhaseMinSolveSec = 0.30
 Config.PhaseFailNoiseBurst = 60
-Config.Act3EscapeDuration = 240
+Config.CorePurgeHitsRequired = 3
+Config.CorePurgeTol = 15
+Config.Act3EscapeDuration = 1080
+Config.PhaseStationLabels = {
+	RZ_PH_PhasePanel_01 = "ALPHA (NW Core)",
+	RZ_PH_PhasePanel_02 = "BETA (NE Core)",
+	RZ_PH_PhasePanel_03 = "GAMMA (South Core)",
+	RZ_PH_PhasePanel_04 = "DELTA (West Substation)",
+}
+Config.PhaseStationShortLabels = {
+	RZ_PH_PhasePanel_01 = "ALPHA",
+	RZ_PH_PhasePanel_02 = "BETA",
+	RZ_PH_PhasePanel_03 = "GAMMA",
+	RZ_PH_PhasePanel_04 = "DELTA",
+}
 
 Config.BlastDoorSealDuration = 10.0
 Config.BlastDoorCooldown = 20.0
@@ -273,18 +326,18 @@ end
 Config.Acts = {
 	[1] = {
 		title = "RESONANCE ZERO // ACT I: THE QUIET HUM",
-		subtitle = "Tune and stabilize all 3 Acoustic Dampeners. Something is listening in the walls.",
-		radio = "[NARRATOR] 0.0 Hz carrier detected. Tune each Acoustic Dampener to match its target waveform. Stay in the light and keep your noise down.",
+		subtitle = "Restore blown fuses and calibrate all 5 Acoustic Dampeners across the wings.",
+		radio = "[NARRATOR] 0.0 Hz carrier detected. Three Dampeners blew their fuses; recover Harmonic Fuse Cells from the side wings and calibrate all 3 frequency bands on each of the 5 Dampeners.",
 	},
 	[2] = {
 		title = "ACT II // SIGNAL ROUTING",
-		subtitle = "South hall collapsed. It has learned your faces. Unlock both Soundproof Relays.",
-		radio = "[NARRATOR] Central South collapsed. Read each Bypass Pattern Panel and input the 4-tone route on its opposite Relay Console. Count your squad; it is wearing one of you.",
+		subtitle = "South hall collapsed. Purge Mimic spoofs and route all 3 Bypass Relays.",
+		radio = "[NARRATOR] Central South collapsed. Intercept each Panel A across the wings, purge the Mimic spoof channel, and route the West, East, and Archive Relays. Find the Override Keycard in Records Annex for the Archive Relay.",
 	},
 	[3] = {
 		title = "ACT III // ZERO POINT",
-		subtitle = "Core containment failing. Synchronize all 3 Phase Consoles, seal blast doors, and run.",
-		radio = "[NARRATOR] Containment breach. Evacuation lock in 240 seconds. Align all 3 Phase Consoles before their hold windows decay, then reach the East Airlock. Do not look back.",
+		subtitle = "Reset Substation Breakers, uncover the Clue Sequence, prime all 4 Phase Consoles in order, and purge the Core.",
+		radio = "[NARRATOR] Containment breach. Evacuation lock in 18 minutes. Restore both West Substation Breakers, read the 4 Sequence Clue Terminals, align all 4 Phase Consoles in exact order, then trigger the Central Core Purge.",
 	},
 }
 

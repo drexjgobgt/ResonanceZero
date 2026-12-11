@@ -300,14 +300,35 @@ if RunService:IsStudio() then
 		elseif cmd == "StartDampener" and typeof(arg1) == "string" then
 			local ok = ObjectiveService.StartDampenerTuning(player, arg1)
 			return { ok = ok, objectives = ObjectiveService.GetStudioTestInfo(player) }
+		elseif cmd == "PickupFuse" and typeof(arg1) == "string" then
+			local ok = ObjectiveService.PickupFuseCell(player, arg1)
+			return { ok = ok, objectives = ObjectiveService.GetStudioTestInfo(player) }
+		elseif cmd == "InstallFuse" and typeof(arg1) == "string" then
+			local ok = ObjectiveService.InstallFuseOnDampener(player, arg1)
+			return { ok = ok, objectives = ObjectiveService.GetStudioTestInfo(player) }
+		elseif cmd == "PickupOverrideKey" then
+			local ok = ObjectiveService.PickupOverrideKey(player)
+			return { ok = ok, objectives = ObjectiveService.GetStudioTestInfo(player) }
+		elseif cmd == "InstallOverrideKey" then
+			local ok = ObjectiveService.InstallOverrideKey(player)
+			return { ok = ok, objectives = ObjectiveService.GetStudioTestInfo(player) }
 		elseif cmd == "ReadPattern" and typeof(arg1) == "string" then
 			local ok = ObjectiveService.ReadAct2Pattern(player, arg1)
 			return { ok = ok, objectives = ObjectiveService.GetStudioTestInfo(player) }
 		elseif cmd == "StartRouting" and typeof(arg1) == "string" then
 			local ok = ObjectiveService.StartAct2RoutingConsole(player, arg1)
 			return { ok = ok, objectives = ObjectiveService.GetStudioTestInfo(player) }
+		elseif cmd == "StartSubBreaker" and typeof(arg1) == "string" then
+			local ok = ObjectiveService.StartAct3SubBreaker(player, arg1)
+			return { ok = ok, objectives = ObjectiveService.GetStudioTestInfo(player) }
+		elseif cmd == "InspectClue" and typeof(arg1) == "number" then
+			local ok = ObjectiveService.InspectAct3Clue(player, math.floor(arg1))
+			return { ok = ok, objectives = ObjectiveService.GetStudioTestInfo(player) }
 		elseif cmd == "StartPhase" and typeof(arg1) == "string" then
 			local ok = ObjectiveService.StartAct3PhaseAlign(player, arg1)
+			return { ok = ok, objectives = ObjectiveService.GetStudioTestInfo(player) }
+		elseif cmd == "StartCorePurge" then
+			local ok = ObjectiveService.StartAct3CorePurge(player)
 			return { ok = ok, objectives = ObjectiveService.GetStudioTestInfo(player) }
 		elseif cmd == "TriggerBlastDoor" and typeof(arg1) == "string" then
 			local ok, reason = ObjectiveService.TriggerBlastDoor(player, arg1)
