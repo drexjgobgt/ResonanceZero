@@ -301,7 +301,8 @@ local function setItemModelVisible(model: Model?, visible: boolean, promptEnable
 	if not model or not model.Parent then return end
 	for _, desc in ipairs(model:GetDescendants()) do
 		if desc:IsA("BasePart") then
-			desc.Transparency = if visible then 0 else 1
+			local baseT = desc:GetAttribute("RZ_BaseT")
+			desc.Transparency = if visible then (if typeof(baseT) == "number" then baseT else 0) else 1
 			desc.CanCollide = visible and (desc == model.PrimaryPart)
 			desc.CanQuery = visible
 		elseif desc:IsA("PointLight") then
