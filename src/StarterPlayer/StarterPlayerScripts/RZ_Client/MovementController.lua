@@ -255,7 +255,7 @@ function MovementController.Init()
 	-- hands with dropped wrists, and a nervous head scan when standing still. Zero camera motion.
 	local CROUCH_EXTRA_ROOT_DROP = 0.18 -- pelvis drop on top of the HipHeight drop
 	local SNEAK_STRIDE = 0.62 -- foot travels +/- this far from the hip during a step (studs)
-	local SNEAK_LIFT = 0.36 -- swing-foot lift (studs)
+	local SNEAK_LIFT = 0.48 -- swing-foot lift (studs): high, careful knee lift
 	local SNEAK_RATE = math.pi / (2 * SNEAK_STRIDE) -- phase rad per stud => planted feet stay planted
 	local TWO_PI = math.pi * 2
 	local sneakClock: { [Model]: number } = setmetatable({}, { __mode = "k" }) :: any
@@ -366,23 +366,34 @@ function MovementController.Init()
 			blend(lAnkle, CFrame.Angles(lA + lRoll, 0, math.rad(4)))
 			blend(rAnkle, CFrame.Angles(rA + rRoll, 0, math.rad(-4)))
 
-			-- Hunched spine, shoulders counter-rotating against the hips, slight roll with the weight shift
-			local hunch = math.rad(-30 - 6 * moving)
+			-- Low crouch with an upright chest, shoulders counter-rotating against the hips, slight roll with the weight shift
+			local hunch = math.rad(-12 - 3 * moving) -- slight forward lean, chest stays up
 			blend(waistM, CFrame.Angles(hunch, -hipYaw, sway))
 			-- Head stays level (compensates the hunch) and scans left/right when standing still
 			local scan = math.rad(16) * (1 - moving) * math.sin(clock * 0.55)
 				+ math.rad(5) * (1 - moving) * math.sin(clock * 1.7)
-			blend(neckM, CFrame.Angles(math.rad(26 + 4 * moving), scan, 0))
+			blend(neckM, CFrame.Angles(math.rad(10 + 2 * moving), scan, 0))
 
-			-- Creeping hands: upper arms forward and tucked, forearms raised, wrists dropped;
-			-- a small counter-swing to the opposite leg while moving
-			local swing = 0.18 * moving * math.cos(ph)
-			blend(lShoulder, CFrame.Angles(math.rad(42) - swing, 0, math.rad(12)))
-			blend(rShoulder, CFrame.Angles(math.rad(42) + swing, 0, math.rad(-12)))
-			blend(lElbow, CFrame.Angles(math.rad(62) + swing * 0.5, 0, 0))
-			blend(rElbow, CFrame.Angles(math.rad(62) - swing * 0.5, 0, 0))
-			blend(lWrist, CFrame.Angles(math.rad(-38), 0, math.rad(-6)))
-			blend(rWrist, CFrame.Angles(math.rad(-38), 0, math.rad(6)))
+			-- Tucked arms (crouch-walk reference): elbows bent ~60 deg, forearms level and angled inward in
+			-- front of the chest; a small counter-swing to the opposite leg while moving
+			-- (angles solved by forward kinematics on the R15 rig: forearms level, clear of the torso front, hands at the chest)
+			local swing = 0.12 * moving * math.cos(ph)
+			blend(lShoulder, CFrame.Angles(math.rad(50) - swing, math.rad(-40), math.rad(15)))
+			blend(lElbow, CFrame.Angles(math.rad(60), 0, 0))
+			blend(lWrist, CFrame.Angles(math.rad(-8), 0, 0))
+			if char:FindFirstChild("RZ_EquippedFlashlight") then
+				-- Flashlight hand: the light is welded to the hand at its idle orientation, so keep the hand's
+				-- net pitch at zero (wrist cancels spine + shoulder + elbow) and the beam keeps pointing ahead.
+				local rp = math.rad(28) + swing
+				local re = math.rad(58)
+				blend(rShoulder, CFrame.Angles(rp, 0, 0))
+				blend(rElbow, CFrame.Angles(re, 0, 0))
+				blend(rWrist, CFrame.Angles(-(hunch + rp + re), 0, 0))
+			else
+				blend(rShoulder, CFrame.Angles(math.rad(50) + swing, math.rad(40), math.rad(-15)))
+				blend(rElbow, CFrame.Angles(math.rad(60), 0, 0))
+				blend(rWrist, CFrame.Angles(math.rad(-8), 0, 0))
+			end
 		elseif lowerTorso == nil then
 			-- R6 fallback crouch bend
 			local rootJ = findMotor(char, "HumanoidRootPart", "RootJoint")
