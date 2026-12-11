@@ -254,7 +254,7 @@ function MovementController.Init()
 	-- steps with feet that never slide (stance speed matches ground speed), raised "creeping"
 	-- hands with dropped wrists, and a nervous head scan when standing still. Zero camera motion.
 	local CROUCH_EXTRA_ROOT_DROP = 0.18 -- pelvis drop on top of the HipHeight drop
-	local SNEAK_STRIDE = 0.62 -- foot travels +/- this far from the hip during a step (studs)
+	local SNEAK_STRIDE = 1.1 -- foot travels +/- this far from the hip during a step (studs): long, deliberate creeping steps
 	local SNEAK_LIFT = 0.48 -- swing-foot lift (studs): high, careful knee lift
 	local SNEAK_RATE = math.pi / (2 * SNEAK_STRIDE) -- phase rad per stud => planted feet stay planted
 	local TWO_PI = math.pi * 2

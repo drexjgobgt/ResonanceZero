@@ -75,7 +75,7 @@ Config.LiftBriefingSubtitles = {
 -- Movement & Stamina
 Config.WalkSpeed = 12
 Config.SprintSpeed = 20
-Config.CrouchSpeed = 6
+Config.CrouchSpeed = 5
 Config.StaminaMax = 100
 Config.StaminaDrainPerSec = 20
 Config.StaminaRegenPerSec = 15
