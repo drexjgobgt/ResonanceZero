@@ -1330,29 +1330,7 @@ function ObjectiveService.HandleChallengeAction(player: Player, payload: unknown
 					if onActAdvanceCb then onActAdvanceCb(2) end
 					ObjectiveService.Broadcast(Config.Acts[2].radio)
 				else
-					-- Reveal the nearest remaining dampener to the solver (next minigame)
-					local bestModel: Model? = nil
-					local bestDist = math.huge
-					for _, m in pairs(dampenerModels) do
-						if m.PrimaryPart and m:GetAttribute("Completed") ~= true then
-							local d = (m.PrimaryPart.Position - att.stationPos).Magnitude
-							if d < bestDist then
-								bestDist = d
-								bestModel = m
-							end
-						end
-					end
-					if bestModel and bestModel.PrimaryPart then
-						local left = Config.DampenersTotal - dampenersDone
-						playReveal({
-							targets = { player },
-							shots = { {
-								focus = bestModel.PrimaryPart.Position,
-								dur = 2.8,
-								caption = string.format("NEXT: Acoustic Dampener — %d remaining. Keep it quiet.", left),
-							} },
-						})
-					end
+					-- No cutscene between minigames of the same phase: reveals play only on phase transitions
 					ObjectiveService.Broadcast(string.format("[DISPATCH] Dampener stabilized (%d/%d). Watch your noise.", dampenersDone, Config.DampenersTotal))
 				end
 			else
@@ -1425,8 +1403,6 @@ function ObjectiveService.HandleChallengeAction(player: Player, payload: unknown
 					setModelVisualState(r.panelModel, Config.Colors.CyanZero, false)
 					updateRouterScreenGui(r.panelModel, string.upper(routeKey) .. " PANEL A", nil, true)
 				end
-				local isFinalRelay = relaysDone >= Config.RelaysTotal
-				local revealShots = {}
 				local openDoorFn: (() -> ())? = nil
 				if r.doorPart and r.doorPart.Parent then
 					local door = r.doorPart
@@ -1434,7 +1410,6 @@ function ObjectiveService.HandleChallengeAction(player: Player, payload: unknown
 					local pfMod = door:FindFirstChildOfClass("PathfindingModifier")
 					if pfMod then pfMod.PassThrough = true end
 					door.CanCollide = false
-					table.insert(revealShots, { focus = doorPos, dur = 2.8, caption = string.format("%s soundproof door UNLOCKED.", string.upper(routeKey)) })
 					openDoorFn = function()
 						if not door.Parent then return end
 						TweenService:Create(door, TweenInfo.new(1.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
@@ -1444,28 +1419,9 @@ function ObjectiveService.HandleChallengeAction(player: Player, payload: unknown
 						fireAudioCue({ key = "SoundproofDoorUnlock", position = doorPos, maxDist = 110, volume = 0.85 })
 					end
 				end
-				if not isFinalRelay then
-					-- Next minigame: the other route's Panel A
-					for key, other in pairs(routeStates) do
-						if key ~= routeKey and not other.completed and other.panelModel then
-							local pivot = other.panelModel:GetPivot().Position
-							table.insert(revealShots, {
-								focus = pivot,
-								dur = 2.6,
-								caption = string.format("NEXT: %s Panel A — read the code, route it from Console B.", string.upper(key)),
-							})
-							break
-						end
-					end
-					if #revealShots > 0 then
-						playReveal({ targets = { player }, shots = revealShots, onStart = openDoorFn })
-					elseif openDoorFn then
-						openDoorFn()
-					end
-				elseif openDoorFn then
-					-- Final relay: the Core seal reveal is the shot; this door just opens
-					openDoorFn()
-				end
+				-- No cutscene between minigames of the same phase: the door just opens.
+				-- (The phase-transition reveal — Core seal — covers the final relay.)
+				if openDoorFn then openDoorFn() end
 				if r.doorLight then r.doorLight.Color = Config.Colors.CyanZero end
 				NoiseService.AddBurst(player, Config.NoiseInteractBurst, att.stationPos)
 				fireAudioCue({ key = "TuneLock", position = att.stationPos, maxDist = 90, volume = 0.80 })
