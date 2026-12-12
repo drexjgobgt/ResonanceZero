@@ -18,6 +18,7 @@ local MANAGED_GUIS = {
 	ChallengeGui = { baseW = 1280, baseH = 720, minScale = 0.58, maxScale = 1.12 },
 	RZ_SpectateGui = { baseW = 1280, baseH = 720, minScale = 0.56, maxScale = 1.12 },
 	RZ_SubtitleGui = { baseW = 1280, baseH = 720, minScale = 0.56, maxScale = 1.12 },
+	RZ_QueueGui = { baseW = 1280, baseH = 720, minScale = 0.56, maxScale = 1.12 },
 }
 
 local function ensureGuiScale(gui: ScreenGui, spec: { baseW: number, baseH: number, minScale: number, maxScale: number }, vp: Vector2)

@@ -489,7 +489,14 @@ local function startMenuCamera()
 	end)
 end
 
+local function isMatchServer(): boolean
+	return workspace:GetAttribute("RZ_ServerRole") == "Match"
+end
+
 function MenuController.SetActive(isActive: boolean)
+	if isActive and isMatchServer() then
+		isActive = false
+	end
 	active = isActive
 	if menuGui then
 		menuGui.Enabled = isActive
@@ -732,8 +739,14 @@ function MenuController.Init()
 		end
 	end)
 
+	workspace:GetAttributeChangedSignal("RZ_ServerRole"):Connect(function()
+		if isMatchServer() and active then
+			MenuController.SetActive(false)
+		end
+	end)
+
 	applySettings(false)
-	MenuController.SetActive(true)
+	MenuController.SetActive(not isMatchServer())
 end
 
 return MenuController

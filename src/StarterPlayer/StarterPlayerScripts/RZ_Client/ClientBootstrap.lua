@@ -26,6 +26,7 @@ local EchoClientController = require(script.Parent:WaitForChild("EchoClientContr
 local HorrorAtmosphereController = require(script.Parent:WaitForChild("HorrorAtmosphereController"))
 local UiScaleController = require(script.Parent:WaitForChild("UiScaleController"))
 local SpectateController = require(script.Parent:WaitForChild("SpectateController"))
+local QueueController = require(script.Parent:WaitForChild("QueueController"))
 
 local localPlayer = Players.LocalPlayer
 
@@ -44,11 +45,13 @@ StoreController.Init()
 EchoClientController.Init()
 HorrorAtmosphereController.Init()
 MenuController.Init()
+QueueController.Init()
 UiScaleController.Init()
 SpectateController.Init()
 
 local function applyClientViewState()
-	local inMenu = localPlayer:GetAttribute("InMenu") == true
+	local isMatchServer = workspace:GetAttribute("RZ_ServerRole") == "Match"
+	local inMenu = (not isMatchServer) and (localPlayer:GetAttribute("InMenu") == true)
 	local matchState = tostring(Shared:GetAttribute("MatchState") or "Lobby")
 	local inMatch = localPlayer:GetAttribute("InMatch") == true
 
@@ -273,6 +276,7 @@ HudController.SetCallbacks(
 )
 
 Shared:GetAttributeChangedSignal("MatchState"):Connect(applyClientViewState)
+workspace:GetAttributeChangedSignal("RZ_ServerRole"):Connect(applyClientViewState)
 localPlayer:GetAttributeChangedSignal("InMenu"):Connect(applyClientViewState)
 localPlayer:GetAttributeChangedSignal("InMatch"):Connect(applyClientViewState)
 localPlayer:GetAttributeChangedSignal("InEndingScreen"):Connect(applyClientViewState)

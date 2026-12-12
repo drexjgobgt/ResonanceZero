@@ -13,8 +13,8 @@ local Config = require(Shared:WaitForChild("Config"))
 local UiTheme = require(Shared:WaitForChild("UiTheme"))
 local Remotes = ReplicatedStorage:WaitForChild("RZ_Remotes")
 
-local LobbyReadyRemote = Remotes:WaitForChild("LobbyReady") :: RemoteEvent
-local LobbyStateRemote = Remotes:WaitForChild("LobbyState") :: RemoteEvent
+local LobbyReadyRemote = Remotes:WaitForChild("LobbyReady", 5) :: RemoteEvent?
+local LobbyStateRemote = Remotes:WaitForChild("LobbyState", 5) :: RemoteEvent?
 local ObjectiveStateRemote = Remotes:WaitForChild("ObjectiveState") :: RemoteEvent
 local ChaseCueRemote = Remotes:WaitForChild("ChaseCue") :: RemoteEvent
 local JumpscareRemote = Remotes:WaitForChild("Jumpscare") :: RemoteEvent
@@ -1643,10 +1643,22 @@ function HudController.Init()
 		local actions = lobbyGui:FindFirstChild("LobbyActions")
 		local readyBtn = if actions then actions:FindFirstChild("Btn_Ready") :: TextButton? else nil
 		if readyBtn then
-			readyBtn.Activated:Connect(function()
-				AudioController.PlayUiClick(1.0)
-				LobbyReadyRemote:FireServer()
-			end)
+			readyBtn.Visible = false
+			if LobbyReadyRemote then
+				readyBtn.Activated:Connect(function()
+					AudioController.PlayUiClick(1.0)
+					LobbyReadyRemote:FireServer()
+				end)
+			end
+		end
+		local gearHint = if actions then actions:FindFirstChild("GearHint") :: TextLabel? else nil
+		if gearHint then
+			gearHint.Text = "Walk into a LIFT to queue  |  [F] Flashlight, [Shift] Sprint, [C] Crouch, [E] Lockers"
+		end
+		local slotsPanel = lobbyGui:FindFirstChild("SlotsPanel")
+		local squadMeta = if slotsPanel then slotsPanel:FindFirstChild("SquadMeta") :: TextLabel? else nil
+		if squadMeta then
+			squadMeta.Text = "Walk into a LIFT to queue"
 		end
 		local backMenuBtn = lobbyGui:FindFirstChild("Btn_BackMenu", true) :: TextButton?
 		if backMenuBtn then
@@ -1802,7 +1814,8 @@ function HudController.Init()
 		llRemote.OnClientEvent:Connect(handleLifeLostEvent)
 	end
 
-	LobbyStateRemote.OnClientEvent:Connect(function(payload: any)
+	if LobbyStateRemote then
+		LobbyStateRemote.OnClientEvent:Connect(function(payload: any)
 		if typeof(payload) ~= "table" then return end
 		if onLobbyPayloadCb then
 			onLobbyPayloadCb(tostring(payload.squadCode or "RZ-0000"), payload.isPublic == true, tostring(payload.difficulty or "Standard"))
@@ -1813,7 +1826,7 @@ function HudController.Init()
 		if sp then
 			local meta = sp:FindFirstChild("SquadMeta") :: TextLabel?
 			if meta then
-				meta.Text = string.format("CODE: %s  |  %s  |  MIN %d", tostring(payload.squadCode or ""), string.upper(tostring(payload.difficulty or "STANDARD")), tonumber(payload.minPlayers) or 4)
+				meta.Text = string.format("Walk into a LIFT to queue  |  %s", string.upper(tostring(payload.difficulty or "STANDARD")))
 			end
 			local rows = sp:FindFirstChild("Rows")
 			if rows and typeof(payload.slots) == "table" then
@@ -1851,13 +1864,7 @@ function HudController.Init()
 		local actions = lobbyGui:FindFirstChild("LobbyActions")
 		local readyBtn = if actions then actions:FindFirstChild("Btn_Ready") :: TextButton? else nil
 		if readyBtn then
-			local amReady = localPlayer:GetAttribute("Ready") == true
-			readyBtn.Text = if amReady then "CANCEL READY" else "READY FOR DESCENT"
-			UiTheme.ApplyButton(readyBtn, if amReady then UiTheme.Palette.CrimsonBright else UiTheme.Palette.TealBright, {
-				fillMix = 0.24,
-				textColor = UiTheme.Palette.Bone,
-				withScratches = true,
-			})
+			readyBtn.Visible = false
 		end
 
 		local cdBanner = lobbyGui:FindFirstChild("CountdownBanner") :: Frame?
@@ -1877,6 +1884,7 @@ function HudController.Init()
 			end
 		end
 	end)
+	end
 
 	ObjectiveStateRemote.OnClientEvent:Connect(function(payload: any)
 		if typeof(payload) ~= "table" then return end
