@@ -32,6 +32,10 @@ function LobbyService.GetSquadCode(): string
 end
 
 function LobbyService.GetDifficulty(): string
+	local sharedDiff = Shared:GetAttribute("Difficulty")
+	if sharedDiff == "Standard" or sharedDiff == "Hardcore" then
+		difficulty = sharedDiff
+	end
 	return difficulty
 end
 
@@ -60,6 +64,10 @@ end
 function LobbyService.Broadcast()
 	local state = tostring(Shared:GetAttribute("MatchState") or "Lobby")
 	local isMatch = workspace:GetAttribute("RZ_ServerRole") == "Match"
+	local sharedDiff = Shared:GetAttribute("Difficulty")
+	if sharedDiff == "Standard" or sharedDiff == "Hardcore" then
+		difficulty = sharedDiff
+	end
 
 	if state == "Descending" then
 		updateElevatorSign("DESCENDING TO SECTOR 0 // 0.0 Hz")

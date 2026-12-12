@@ -54,7 +54,10 @@ local expectedSquadCount = 0
 local acceptedMatchPlayers: { Player } = {}
 local rejectedMatchPlayers: { [Player]: boolean } = {}
 local matchWaitToken = 0
+local matchWaitCharConns: { [Player]: RBXScriptConnection } = {}
+local matchWaitHeldPlayers: { [Player]: boolean } = {}
 local pendingReturnTeleports: { [Player]: { retried: boolean } } = {}
+local releaseAllMatchWaitHolds: () -> ()
 
 local function isMatchServer(): boolean
 	return workspace:GetAttribute("RZ_ServerRole") == "Match"
@@ -695,6 +698,7 @@ local function cancelCutscenes()
 end
 
 function MatchService.FinishResetToLobby()
+	releaseAllMatchWaitHolds()
 	if isMatchServer() and not RunService:IsStudio() then
 		matchToken += 1
 		matchServerStarted = true
@@ -974,12 +978,79 @@ leaveMatchToLobby = function(player: Player)
 	end
 end
 
-local function placePlayerInLobbyCabSlot(player: Player, slotIndex: number)
+local function getLobbyCabSlotCFrame(slotIndex: number): CFrame?
 	local lobby = workspace:FindFirstChild("Lobby")
 	local lobbyCab = if lobby then lobby:FindFirstChild("RZ_PH_ElevatorCab") else nil
-	local slot = if lobbyCab then lobbyCab:FindFirstChild("Slot" .. math.min(math.max(1, slotIndex), 6)) else nil
+	if not lobbyCab then return nil end
+
+	local slot = lobbyCab:FindFirstChild("Slot" .. math.min(math.max(1, slotIndex), 6))
 	if slot and slot:IsA("BasePart") then
-		teleportPlayerToCFrame(player, CFrame.lookAt(slot.Position + Vector3.new(0, 3.2, 0), slot.Position + Vector3.new(0, 3.2, 10)))
+		return CFrame.lookAt(slot.Position + Vector3.new(0, 3.2, 0), slot.Position + Vector3.new(0, 3.2, 10))
+	end
+	local prim = lobbyCab:FindFirstChild("Primary")
+	if prim and prim:IsA("BasePart") then
+		return CFrame.lookAt(prim.Position + Vector3.new(0, 3.2, 0), prim.Position + Vector3.new(0, 3.2, 10))
+	end
+	return nil
+end
+
+local function placePlayerInLobbyCabSlot(player: Player, slotIndex: number)
+	local cf = getLobbyCabSlotCFrame(slotIndex)
+	if cf then
+		teleportPlayerToCFrame(player, cf)
+	end
+end
+
+local function holdPlayerInLobbyCabSlot(player: Player, slotIndex: number)
+	local cf = getLobbyCabSlotCFrame(slotIndex)
+	if not cf then return end
+	local char = player.Character
+	local hrp = if char then char:FindFirstChild("HumanoidRootPart") else nil
+	local hum = if char then char:FindFirstChildOfClass("Humanoid") else nil
+	if hrp and hrp:IsA("BasePart") then
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		hrp.CFrame = cf
+		hrp.Anchored = true
+		matchWaitHeldPlayers[player] = true
+	end
+	if hum then
+		hum.WalkSpeed = 0
+	end
+end
+
+local function releaseMatchWaitHold(player: Player)
+	local conn = matchWaitCharConns[player]
+	if conn then
+		conn:Disconnect()
+		matchWaitCharConns[player] = nil
+	end
+	if matchWaitHeldPlayers[player] then
+		matchWaitHeldPlayers[player] = nil
+		local char = player.Character
+		local hrp = if char then char:FindFirstChild("HumanoidRootPart") else nil
+		local hum = if char then char:FindFirstChildOfClass("Humanoid") else nil
+		if hrp and hrp:IsA("BasePart") then
+			hrp.Anchored = false
+			hrp.AssemblyLinearVelocity = Vector3.zero
+		end
+		if hum then
+			hum.WalkSpeed = Config.WalkSpeed
+		end
+	end
+end
+
+releaseAllMatchWaitHolds = function()
+	local toRelease: { Player } = {}
+	for p in pairs(matchWaitCharConns) do
+		table.insert(toRelease, p)
+	end
+	for p in pairs(matchWaitHeldPlayers) do
+		if not table.find(toRelease, p) then
+			table.insert(toRelease, p)
+		end
+	end
+	for _, p in ipairs(toRelease) do
+		releaseMatchWaitHold(p)
 	end
 end
 
@@ -1114,23 +1185,39 @@ function MatchService.HandleMatchServerPlayerAdded(player: Player, teleportData:
 	player:SetAttribute("InMenu", false)
 	player:SetAttribute("Ready", false)
 
-	local waitCharConn: RBXScriptConnection? = nil
+	local prevConn = matchWaitCharConns[player]
+	if prevConn then
+		prevConn:Disconnect()
+		matchWaitCharConns[player] = nil
+	end
+
 	local function positionWaitingPlayer(char: Model)
 		local hrp = char:WaitForChild("HumanoidRootPart", 5)
 		if not (hrp and hrp:IsA("BasePart")) then return end
 		if player.Parent ~= Players or rejectedMatchPlayers[player] then
-			if waitCharConn then waitCharConn:Disconnect(); waitCharConn = nil end
+			releaseMatchWaitHold(player)
 			return
 		end
-		local st = MatchService.GetState()
-		if st == "Lobby" then
-			placePlayerInLobbyCabSlot(player, slotIdx)
-		elseif waitCharConn then
-			waitCharConn:Disconnect()
-			waitCharConn = nil
+		if MatchService.GetState() ~= "Lobby" then
+			releaseMatchWaitHold(player)
+			return
 		end
+		holdPlayerInLobbyCabSlot(player, slotIdx)
+
+		-- Re-enforce after the engine finishes initial SpawnLocation placement so players
+		-- are never visibly standing in the lobby before StartDescent begins.
+		task.spawn(function()
+			RunService.Heartbeat:Wait()
+			if player.Parent == Players and player.Character == char and MatchService.GetState() == "Lobby" and not rejectedMatchPlayers[player] then
+				holdPlayerInLobbyCabSlot(player, slotIdx)
+			end
+			task.wait(0.15)
+			if player.Parent == Players and player.Character == char and MatchService.GetState() == "Lobby" and not rejectedMatchPlayers[player] then
+				holdPlayerInLobbyCabSlot(player, slotIdx)
+			end
+		end)
 	end
-	waitCharConn = player.CharacterAdded:Connect(positionWaitingPlayer)
+	matchWaitCharConns[player] = player.CharacterAdded:Connect(positionWaitingPlayer)
 	if player.Character then
 		task.spawn(positionWaitingPlayer, player.Character)
 	end
@@ -1142,12 +1229,17 @@ function MatchService.HandleMatchServerPlayerAdded(player: Player, teleportData:
 	return true
 end
 
-function MatchService.StartDescent(readyPlayers: { Player })
+function MatchService.StartDescent(readyPlayers: { Player }, difficultyOverride: string?)
 	if MatchService.GetState() ~= "Lobby" and MatchService.GetState() ~= "Countdown" then
 		return
 	end
 	matchToken += 1
 	local token = matchToken
+	releaseAllMatchWaitHolds()
+
+	if difficultyOverride == "Standard" or difficultyOverride == "Hardcore" then
+		Shared:SetAttribute("Difficulty", difficultyOverride)
+	end
 
 	activeParticipants = {}
 	for _, p in ipairs(readyPlayers) do
@@ -1351,6 +1443,7 @@ function MatchService.StartDescent(readyPlayers: { Player })
 end
 
 function MatchService.HandlePlayerLeaving(player: Player)
+	releaseMatchWaitHold(player)
 	clearSpectateFocus(player)
 	reviveOfferTokens[player] = nil
 	pendingReturnTeleports[player] = nil

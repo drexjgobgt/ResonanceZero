@@ -13,8 +13,21 @@ Config.CountdownNormal = 10
 Config.CountdownFull = 3
 Config.QueueCountdownNormal = 20
 Config.QueueCountdownFull = 5
+Config.QueueCountdownSolo = 3
 Config.QueueLockDuration = 3
+Config.QueueStudioTransitionDelay = 2.5
+Config.QueueDeniedDuration = 6.0
+Config.QueuePartyInviteDuration = 10.0
+Config.QueuePartyInviteRange = 40.0
 Config.QueuePollInterval = 0.2
+Config.QueueRooms = {
+	[1] = { Mode = "Solo",    Difficulty = "Standard", MaxPlayers = 1 },
+	[2] = { Mode = "Public",  Difficulty = "Standard", MaxPlayers = 6 },
+	[3] = { Mode = "Public",  Difficulty = "Standard", MaxPlayers = 6 },
+	[4] = { Mode = "Public",  Difficulty = "Hardcore", MaxPlayers = 6 },
+	[5] = { Mode = "Public",  Difficulty = "Hardcore", MaxPlayers = 6 },
+	[6] = { Mode = "Private", Difficulty = "Standard", MaxPlayers = 6 },
+}
 Config.MatchSquadWaitTimeout = 25
 Config.DescentDuration = 29.0
 Config.EndScreenReturnDelay = 20
@@ -293,6 +306,9 @@ Config.RemoteRateLimits = {
 	MenuAction = 0.4,
 	LobbyReady = 0.3,
 	QueueLeave = 0.4,
+	QueueJoinCode = 0.5,
+	QueueSetDifficulty = 0.4,
+	QueueAcceptInvite = 0.5,
 	Interact = 0.35,
 	FlashlightToggle = 0.2,
 	HideRequest = 0.4,

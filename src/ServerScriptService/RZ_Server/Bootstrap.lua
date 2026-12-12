@@ -31,6 +31,10 @@ local _AudioCueRemote = ensureRemote("AudioCue", "RemoteEvent") :: RemoteEvent
 local _LifeLostRemote = ensureRemote("LifeLost", "RemoteEvent") :: RemoteEvent
 local _CutsceneRemote = ensureRemote("CutsceneEvent", "RemoteEvent") :: RemoteEvent
 local _QueueLeaveRemote = ensureRemote("QueueLeave", "RemoteEvent") :: RemoteEvent
+local _QueueInfoRemote = ensureRemote("QueueInfo", "RemoteEvent") :: RemoteEvent
+local _QueueJoinCodeRemote = ensureRemote("QueueJoinCode", "RemoteEvent") :: RemoteEvent
+local _QueueSetDifficultyRemote = ensureRemote("QueueSetDifficulty", "RemoteEvent") :: RemoteEvent
+local _QueueAcceptInviteRemote = ensureRemote("QueueAcceptInvite", "RemoteEvent") :: RemoteEvent
 
 -- Determine server role as early as possible so clients can skip Main Menu/Lobby UI on reserved match servers.
 -- Live reserved servers always have PrivateServerId ~= "" and PrivateServerOwnerId == 0.
@@ -81,7 +85,11 @@ end
 local function onCharacterAdded(player: Player, char: Model)
 	local hum = char:WaitForChild("Humanoid", 5) :: Humanoid?
 	if hum then
-		hum.WalkSpeed = Config.WalkSpeed
+		if serverRole == "Match" and MatchService.GetState() == "Lobby" then
+			hum.WalkSpeed = 0
+		else
+			hum.WalkSpeed = Config.WalkSpeed
+		end
 		hum.JumpPower = 0
 		hum.JumpHeight = 0
 	end
@@ -117,6 +125,8 @@ local function onPlayerAdded(player: Player)
 	player:SetAttribute("InMenu", not isMatch)
 	player:SetAttribute("Ready", false)
 	player:SetAttribute("RZ_QueueRoom", 0)
+	player:SetAttribute("RZ_QueueDenied", 0)
+	player:SetAttribute("RZ_PartyInvite", 0)
 	player:SetAttribute("Alive", false)
 	player:SetAttribute("Hidden", false)
 	player:SetAttribute("InMatch", false)
@@ -416,6 +426,8 @@ if RunService:IsStudio() then
 				ok = true,
 				serverRole = workspace:GetAttribute("RZ_ServerRole"),
 				playerRoom = player:GetAttribute("RZ_QueueRoom"),
+				queueDenied = player:GetAttribute("RZ_QueueDenied"),
+				partyInvite = player:GetAttribute("RZ_PartyInvite"),
 				queue = QueueService.GetDebugState(),
 			}
 		elseif cmd == "ForceLaunchQueue" then
@@ -455,10 +467,15 @@ MatchService.Init()
 LobbyService.Init()
 QueueService.Init(serverRole == "Lobby")
 
-local function startDescent(readyPlayers: { Player })
-	MatchService.StartDescent(readyPlayers)
+local function startDescent(readyPlayers: { Player }, difficulty: string?)
+	if difficulty == "Standard" or difficulty == "Hardcore" then
+		LobbyService.SetSquadSettings(nil, difficulty)
+	end
+	MatchService.StartDescent(readyPlayers, difficulty)
 end
-LobbyService.SetStartDescentCallback(startDescent)
+LobbyService.SetStartDescentCallback(function(readyPlayers: { Player })
+	startDescent(readyPlayers, nil)
+end)
 QueueService.SetStudioLaunchCallback(startDescent)
 MatchService.SetLobbyResetCallback(function()
 	LobbyService.OnReturnedToLobby()
