@@ -6,6 +6,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local ServerStorage = game:GetService("ServerStorage")
+local TeleportService = game:GetService("TeleportService")
 local TweenService = game:GetService("TweenService")
 
 local Shared = ReplicatedStorage:WaitForChild("RZ_Shared")
@@ -44,6 +45,117 @@ local cutsceneEpoch = 0
 local reviveOfferTokens: { [Player]: number } = {}
 -- Spectator streaming anchors (StreamingEnabled: keep the spectated area replicated)
 local spectateFocus: { [Player]: BasePart } = {}
+
+-- Match server (reserved server) squad & return-to-lobby teleport state
+local matchServerInitialized = false
+local matchServerStarted = false
+local expectedSquadSet: { [number]: boolean }? = nil
+local expectedSquadCount = 0
+local acceptedMatchPlayers: { Player } = {}
+local rejectedMatchPlayers: { [Player]: boolean } = {}
+local matchWaitToken = 0
+local pendingReturnTeleports: { [Player]: { retried: boolean } } = {}
+
+local function isMatchServer(): boolean
+	return workspace:GetAttribute("RZ_ServerRole") == "Match"
+end
+
+function MatchService.IsMatchServer(): boolean
+	return isMatchServer()
+end
+
+local function teleportPlayersToPublicLobby(playersToSend: { Player })
+	if RunService:IsStudio() then
+		-- Studio cannot call TeleportService; fall back to local lobby placement
+		for _, p in ipairs(playersToSend) do
+			if p.Parent == Players then
+				MatchService.TeleportToLobby(p)
+			end
+		end
+		return
+	end
+
+	local valid: { Player } = {}
+	for _, p in ipairs(playersToSend) do
+		if p.Parent == Players and not pendingReturnTeleports[p] then
+			pendingReturnTeleports[p] = { retried = false }
+			table.insert(valid, p)
+		end
+	end
+	if #valid == 0 then return end
+
+	local placeId = game.PlaceId
+	task.spawn(function()
+		local ok, err = pcall(function()
+			-- No access code / no ReservedServerId -> public lobby server of this place
+			TeleportService:TeleportAsync(placeId, valid)
+		end)
+		if not ok then
+			warn("[MatchService] Return-to-lobby TeleportAsync failed: " .. tostring(err))
+			task.wait(1.5)
+			for _, p in ipairs(valid) do
+				local pending = pendingReturnTeleports[p]
+				if p.Parent == Players and pending and not pending.retried then
+					pending.retried = true
+					local rOk, rErr = pcall(function()
+						TeleportService:TeleportAsync(placeId, { p })
+					end)
+					if not rOk then
+						warn("[MatchService] Return-to-lobby retry failed for " .. p.Name .. ": " .. tostring(rErr))
+						pendingReturnTeleports[p] = nil
+					end
+				else
+					pendingReturnTeleports[p] = nil
+				end
+			end
+		end
+	end)
+end
+
+local function onReturnTeleportInitFailed(
+	player: Player,
+	teleportResult: Enum.TeleportResult,
+	errorMessage: string,
+	_placeId: number,
+	_teleportOptions: TeleportOptions
+)
+	local pending = pendingReturnTeleports[player]
+	if not pending then return end
+
+	warn(string.format(
+		"[MatchService] Return-to-lobby TeleportInitFailed for %s (%s): %s (retried=%s)",
+		player.Name,
+		tostring(teleportResult),
+		tostring(errorMessage),
+		tostring(pending.retried)
+	))
+
+	if player.Parent ~= Players then
+		pendingReturnTeleports[player] = nil
+		return
+	end
+
+	if not pending.retried then
+		pending.retried = true
+		local placeId = game.PlaceId
+		task.delay(1.5, function()
+			if pendingReturnTeleports[player] ~= pending then return end
+			if player.Parent ~= Players then
+				pendingReturnTeleports[player] = nil
+				return
+			end
+			local ok, err = pcall(function()
+				TeleportService:TeleportAsync(placeId, { player })
+			end)
+			if not ok then
+				warn("[MatchService] Return-to-lobby retry threw for " .. player.Name .. ": " .. tostring(err))
+				pendingReturnTeleports[player] = nil
+			end
+		end)
+	else
+		pendingReturnTeleports[player] = nil
+	end
+end
 
 local function clearSpectateFocus(player: Player)
 	local part = spectateFocus[player]
@@ -262,6 +374,31 @@ local leaveMatchToLobby: (Player) -> ()
 
 function MatchService.ReturnPlayerToLobby(player: Player)
 	local st = MatchService.GetState()
+	if isMatchServer() and not RunService:IsStudio() then
+		if (st == "Act1" or st == "Act2" or st == "Act3") and table.find(activeParticipants, player) then
+			if player:GetAttribute("Alive") == true then return end
+			local idx = table.find(activeParticipants, player)
+			if idx then
+				table.remove(activeParticipants, idx)
+			end
+			DataService.RecordMatchEnd(player, false, math.max(1, math.floor(os.clock() - matchStartTime)))
+			closeReviveOffer(player)
+			clearSpectateFocus(player)
+			player:SetAttribute("InMatch", false)
+			player:SetAttribute("Spectating", false)
+			teleportPlayersToPublicLobby({ player })
+			if #activeParticipants == 0 then
+				MatchService.FinishResetToLobby()
+			else
+				MatchService.CheckAllEliminated()
+			end
+			return
+		end
+		player:SetAttribute("InEndingScreen", false)
+		teleportPlayersToPublicLobby({ player })
+		return
+	end
+
 	if (st == "Act1" or st == "Act2" or st == "Act3") and table.find(activeParticipants, player) then
 		-- Mid-match exit is only for players who are out of lives (Exit to Lobby on the down screen)
 		if player:GetAttribute("Alive") == true then return end
@@ -558,6 +695,29 @@ local function cancelCutscenes()
 end
 
 function MatchService.FinishResetToLobby()
+	if isMatchServer() and not RunService:IsStudio() then
+		matchToken += 1
+		matchServerStarted = true
+		cancelCutscenes()
+		EntityService.Despawn()
+		NoiseService.ClearWorldNoise()
+		ObjectiveService.Cleanup()
+		HideService.ReleaseAll()
+		JumpscareService.Reset()
+		PhantomScareService.ResetRoundCounts()
+
+		local remaining: { Player } = {}
+		for _, p in ipairs(Players:GetPlayers()) do
+			p:SetAttribute("InEndingScreen", false)
+			table.insert(remaining, p)
+		end
+		table.clear(activeParticipants)
+		if #remaining > 0 then
+			teleportPlayersToPublicLobby(remaining)
+		end
+		return
+	end
+
 	if MatchService.GetState() == "Lobby" then return end
 	matchToken += 1
 	cancelCutscenes()
@@ -653,9 +813,11 @@ function MatchService.EndMatch(result: "Victory" | "TrueEnding" | "Defeat")
 		end
 	end
 
-	task.defer(function()
-		resetMapFromTemplate()
-	end)
+	if not (isMatchServer() and not RunService:IsStudio()) then
+		task.defer(function()
+			resetMapFromTemplate()
+		end)
+	end
 
 	task.delay(Config.EndScreenReturnDelay, function()
 		if matchToken == token and MatchService.GetState() == "Ending" then
@@ -812,6 +974,174 @@ leaveMatchToLobby = function(player: Player)
 	end
 end
 
+local function placePlayerInLobbyCabSlot(player: Player, slotIndex: number)
+	local lobby = workspace:FindFirstChild("Lobby")
+	local lobbyCab = if lobby then lobby:FindFirstChild("RZ_PH_ElevatorCab") else nil
+	local slot = if lobbyCab then lobbyCab:FindFirstChild("Slot" .. math.min(math.max(1, slotIndex), 6)) else nil
+	if slot and slot:IsA("BasePart") then
+		teleportPlayerToCFrame(player, CFrame.lookAt(slot.Position + Vector3.new(0, 3.2, 0), slot.Position + Vector3.new(0, 3.2, 10)))
+	end
+end
+
+local function getPresentAcceptedPlayers(): { Player }
+	local present: { Player } = {}
+	for _, p in ipairs(acceptedMatchPlayers) do
+		if p.Parent == Players and not rejectedMatchPlayers[p] then
+			table.insert(present, p)
+		end
+	end
+	return present
+end
+
+local function triggerMatchServerStart()
+	if matchServerStarted then return end
+	matchServerStarted = true
+	matchWaitToken += 1
+
+	task.spawn(function()
+		-- Wait briefly (up to 3s) for joining squadmates' characters to spawn before sealing lift doors
+		local deadline = os.clock() + 3.0
+		while os.clock() < deadline do
+			local present = getPresentAcceptedPlayers()
+			if #present == 0 then
+				return
+			end
+			local allReady = true
+			for _, p in ipairs(present) do
+				local char = p.Character
+				local hrp = if char then char:FindFirstChild("HumanoidRootPart") else nil
+				if not (hrp and hrp:IsA("BasePart")) then
+					allReady = false
+					break
+				end
+			end
+			if allReady then break end
+			task.wait(0.2)
+		end
+
+		local finalSquad = getPresentAcceptedPlayers()
+		if #finalSquad > 0 then
+			MatchService.StartDescent(finalSquad)
+		end
+	end)
+end
+
+local function checkExpectedSquadReady(): boolean
+	local present = getPresentAcceptedPlayers()
+	if #present == 0 then return false end
+	if #present >= Config.MaxPlayers then
+		return true
+	end
+	if expectedSquadSet ~= nil and expectedSquadCount > 0 then
+		local presentById: { [number]: boolean } = {}
+		for _, p in ipairs(present) do
+			presentById[p.UserId] = true
+		end
+		for uid in pairs(expectedSquadSet) do
+			if not presentById[uid] then
+				return false
+			end
+		end
+		return true
+	end
+	return false
+end
+
+function MatchService.HandleMatchServerPlayerAdded(player: Player, teleportData: { [string]: any }?): boolean
+	-- Match already started or ended: return late/stray player to a public lobby server
+	if matchServerStarted or MatchService.GetState() ~= "Lobby" then
+		rejectedMatchPlayers[player] = true
+		teleportPlayersToPublicLobby({ player })
+		return false
+	end
+
+	-- Initialize expected squad from the first arriving player's TeleportData
+	if not matchServerInitialized then
+		matchServerInitialized = true
+		if typeof(teleportData) == "table" then
+			local diff = teleportData.difficulty
+			if diff == "Standard" or diff == "Hardcore" then
+				Shared:SetAttribute("Difficulty", diff)
+			end
+			local rawSquad = teleportData.squad
+			if typeof(rawSquad) == "table" then
+				local set: { [number]: boolean } = {}
+				local cnt = 0
+				for _, uid in ipairs(rawSquad :: { any }) do
+					if typeof(uid) == "number" and uid > 0 then
+						local id = math.floor(uid)
+						if not set[id] and cnt < Config.MaxPlayers then
+							set[id] = true
+							cnt += 1
+						end
+					end
+				end
+				if cnt > 0 then
+					expectedSquadSet = set
+					expectedSquadCount = cnt
+				end
+			end
+		end
+
+		matchWaitToken += 1
+		local tok = matchWaitToken
+		local waitTimeout = if expectedSquadSet ~= nil then (Config.MatchSquadWaitTimeout or 25) else 5
+		task.delay(waitTimeout, function()
+			if matchWaitToken == tok and not matchServerStarted then
+				triggerMatchServerStart()
+			end
+		end)
+	end
+
+	-- Enforce squad membership and 6-player match cap
+	if expectedSquadSet ~= nil and not expectedSquadSet[player.UserId] then
+		rejectedMatchPlayers[player] = true
+		teleportPlayersToPublicLobby({ player })
+		return false
+	end
+
+	local present = getPresentAcceptedPlayers()
+	if not table.find(present, player) then
+		if #present >= Config.MaxPlayers then
+			rejectedMatchPlayers[player] = true
+			teleportPlayersToPublicLobby({ player })
+			return false
+		end
+		table.insert(acceptedMatchPlayers, player)
+	end
+
+	local slotIdx = table.find(acceptedMatchPlayers, player) or 1
+	player:SetAttribute("InMenu", false)
+	player:SetAttribute("Ready", false)
+
+	local waitCharConn: RBXScriptConnection? = nil
+	local function positionWaitingPlayer(char: Model)
+		local hrp = char:WaitForChild("HumanoidRootPart", 5)
+		if not (hrp and hrp:IsA("BasePart")) then return end
+		if player.Parent ~= Players or rejectedMatchPlayers[player] then
+			if waitCharConn then waitCharConn:Disconnect(); waitCharConn = nil end
+			return
+		end
+		local st = MatchService.GetState()
+		if st == "Lobby" then
+			placePlayerInLobbyCabSlot(player, slotIdx)
+		elseif waitCharConn then
+			waitCharConn:Disconnect()
+			waitCharConn = nil
+		end
+	end
+	waitCharConn = player.CharacterAdded:Connect(positionWaitingPlayer)
+	if player.Character then
+		task.spawn(positionWaitingPlayer, player.Character)
+	end
+
+	if checkExpectedSquadReady() then
+		triggerMatchServerStart()
+	end
+
+	return true
+end
+
 function MatchService.StartDescent(readyPlayers: { Player })
 	if MatchService.GetState() ~= "Lobby" and MatchService.GetState() ~= "Countdown" then
 		return
@@ -821,7 +1151,7 @@ function MatchService.StartDescent(readyPlayers: { Player })
 
 	activeParticipants = {}
 	for _, p in ipairs(readyPlayers) do
-		if p.Parent == Players then
+		if p.Parent == Players and #activeParticipants < Config.MaxPlayers then
 			table.insert(activeParticipants, p)
 		end
 	end
@@ -839,6 +1169,7 @@ function MatchService.StartDescent(readyPlayers: { Player })
 
 	local lobby = workspace:FindFirstChild("Lobby")
 	local lobbyCab = if lobby then lobby:FindFirstChild("RZ_PH_ElevatorCab") else nil
+	local descentSpawnConns: { RBXScriptConnection } = {}
 	for idx, p in ipairs(activeParticipants) do
 		p:SetAttribute("InMenu", false)
 		p:SetAttribute("InMatch", true)
@@ -855,10 +1186,21 @@ function MatchService.StartDescent(readyPlayers: { Player })
 		NoiseService.ResetPlayer(p)
 		NoiseService.SetLureStock(p, startStock)
 
-		local slot = if lobbyCab then lobbyCab:FindFirstChild("Slot" .. math.min(idx, 6)) else nil
-		if slot and slot:IsA("BasePart") then
-			-- Face +Z (toward the elevator doors)
-			teleportPlayerToCFrame(p, CFrame.lookAt(slot.Position + Vector3.new(0, 3.2, 0), slot.Position + Vector3.new(0, 3.2, 10)))
+		placePlayerInLobbyCabSlot(p, idx)
+		-- If a freshly joined Match server player's character finishes spawning right as Descent starts, place them in cab
+		local cConn: RBXScriptConnection? = nil
+		cConn = p.CharacterAdded:Connect(function(char: Model)
+			if matchToken ~= token or MatchService.GetState() ~= "Descending" then
+				if cConn then cConn:Disconnect(); cConn = nil end
+				return
+			end
+			char:WaitForChild("HumanoidRootPart", 5)
+			if matchToken == token and MatchService.GetState() == "Descending" and p.Parent == Players then
+				placePlayerInLobbyCabSlot(p, idx)
+			end
+		end)
+		if cConn then
+			table.insert(descentSpawnConns, cConn)
 		end
 	end
 
@@ -922,7 +1264,12 @@ function MatchService.StartDescent(readyPlayers: { Player })
 		fireLiftEvent(activeParticipants, { phase = "Blackout" })
 
 		-- 00:21.9: Seamless teleport from Lobby cab to Map cab preserving relative offset & facing orientation
-		if not waitUntil(tl.TeleportAt) then return end
+		if not waitUntil(tl.TeleportAt) then
+			for _, c in ipairs(descentSpawnConns) do c:Disconnect() end
+			return
+		end
+		for _, c in ipairs(descentSpawnConns) do c:Disconnect() end
+		table.clear(descentSpawnConns)
 		local connected: { Player } = {}
 		for _, p in ipairs(activeParticipants) do
 			if p.Parent == Players then
@@ -1006,6 +1353,12 @@ end
 function MatchService.HandlePlayerLeaving(player: Player)
 	clearSpectateFocus(player)
 	reviveOfferTokens[player] = nil
+	pendingReturnTeleports[player] = nil
+	rejectedMatchPlayers[player] = nil
+	local accIdx = table.find(acceptedMatchPlayers, player)
+	if accIdx then
+		table.remove(acceptedMatchPlayers, accIdx)
+	end
 	local idx = table.find(activeParticipants, player)
 	if idx then
 		table.remove(activeParticipants, idx)
@@ -1068,6 +1421,8 @@ function MatchService.Init()
 			end
 		end)
 	end
+
+	TeleportService.TeleportInitFailed:Connect(onReturnTeleportInitFailed)
 end
 
 return MatchService

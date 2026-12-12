@@ -30,6 +30,16 @@ local _LiftSequenceRemote = ensureRemote("LiftSequence", "RemoteEvent") :: Remot
 local _AudioCueRemote = ensureRemote("AudioCue", "RemoteEvent") :: RemoteEvent
 local _LifeLostRemote = ensureRemote("LifeLost", "RemoteEvent") :: RemoteEvent
 local _CutsceneRemote = ensureRemote("CutsceneEvent", "RemoteEvent") :: RemoteEvent
+local _QueueLeaveRemote = ensureRemote("QueueLeave", "RemoteEvent") :: RemoteEvent
+
+-- Determine server role as early as possible so clients can skip Main Menu/Lobby UI on reserved match servers.
+-- Live reserved servers always have PrivateServerId ~= "" and PrivateServerOwnerId == 0.
+-- Studio stays "Lobby" so the Studio fallback starts matches locally.
+local isReservedServer = (not RunService:IsStudio())
+	and game.PrivateServerId ~= ""
+	and game.PrivateServerOwnerId == 0
+local serverRole: "Lobby" | "Match" = if isReservedServer then "Match" else "Lobby"
+workspace:SetAttribute("RZ_ServerRole", serverRole)
 
 local MenuActionRemote = Remotes:WaitForChild("MenuAction") :: RemoteEvent
 local FlashlightToggleRemote = Remotes:WaitForChild("FlashlightToggle") :: RemoteEvent
@@ -49,6 +59,7 @@ local EntityService = require(script.Parent:WaitForChild("EntityService"))
 local MimicService = require(script.Parent:WaitForChild("MimicService"))
 local MatchService = require(script.Parent:WaitForChild("MatchService"))
 local LobbyService = require(script.Parent:WaitForChild("LobbyService"))
+local QueueService = require(script.Parent:WaitForChild("QueueService"))
 
 local rateBuckets: { [Player]: { [string]: number } } = {}
 
@@ -82,8 +93,30 @@ local function onCharacterAdded(player: Player, char: Model)
 end
 
 local function onPlayerAdded(player: Player)
-	player:SetAttribute("InMenu", true)
+	local teleportData: { [string]: any }? = nil
+	local joinOk, joinData = pcall(function()
+		return player:GetJoinData()
+	end)
+	if joinOk and typeof(joinData) == "table" and typeof(joinData.TeleportData) == "table" then
+		teleportData = joinData.TeleportData :: { [string]: any }
+	end
+
+	-- Promote to Match role on first player's TeleportData if running in a private/reserved server
+	-- (never promote a public lobby server where PrivateServerId == "" from client-supplied TeleportData).
+	if serverRole ~= "Match"
+		and teleportData ~= nil
+		and teleportData.rzMatch == true
+		and (RunService:IsStudio() or game.PrivateServerId ~= "")
+	then
+		serverRole = "Match"
+		workspace:SetAttribute("RZ_ServerRole", "Match")
+		QueueService.SetEnabled(false)
+	end
+
+	local isMatch = (serverRole == "Match")
+	player:SetAttribute("InMenu", not isMatch)
 	player:SetAttribute("Ready", false)
+	player:SetAttribute("RZ_QueueRoom", 0)
 	player:SetAttribute("Alive", false)
 	player:SetAttribute("Hidden", false)
 	player:SetAttribute("InMatch", false)
@@ -110,11 +143,15 @@ local function onPlayerAdded(player: Player)
 		task.spawn(onCharacterAdded, player, player.Character)
 	end
 
-	task.delay(0.4, function()
-		if player.Parent == Players then
-			LobbyService.Broadcast()
-		end
-	end)
+	if isMatch then
+		MatchService.HandleMatchServerPlayerAdded(player, teleportData)
+	else
+		task.delay(0.4, function()
+			if player.Parent == Players then
+				LobbyService.Broadcast()
+			end
+		end)
+	end
 end
 
 local function onPlayerRemoving(player: Player)
@@ -127,6 +164,7 @@ local function onPlayerRemoving(player: Player)
 	MonetizationService.UnregisterPlayer(player)
 	ObjectiveService.UnregisterPlayer(player)
 	EntityService.UnregisterPlayer(player)
+	QueueService.RemovePlayer(player)
 	LobbyService.RemovePlayer(player)
 	MatchService.HandlePlayerLeaving(player)
 	DataService.OnPlayerRemoving(player)
@@ -147,16 +185,22 @@ MenuActionRemote.OnServerEvent:Connect(function(player: Player, action: unknown,
 	if typeof(action) ~= "string" or #action > 32 then return end
 
 	if action == "EnterLobby" then
+		if serverRole == "Match" then return end
 		LobbyService.AddPlayerToLobby(player)
 		MatchService.TeleportToLobby(player)
 		LobbyService.AddPlayerToLobby(player)
 	elseif action == "ReturnToMenu" then
+		if serverRole == "Match" then return end
 		player:SetAttribute("InMenu", true)
+		QueueService.RemovePlayer(player)
 		LobbyService.RemovePlayer(player)
 	elseif action == "ReturnToLobby" then
 		MatchService.ReturnPlayerToLobby(player)
-		LobbyService.AddPlayerToLobby(player)
+		if serverRole ~= "Match" then
+			LobbyService.AddPlayerToLobby(player)
+		end
 	elseif action == "SetSquadSettings" then
+		if serverRole == "Match" then return end
 		local pub = if typeof(arg1) == "boolean" then arg1 else nil
 		local diff = if typeof(arg2) == "string" and (arg2 == "Standard" or arg2 == "Hardcore") then arg2 else nil
 		LobbyService.SetSquadSettings(pub, diff)
@@ -367,6 +411,22 @@ if RunService:IsStudio() then
 		elseif cmd == "AddNoise" and typeof(arg1) == "number" then
 			NoiseService.AddBurst(player, arg1)
 			return { ok = true, noise = player:GetAttribute("Noise") }
+		elseif cmd == "GetQueueState" then
+			return {
+				ok = true,
+				serverRole = workspace:GetAttribute("RZ_ServerRole"),
+				playerRoom = player:GetAttribute("RZ_QueueRoom"),
+				queue = QueueService.GetDebugState(),
+			}
+		elseif cmd == "ForceLaunchQueue" then
+			local roomIdx = if typeof(arg1) == "number"
+				then math.floor(arg1)
+				else math.max(1, math.floor(tonumber(player:GetAttribute("RZ_QueueRoom")) or 1))
+			local ok, err = QueueService.ForceLaunchRoom(roomIdx, player)
+			return { ok = ok, err = err, matchState = MatchService.GetState() }
+		elseif cmd == "SetQueueCountdown" and typeof(arg1) == "number" and typeof(arg2) == "number" then
+			local ok = QueueService.SetRoomCountdownForTest(math.floor(arg1), arg2)
+			return { ok = ok, queue = QueueService.GetDebugState() }
 		end
 		return { ok = false, err = "UNKNOWN_CMD" }
 	end
@@ -393,10 +453,13 @@ JumpscareService.Init()
 EntityService.Init()
 MatchService.Init()
 LobbyService.Init()
+QueueService.Init(serverRole == "Lobby")
 
-LobbyService.SetStartDescentCallback(function(readyPlayers: { Player })
+local function startDescent(readyPlayers: { Player })
 	MatchService.StartDescent(readyPlayers)
-end)
+end
+LobbyService.SetStartDescentCallback(startDescent)
+QueueService.SetStudioLaunchCallback(startDescent)
 MatchService.SetLobbyResetCallback(function()
 	LobbyService.OnReturnedToLobby()
 end)

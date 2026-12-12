@@ -449,49 +449,62 @@ function DataService.LoadPlayer(player: Player)
 	local outcome: "ready" | "locked" | "failed" | "newer" = "failed"
 	local loadedData: ProfileData = createFreshProfile()
 
-	local ok, err = updateAsyncWithRetry(ds, key, function(oldData: any, keyInfo: DataStoreKeyInfo?)
-		local nowUnix = os.time()
-		local userIds = if keyInfo then keyInfo:GetUserIds() else { userId }
-		local meta = if keyInfo then keyInfo:GetMetadata() else {}
-		if not table.find(userIds, userId) and userId > 0 then
-			table.insert(userIds, userId)
-		end
-
-		if oldData ~= nil and typeof(oldData) == "table" then
-			local schema = tonumber(oldData.Schema) or 1
-			if schema > CURRENT_SCHEMA then
-				outcome = "newer"
-				return nil -- cancel write; never overwrite newer schema
+	-- Retry when locked so players teleporting between Lobby <-> Match servers wait cleanly
+	-- for the source server's PlayerRemoving save to release the session lease.
+	local maxLeaseAttempts = 5
+	for leaseAttempt = 1, maxLeaseAttempts do
+		outcome = "failed"
+		local ok, err = updateAsyncWithRetry(ds, key, function(oldData: any, keyInfo: DataStoreKeyInfo?)
+			local nowUnix = os.time()
+			local userIds = if keyInfo then keyInfo:GetUserIds() else { userId }
+			local meta = if keyInfo then keyInfo:GetMetadata() else {}
+			if not table.find(userIds, userId) and userId > 0 then
+				table.insert(userIds, userId)
 			end
 
-			local existingLease = oldData.Lease
-			if typeof(existingLease) == "table" then
-				local exp = tonumber(existingLease.ExpiresAt) or 0
-				local ownerTok = tostring(existingLease.Token or "")
-				if ownerTok ~= "" and ownerTok ~= sessionToken and exp > nowUnix then
-					outcome = "locked"
-					return nil -- another live session holds the lease
+			if oldData ~= nil and typeof(oldData) == "table" then
+				local schema = tonumber(oldData.Schema) or 1
+				if schema > CURRENT_SCHEMA then
+					outcome = "newer"
+					return nil -- cancel write; never overwrite newer schema
+				end
+
+				local existingLease = oldData.Lease
+				if typeof(existingLease) == "table" then
+					local exp = tonumber(existingLease.ExpiresAt) or 0
+					local ownerTok = tostring(existingLease.Token or "")
+					if ownerTok ~= "" and ownerTok ~= sessionToken and exp > nowUnix then
+						outcome = "locked"
+						return nil -- another live session holds the lease
+					end
 				end
 			end
+
+			local reconciled = reconcileProfile(oldData)
+			loadedData = reconciled
+			outcome = "ready"
+
+			local newLease: LeaseInfo = {
+				Token = sessionToken,
+				JobId = jobId,
+				ExpiresAt = nowUnix + LEASE_DURATION,
+			}
+			return clonePlainForSave(reconciled, newLease), userIds, meta
+		end, MAX_RETRIES)
+
+		if not ok then
+			outcome = "failed"
+			if not apiWarningLogged then
+				apiWarningLogged = true
+				warn("[DataService] Load failed for", player.Name, "(degrading gracefully, saves disabled):", tostring(err))
+			end
+			break
 		end
 
-		local reconciled = reconcileProfile(oldData)
-		loadedData = reconciled
-		outcome = "ready"
-
-		local newLease: LeaseInfo = {
-			Token = sessionToken,
-			JobId = jobId,
-			ExpiresAt = nowUnix + LEASE_DURATION,
-		}
-		return clonePlainForSave(reconciled, newLease), userIds, meta
-	end, MAX_RETRIES)
-
-	if not ok then
-		outcome = "failed"
-		if not apiWarningLogged then
-			apiWarningLogged = true
-			warn("[DataService] Load failed for", player.Name, "(degrading gracefully, saves disabled):", tostring(err))
+		if outcome == "locked" and leaseAttempt < maxLeaseAttempts and player.Parent == Players then
+			task.wait(1.2 + (leaseAttempt * 0.5))
+		else
+			break
 		end
 	end
 
@@ -882,7 +895,14 @@ function DataService.OnPlayerRemoving(player: Player)
 	if not entry then return end
 	if entry.writable and not entry.mockSaveFn then
 		activeLeaveSaves += 1
-		saveSession(player, true)
+		-- Never skip the leave/teleport-out save if an autosave is currently in flight
+		local waitUntil = os.clock() + 5
+		while entry.saving and os.clock() < waitUntil do
+			task.wait(0.1)
+		end
+		if entry.writable and not entry.saving then
+			saveSession(player, true)
+		end
 		activeLeaveSaves -= 1
 	end
 	sessions[player] = nil
