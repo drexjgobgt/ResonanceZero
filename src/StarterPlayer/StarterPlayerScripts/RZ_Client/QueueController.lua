@@ -1,11 +1,20 @@
 --!strict
 -- StarterPlayerScripts.RZ_Client.QueueController
--- Client-side lobby queue lifts: per-client SurfaceGui screens on each lift,
--- local hydraulic door tweens, compact Queue HUD with touch-friendly LEAVE button,
--- and full-screen descent fade-to-black during teleportation.
+-- Client-side lobby queue lifts:
+-- - High-contrast SurfaceGui screens on each lift (readable at 25+ studs) + Mode/Difficulty tags
+-- - Optional QueueHall StatusBoard SurfaceGui listing all 6 lifts live
+-- - Local hydraulic door tweens + positional hall audio (hum, ding, door clank/creak, launch alarm)
+-- - CabLight & lc_lightpanel blinking red warning during Launching (zero camera shake)
+-- - Queue HUD with active LEAVE button, Private lift code + host difficulty toggle
+-- - Denied player 4-char code entry box & Roblox party invite prompt ([J] / tap JOIN)
+-- - Studio & Live Teleporting fade-to-black with clean fade-back-in on match start
+-- - Adaptive PreferredInput hints & HudController DESCENT LIFTS overview sync
 
+local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local SoundService = game:GetService("SoundService")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 
@@ -15,19 +24,43 @@ local UiTheme = require(Shared:WaitForChild("UiTheme"))
 local Remotes = ReplicatedStorage:WaitForChild("RZ_Remotes")
 
 local AudioController = require(script.Parent:WaitForChild("AudioController"))
+local HudController = require(script.Parent:WaitForChild("HudController"))
 
 local QueueController = {}
 
 local localPlayer = Players.LocalPlayer
 local LEAVE_KEY = Enum.KeyCode.Q
 local LEAVE_GAMEPAD_KEY = Enum.KeyCode.DPadDown
+local JOIN_INVITE_KEY = Enum.KeyCode.J
+local JOIN_INVITE_GAMEPAD_KEY = Enum.KeyCode.DPadUp
+
 local DOOR_TWEEN_INFO = TweenInfo.new(1.2, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut)
 local FADE_FALLBACK_SEC = 15.0
-local LEAVE_DEBOUNCE_SEC = 0.35
+local ACTION_DEBOUNCE_SEC = 0.35
+local CODE_WALK_AWAY_DIST = 22
+
+local CAB_WARM_COLOR = Color3.fromRGB(255, 214, 160)
+local CAB_ALERT_BRIGHT = Color3.fromRGB(255, 42, 36)
+local CAB_ALERT_DIM = Color3.fromRGB(130, 18, 16)
+local CAB_TELEPORT_RED = Color3.fromRGB(205, 36, 30)
+local PANEL_ALERT_DIM = Color3.fromRGB(92, 18, 16)
 
 type PipRef = {
 	frame: Frame,
 	stroke: UIStroke,
+}
+
+type BoardRowRef = {
+	row: Frame,
+	stroke: UIStroke,
+	bar: Frame,
+	nameLbl: TextLabel,
+	tagBg: Frame,
+	tagStroke: UIStroke,
+	tagLock: Frame,
+	tagLbl: TextLabel,
+	countLbl: TextLabel,
+	statusLbl: TextLabel,
 }
 
 type RoomEntry = {
@@ -39,6 +72,10 @@ type RoomEntry = {
 	accentStripe: Frame?,
 	divider: Frame?,
 	displayNameLabel: TextLabel?,
+	modeTagBg: Frame?,
+	modeTagStroke: UIStroke?,
+	modeTagLock: Frame?,
+	modeTagLabel: TextLabel?,
 	countLabel: TextLabel?,
 	statusDot: Frame?,
 	statusLabel: TextLabel?,
@@ -54,16 +91,58 @@ type RoomEntry = {
 	doorsClosed: boolean,
 	tweenL: Tween?,
 	tweenR: Tween?,
+	exitPoint: BasePart?,
+	cabLampAnchor: BasePart?,
+	cabLight: PointLight?,
+	cabLightBaseBrightness: number,
+	cabLightPanel: BasePart?,
+	launchAlarmSound: Sound?,
 	conns: { RBXScriptConnection },
+}
+
+type PrivateRoomInfo = {
+	code: string,
+	isHost: boolean,
+	difficulty: string,
 }
 
 local roomsByIndex: { [number]: RoomEntry } = {}
 local roomsByModel: { [Model]: RoomEntry } = {}
-local queueLeaveRemote: RemoteEvent? = nil
-local lastLeaveAt = 0
-local lastHudBeep = -1
+local queueHallRef: Instance? = nil
+local dressingFolderRef: Instance? = nil
 
--- Queue HUD refs (registered with UiScaleController)
+-- Remotes (resolved defensively as server may create them late)
+local queueLeaveRemote: RemoteEvent? = nil
+local queueJoinCodeRemote: RemoteEvent? = nil
+local queueSetDifficultyRemote: RemoteEvent? = nil
+local queueAcceptInviteRemote: RemoteEvent? = nil
+local boundQueueInfoRemote: RemoteEvent? = nil
+
+-- Debounce / audio / state trackers
+local lastLeaveAt = 0
+local lastDifficultyAt = 0
+local lastJoinCodeAt = 0
+local lastAcceptInviteAt = 0
+local lastHudBeep = -1
+local lastQueuedRoomIdx = 0
+
+-- Private lift state
+local privateInfoByRoom: { [number]: PrivateRoomInfo } = {}
+local codeEntryVisible = false
+local codeEntryRoomIdx = 0
+local codeSuccessToken = 0
+
+-- Hall ambient audio refs
+local hallHumAttachment: Attachment? = nil
+local hallHumSound: Sound? = nil
+local hallCentroid: Vector3? = nil
+
+-- Big StatusBoard SurfaceGui refs
+local statusBoardGui: SurfaceGui? = nil
+local statusBoardPart: BasePart? = nil
+local statusBoardRows: { [number]: BoardRowRef } = {}
+
+-- Queue HUD refs (all live inside RZ_QueueGui, registered with UiScaleController)
 local queueGui: ScreenGui? = nil
 local hudPanel: Frame? = nil
 local hudStroke: UIStroke? = nil
@@ -71,6 +150,20 @@ local hudAccentBar: Frame? = nil
 local hudDot: Frame? = nil
 local hudInfoLabel: TextLabel? = nil
 local hudLeaveBtn: TextButton? = nil
+local hudPrivateRow: Frame? = nil
+local hudCodeLabel: TextLabel? = nil
+local hudDiffBtn: TextButton? = nil
+
+-- Code Entry Box refs (inside RZ_QueueGui)
+local codePanel: Frame? = nil
+local codeTitleLabel: TextLabel? = nil
+local codeTextBox: TextBox? = nil
+local codeBoxStroke: UIStroke? = nil
+local codeFeedbackLabel: TextLabel? = nil
+
+-- Party Invite Prompt refs (inside RZ_QueueGui)
+local partyPanel: Frame? = nil
+local partyPromptLabel: TextLabel? = nil
 
 -- Full-screen teleport fade refs (unscaled, IgnoreGuiInset = true)
 local fadeGui: ScreenGui? = nil
@@ -81,8 +174,22 @@ local fadeSub: TextLabel? = nil
 local fadeActive = false
 local fadeToken = 0
 
+-- === Helpers ===
 local function isMatchServer(): boolean
 	return workspace:GetAttribute("RZ_ServerRole") == "Match"
+end
+
+local function isInMatchOrNotLobby(): boolean
+	if isMatchServer() then return true end
+	if localPlayer:GetAttribute("InMatch") == true then return true end
+	local st = tostring(Shared:GetAttribute("MatchState") or "Lobby")
+	return st ~= "Lobby"
+end
+
+local function isLobbyActiveForLocalPlayer(): boolean
+	if isInMatchOrNotLobby() then return false end
+	if localPlayer:GetAttribute("InMenu") == true then return false end
+	return true
 end
 
 local function getRoomIndexAttr(room: Model): number
@@ -94,44 +201,470 @@ local function getRoomIndexAttr(room: Model): number
 	return if parsed and parsed >= 1 then math.floor(parsed) else 0
 end
 
-local function getRoomAttributes(room: Model): (string, string, number, number, number)
-	local displayName = tostring(room:GetAttribute("DisplayName") or ("LIFT 0" .. tostring(getRoomIndexAttr(room))))
+local function getDefaultLiftSpec(idx: number): (string, string, number)
+	-- Planned defaults: 1 Solo/Standard (max 1), 2-3 Public/Standard, 4-5 Public/Hardcore, 6 Private/Standard
+	if idx == 1 then
+		return "Solo", "Standard", 1
+	elseif idx == 4 or idx == 5 then
+		return "Public", "Hardcore", Config.MaxPlayers
+	elseif idx == 6 then
+		return "Private", "Standard", Config.MaxPlayers
+	else
+		return "Public", "Standard", Config.MaxPlayers
+	end
+end
+
+local function getRoomAttributes(room: Model): (string, string, number, number, number, string, string, number)
+	local idx = getRoomIndexAttr(room)
+	local defMode, defDiff, defMax = getDefaultLiftSpec(idx)
+
+	local displayName = tostring(room:GetAttribute("DisplayName") or string.format("LIFT %02d", idx))
 	local state = tostring(room:GetAttribute("State") or "Idle")
 	local count = math.max(0, math.floor(tonumber(room:GetAttribute("Count")) or 0))
-	local maxPlayers = math.clamp(math.floor(tonumber(room:GetAttribute("MaxPlayers")) or Config.MaxPlayers), 1, 8)
+
+	local rawMode = room:GetAttribute("Mode")
+	local mode = if typeof(rawMode) == "string" and rawMode ~= "" then rawMode else defMode
+
+	local rawDiff = room:GetAttribute("Difficulty")
+	local difficulty = if typeof(rawDiff) == "string" and rawDiff ~= "" then rawDiff else defDiff
+
+	local rawMax = tonumber(room:GetAttribute("MaxPlayers"))
+	local maxPlayers = math.clamp(math.floor(rawMax or defMax), 1, 8)
 	local countdown = math.max(0, math.floor(tonumber(room:GetAttribute("Countdown")) or 0))
-	return displayName, state, count, maxPlayers, countdown
+	local hostUserId = math.floor(tonumber(room:GetAttribute("HostUserId")) or 0)
+
+	return displayName, state, count, maxPlayers, countdown, mode, difficulty, hostUserId
+end
+
+local function getDisplayNameForRoom(roomIdx: number): string
+	local entry = roomsByIndex[roomIdx]
+	if entry then
+		local displayName = getRoomAttributes(entry.model)
+		return string.upper(displayName)
+	end
+	return string.format("LIFT %02d", roomIdx)
+end
+
+local function getKeyString(keyCode: Enum.KeyCode, fallback: string): string
+	local str = UserInputService:GetStringForKeyCode(keyCode)
+	if str == nil or str == "" then
+		return fallback
+	end
+	return string.upper(str)
 end
 
 local function formatStatusAndColors(state: string, countdown: number): (string, Color3, Color3)
-	-- Returns (statusText, statusColor, accentColor)
+	-- High-contrast colors for 25-stud SurfaceGui readability & HUD
 	if state == "Filling" then
 		local txt = if countdown > 0 then string.format("DESCENT IN %ds", countdown) else "CREW BOARDING"
-		local col = if countdown > 0 and countdown <= 5 then Config.Colors.WarnAmber else Config.Colors.CyanZero
+		local col = if countdown > 0 and countdown <= 5
+			then Color3.fromRGB(255, 198, 66)
+			else Color3.fromRGB(115, 236, 255)
 		return txt, col, col
 	elseif state == "Launching" then
-		return "DOORS SEALING", Config.Colors.WarnAmber, Config.Colors.WarnAmber
+		local txt = if countdown > 0 then string.format("DOORS SEALING (%ds)", countdown) else "DOORS SEALING"
+		return txt, Color3.fromRGB(255, 174, 52), Color3.fromRGB(255, 174, 52)
 	elseif state == "Teleporting" then
-		return "DESCENDING...", Config.Colors.DangerRed, Config.Colors.DangerRed
+		return "DESCENDING...", Color3.fromRGB(255, 78, 72), Color3.fromRGB(255, 78, 72)
 	else
-		return "AWAITING CREW", Config.Colors.BoneMuted, UiTheme.Palette.Teal
+		return "AWAITING CREW", Color3.fromRGB(218, 224, 230), UiTheme.Palette.TealBright
 	end
 end
 
+local function formatCompactStatus(state: string, countdown: number): (string, Color3)
+	if state == "Filling" then
+		local txt = if countdown > 0 then string.format("DESCENT IN %ds", countdown) else "BOARDING"
+		local col = if countdown > 0 and countdown <= 5
+			then Color3.fromRGB(255, 198, 66)
+			else Color3.fromRGB(115, 236, 255)
+		return txt, col
+	elseif state == "Launching" then
+		return "SEALING", Color3.fromRGB(255, 174, 52)
+	elseif state == "Teleporting" then
+		return "DESCENDING", Color3.fromRGB(255, 78, 72)
+	else
+		return "AWAITING CREW", Color3.fromRGB(198, 206, 214)
+	end
+end
+
+local function getModeTagVisuals(mode: string, difficulty: string): (string, Color3, Color3, Color3, boolean)
+	-- Returns (text, fillColor, borderColor, textColor, showLockIcon)
+	if mode == "Solo" then
+		return "SOLO", Color3.fromRGB(16, 94, 114), Color3.fromRGB(115, 238, 255), Color3.fromRGB(240, 252, 255), false
+	elseif mode == "Private" then
+		if difficulty == "Hardcore" then
+			return "PRIVATE · HC", Color3.fromRGB(142, 26, 24), Color3.fromRGB(255, 96, 76), Color3.fromRGB(255, 234, 210), true
+		end
+		return "PRIVATE", Color3.fromRGB(128, 72, 14), Color3.fromRGB(255, 198, 72), Color3.fromRGB(255, 244, 215), true
+	elseif difficulty == "Hardcore" then
+		return "HARDCORE", Color3.fromRGB(168, 22, 28), Color3.fromRGB(255, 84, 78), Color3.fromRGB(255, 246, 246), false
+	else
+		return "STANDARD", Color3.fromRGB(24, 48, 58), Color3.fromRGB(112, 188, 208), Color3.fromRGB(238, 246, 250), false
+	end
+end
+
+local function getLocalHrpPosition(): Vector3?
+	local char = localPlayer.Character
+	local hrp = if char then char:FindFirstChild("HumanoidRootPart") else nil
+	if hrp and hrp:IsA("BasePart") then
+		return hrp.Position
+	end
+	return nil
+end
+
+local function getRoomReferencePosition(entry: RoomEntry): Vector3?
+	local refPart = entry.exitPoint or entry.screenPart or entry.doorL or entry.doorR
+	if refPart then
+		return refPart.Position
+	end
+	local pivot = entry.model:GetPivot()
+	return pivot.Position
+end
+
 local function isLocalPlayerNearRoom(entry: RoomEntry, maxDist: number): boolean
-	local queuedIdx = tonumber(localPlayer:GetAttribute("RZ_QueueRoom")) or 0
+	local queuedIdx = math.floor(tonumber(localPlayer:GetAttribute("RZ_QueueRoom")) or 0)
 	if queuedIdx == entry.roomIndex and queuedIdx > 0 then
 		return true
 	end
-	local char = localPlayer.Character
-	local hrp = if char then char:FindFirstChild("HumanoidRootPart") else nil
-	local refPart = entry.screenPart or entry.doorL or entry.doorR
-	if hrp and hrp:IsA("BasePart") and refPart then
-		return (hrp.Position - refPart.Position).Magnitude <= maxDist
+	local hrpPos = getLocalHrpPosition()
+	local refPos = getRoomReferencePosition(entry)
+	if hrpPos and refPos then
+		return (hrpPos - refPos).Magnitude <= maxDist
 	end
 	return false
 end
 
+local function getSoundGroupForBus(busName: string): SoundGroup?
+	local master = SoundService:FindFirstChild("RZ_Master")
+	if not (master and master:IsA("SoundGroup")) then return nil end
+	local grp = master:FindFirstChild(busName)
+	return if grp and grp:IsA("SoundGroup") then grp else master
+end
+
+-- === Interactive Button Styler (clear active fill, crisp border, tactile hover & press) ===
+local function styleInteractiveButton(
+	btn: TextButton,
+	baseBg: Color3,
+	hoverBg: Color3,
+	pressBg: Color3,
+	borderColor: Color3,
+	hoverBorder: Color3,
+	textColor: Color3,
+	strokeThickness: number?
+): UIStroke
+	btn.BackgroundColor3 = baseBg
+	btn.BackgroundTransparency = 0.02
+	btn.BorderSizePixel = 0
+	btn.AutoButtonColor = false
+	btn.TextColor3 = textColor
+	btn.TextStrokeColor3 = Color3.fromRGB(12, 10, 12)
+	btn.TextStrokeTransparency = 0.35
+
+	local corner = btn:FindFirstChildOfClass("UICorner")
+	if not corner then
+		corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0, 4)
+		corner.Parent = btn
+	end
+
+	local stroke = btn:FindFirstChild("RZ_BtnStroke") :: UIStroke?
+	if not stroke then
+		stroke = Instance.new("UIStroke")
+		stroke.Name = "RZ_BtnStroke"
+		stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		stroke.Parent = btn
+	end
+	stroke.Color = borderColor
+	stroke.Thickness = strokeThickness or 2.2
+	stroke.Transparency = 0
+
+	btn:SetAttribute("RZ_ColBaseR", baseBg.R)
+	btn:SetAttribute("RZ_ColBaseG", baseBg.G)
+	btn:SetAttribute("RZ_ColBaseB", baseBg.B)
+	btn:SetAttribute("RZ_ColHoverR", hoverBg.R)
+	btn:SetAttribute("RZ_ColHoverG", hoverBg.G)
+	btn:SetAttribute("RZ_ColHoverB", hoverBg.B)
+	btn:SetAttribute("RZ_ColPressR", pressBg.R)
+	btn:SetAttribute("RZ_ColPressG", pressBg.G)
+	btn:SetAttribute("RZ_ColPressB", pressBg.B)
+	btn:SetAttribute("RZ_BdrBaseR", borderColor.R)
+	btn:SetAttribute("RZ_BdrBaseG", borderColor.G)
+	btn:SetAttribute("RZ_BdrBaseB", borderColor.B)
+	btn:SetAttribute("RZ_BdrHoverR", hoverBorder.R)
+	btn:SetAttribute("RZ_BdrHoverG", hoverBorder.G)
+	btn:SetAttribute("RZ_BdrHoverB", hoverBorder.B)
+
+	if btn:GetAttribute("RZ_BtnFxBound") ~= true then
+		btn:SetAttribute("RZ_BtnFxBound", true)
+		local hovered = false
+		local fastTi = TweenInfo.new(0.09, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+
+		local function readColor(prefix: string): Color3
+			return Color3.new(
+				tonumber(btn:GetAttribute(prefix .. "R")) or 0.5,
+				tonumber(btn:GetAttribute(prefix .. "G")) or 0.1,
+				tonumber(btn:GetAttribute(prefix .. "B")) or 0.1
+			)
+		end
+
+		btn.MouseEnter:Connect(function()
+			if not btn.Active then return end
+			hovered = true
+			AudioController.PlayUiHover()
+			TweenService:Create(btn, fastTi, { BackgroundColor3 = readColor("RZ_ColHover") }):Play()
+			local st = btn:FindFirstChild("RZ_BtnStroke") :: UIStroke?
+			if st then
+				TweenService:Create(st, fastTi, { Color = readColor("RZ_BdrHover") }):Play()
+			end
+		end)
+
+		btn.MouseLeave:Connect(function()
+			hovered = false
+			TweenService:Create(btn, fastTi, { BackgroundColor3 = readColor("RZ_ColBase") }):Play()
+			local st = btn:FindFirstChild("RZ_BtnStroke") :: UIStroke?
+			if st then
+				TweenService:Create(st, fastTi, { Color = readColor("RZ_BdrBase") }):Play()
+			end
+		end)
+
+		btn.MouseButton1Down:Connect(function()
+			if not btn.Active then return end
+			btn.BackgroundColor3 = readColor("RZ_ColPress")
+		end)
+
+		btn.MouseButton1Up:Connect(function()
+			local target = if hovered then readColor("RZ_ColHover") else readColor("RZ_ColBase")
+			TweenService:Create(btn, fastTi, { BackgroundColor3 = target }):Play()
+		end)
+	end
+
+	return stroke
+end
+
+-- === Geometric Padlock Icon (crisp at any distance, zero external asset dependency) ===
+local function createPadlockIcon(parent: Instance, sizePx: number, color: Color3, zIndex: number): Frame
+	local holder = Instance.new("Frame")
+	holder.Name = "LockIcon"
+	holder.Size = UDim2.fromOffset(sizePx, sizePx)
+	holder.BackgroundTransparency = 1
+	holder.ZIndex = zIndex
+	holder.Parent = parent
+
+	local shackleW = math.max(8, math.floor(sizePx * 0.52))
+	local shackleH = math.max(8, math.floor(sizePx * 0.44))
+	local shackle = Instance.new("Frame")
+	shackle.Name = "Shackle"
+	shackle.AnchorPoint = Vector2.new(0.5, 0)
+	shackle.Position = UDim2.new(0.5, 0, 0.06, 0)
+	shackle.Size = UDim2.fromOffset(shackleW, shackleH)
+	shackle.BackgroundTransparency = 1
+	shackle.BorderSizePixel = 0
+	shackle.ZIndex = zIndex
+	shackle.Parent = holder
+
+	local shCorner = Instance.new("UICorner")
+	shCorner.CornerRadius = UDim.new(1, 0)
+	shCorner.Parent = shackle
+
+	local shStroke = Instance.new("UIStroke")
+	shStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	shStroke.Color = color
+	shStroke.Thickness = math.max(2, math.floor(sizePx * 0.12))
+	shStroke.Parent = shackle
+
+	local bodyW = math.max(10, math.floor(sizePx * 0.78))
+	local bodyH = math.max(8, math.floor(sizePx * 0.52))
+	local body = Instance.new("Frame")
+	body.Name = "Body"
+	body.AnchorPoint = Vector2.new(0.5, 1)
+	body.Position = UDim2.new(0.5, 0, 0.96, 0)
+	body.Size = UDim2.fromOffset(bodyW, bodyH)
+	body.BackgroundColor3 = color
+	body.BorderSizePixel = 0
+	body.ZIndex = zIndex + 1
+	body.Parent = holder
+
+	local bodyCorner = Instance.new("UICorner")
+	bodyCorner.CornerRadius = UDim.new(0, math.max(2, math.floor(sizePx * 0.1)))
+	bodyCorner.Parent = body
+
+	return holder
+end
+
+local function recolorPadlockIcon(lockHolder: Frame, color: Color3)
+	local shackle = lockHolder:FindFirstChild("Shackle")
+	if shackle then
+		local st = shackle:FindFirstChildOfClass("UIStroke")
+		if st then st.Color = color end
+	end
+	local body = lockHolder:FindFirstChild("Body") :: Frame?
+	if body then
+		body.BackgroundColor3 = color
+	end
+end
+
+-- === Hall Ambient Audio & Per-Room Launch Alarm ===
+local function recomputeHallHumAnchor()
+	local sum = Vector3.zero
+	local count = 0
+	local hostPart: BasePart? = nil
+	for idx = 1, 6 do
+		local e = roomsByIndex[idx]
+		if e then
+			local pos = getRoomReferencePosition(e)
+			if pos then
+				sum += pos
+				count += 1
+			end
+			if e.screenPart and (not hostPart or idx == 3 or idx == 4) then
+				hostPart = e.screenPart
+			end
+		end
+	end
+	if count == 0 or not hostPart then return end
+	hallCentroid = sum / count
+
+	if not (hallHumAttachment and hallHumAttachment.Parent) then
+		local att = Instance.new("Attachment")
+		att.Name = "RZ_QueueHallHumEmitter"
+		att.Parent = hostPart
+		hallHumAttachment = att
+	end
+	if hallHumAttachment and hallCentroid then
+		hallHumAttachment.WorldPosition = hallCentroid
+	end
+
+	if not (hallHumSound and hallHumSound.Parent) and hallHumAttachment then
+		local soundId, busName, baseVol = AudioController.ResolveKey("LiftWinchLoop")
+		if soundId ~= "" then
+			local snd = Instance.new("Sound")
+			snd.Name = "RZ_HallWinchHum"
+			snd.SoundId = soundId
+			snd.Looped = true
+			snd.RollOffMode = Enum.RollOffMode.InverseTapered
+			snd.RollOffMinDistance = 12
+			snd.RollOffMaxDistance = 72
+			snd.PlaybackSpeed = 0.78
+			snd.Volume = math.min(0.14, baseVol * 0.22)
+			local grp = getSoundGroupForBus(busName)
+			if grp then snd.SoundGroup = grp end
+			snd.Parent = hallHumAttachment
+			hallHumSound = snd
+		end
+	end
+end
+
+local function ensureRoomLaunchAlarmSound(entry: RoomEntry): Sound?
+	if entry.launchAlarmSound and entry.launchAlarmSound.Parent then
+		return entry.launchAlarmSound
+	end
+	local host = entry.cabLampAnchor or entry.screenPart or entry.doorL
+	if not host then return nil end
+
+	local soundId, _busName, baseVol = AudioController.ResolveKey("CoreAlarmLoop")
+	if soundId == "" then return nil end
+
+	local snd = Instance.new("Sound")
+	snd.Name = "RZ_LiftLaunchAlarm_" .. tostring(entry.roomIndex)
+	snd.SoundId = soundId
+	snd.Looped = true
+	snd.RollOffMode = Enum.RollOffMode.InverseTapered
+	snd.RollOffMinDistance = 6
+	snd.RollOffMaxDistance = 38
+	snd.PlaybackSpeed = 1.0
+	snd.Volume = math.min(0.20, baseVol * 0.34)
+	local grp = getSoundGroupForBus("SFX")
+	if grp then snd.SoundGroup = grp end
+	snd.Parent = host
+	entry.launchAlarmSound = snd
+	return snd
+end
+
+local function updateRoomLaunchAlarm(entry: RoomEntry, state: string)
+	local shouldPlay = (state == "Launching")
+		and isLobbyActiveForLocalPlayer()
+		and isLocalPlayerNearRoom(entry, 42)
+
+	if shouldPlay then
+		local snd = ensureRoomLaunchAlarmSound(entry)
+		if snd and not snd.IsPlaying then
+			snd:Play()
+		end
+	else
+		if entry.launchAlarmSound and entry.launchAlarmSound.IsPlaying then
+			entry.launchAlarmSound:Stop()
+		end
+	end
+end
+
+local function stopAllHallAudio()
+	if hallHumSound and hallHumSound.IsPlaying then
+		hallHumSound:Stop()
+	end
+	for _, entry in pairs(roomsByIndex) do
+		if entry.launchAlarmSound and entry.launchAlarmSound.IsPlaying then
+			entry.launchAlarmSound:Stop()
+		end
+	end
+end
+
+-- === Cab Light & Neon Panel (Item 8) ===
+local function resolveCabLightPanel(entry: RoomEntry): BasePart?
+	if entry.cabLightPanel and entry.cabLightPanel.Parent then
+		return entry.cabLightPanel
+	end
+	local dressing = dressingFolderRef
+	if not dressing and queueHallRef then
+		dressing = queueHallRef:FindFirstChild("Dressing")
+		dressingFolderRef = dressing
+	end
+	if not dressing then return nil end
+	local interior = dressing:FindFirstChild("CabInterior_" .. tostring(entry.roomIndex))
+	if not interior then return nil end
+	local panel = interior:FindFirstChild("lc_lightpanel", true)
+	if panel and panel:IsA("BasePart") then
+		entry.cabLightPanel = panel
+		return panel
+	end
+	return nil
+end
+
+local function applyCabLightForState(entry: RoomEntry, state: string, blinkOn: boolean)
+	local light = entry.cabLight
+	local panel = resolveCabLightPanel(entry)
+	if state == "Launching" then
+		local reduced = GuiService.ReducedMotionEnabled
+		local isBright = reduced or blinkOn
+		if light and light.Parent then
+			light.Color = if isBright then CAB_ALERT_BRIGHT else CAB_ALERT_DIM
+			light.Brightness = if isBright
+				then math.max(entry.cabLightBaseBrightness, 2.2)
+				else math.max(0.25, entry.cabLightBaseBrightness * 0.28)
+		end
+		if panel and panel.Parent then
+			panel.Color = if isBright then CAB_ALERT_BRIGHT else PANEL_ALERT_DIM
+		end
+	elseif state == "Teleporting" then
+		if light and light.Parent then
+			light.Color = CAB_TELEPORT_RED
+			light.Brightness = math.max(0.5, entry.cabLightBaseBrightness * 0.7)
+		end
+		if panel and panel.Parent then
+			panel.Color = CAB_TELEPORT_RED
+		end
+	else
+		-- Idle or Filling: restore warm color (255, 214, 160)
+		if light and light.Parent then
+			light.Color = CAB_WARM_COLOR
+			light.Brightness = entry.cabLightBaseBrightness
+		end
+		if panel and panel.Parent then
+			panel.Color = CAB_WARM_COLOR
+		end
+	end
+end
+
+-- === Doors ===
 local function setRoomDoors(entry: RoomEntry, shouldClose: boolean, instant: boolean)
 	if not instant and entry.doorsClosed == shouldClose then
 		return
@@ -174,11 +707,20 @@ local function setRoomDoors(entry: RoomEntry, shouldClose: boolean, instant: boo
 		moved = true
 	end
 
-	if moved and not isMatchServer() and localPlayer:GetAttribute("InMenu") ~= true and isLocalPlayerNearRoom(entry, 38) then
-		AudioController.PlayOneShot("DoorHydraulic", if shouldClose then 0.84 else 1.0, 0.45)
+	if moved and isLobbyActiveForLocalPlayer() and isLocalPlayerNearRoom(entry, 38) then
+		local anchor = entry.doorL or entry.doorR or entry.screenPart
+		local soundKey = if shouldClose then "LiftDoorClank" else "LiftDoorCreak"
+		local vol = if shouldClose then 0.45 else 0.40
+		local pitch = if shouldClose then 0.92 else 0.96
+		if anchor then
+			AudioController.PlayKeyOnInstance(soundKey, anchor, 6, 42, vol, pitch)
+		else
+			AudioController.PlayKey(soundKey, pitch, vol)
+		end
 	end
 end
 
+-- === Per-Lift SurfaceGui (Item 4: crisp & bold at 25+ studs) ===
 local function rebuildRoomPips(entry: RoomEntry, maxPlayers: number)
 	if not entry.pipsRow then return end
 	if entry.builtMaxPlayers == maxPlayers and #entry.pips == maxPlayers then
@@ -193,28 +735,28 @@ local function rebuildRoomPips(entry: RoomEntry, maxPlayers: number)
 	end
 	table.clear(entry.pips)
 
-	local gap = 8
+	local gap = 12
 	local offsetDeduction = math.ceil(((maxPlayers - 1) * gap) / maxPlayers)
 	for i = 1, maxPlayers do
 		local pipFrame = Instance.new("Frame")
 		pipFrame.Name = "Pip_" .. tostring(i)
 		pipFrame.LayoutOrder = i
-		pipFrame.Size = UDim2.new(1 / maxPlayers, -offsetDeduction, 0, 18)
-		pipFrame.BackgroundColor3 = Color3.fromRGB(22, 24, 28)
-		pipFrame.BackgroundTransparency = 0.05
+		pipFrame.Size = UDim2.new(1 / maxPlayers, -offsetDeduction, 0.82, 0)
+		pipFrame.BackgroundColor3 = Color3.fromRGB(28, 34, 42)
+		pipFrame.BackgroundTransparency = 0
 		pipFrame.BorderSizePixel = 0
 		pipFrame.ZIndex = 4
 		pipFrame.Parent = entry.pipsRow
 
 		local corner = Instance.new("UICorner")
-		corner.CornerRadius = UDim.new(0, 2)
+		corner.CornerRadius = UDim.new(0, 4)
 		corner.Parent = pipFrame
 
 		local st = Instance.new("UIStroke")
 		st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-		st.Color = UiTheme.Palette.BorderMuted
-		st.Thickness = 1.5
-		st.Transparency = 0.35
+		st.Color = Color3.fromRGB(86, 98, 112)
+		st.Thickness = 3
+		st.Transparency = 0.15
 		st.Parent = pipFrame
 
 		table.insert(entry.pips, { frame = pipFrame, stroke = st })
@@ -231,13 +773,18 @@ local function buildRoomSurfaceGui(entry: RoomEntry, playerGui: PlayerGui)
 		existing:Destroy()
 	end
 
+	local aspect = math.clamp(screen.Size.X / math.max(0.5, screen.Size.Y), 1.5, 3.6)
+	local canvasH = 380
+	local canvasW = math.floor(canvasH * aspect)
+
 	local sg = Instance.new("SurfaceGui")
 	sg.Name = guiName
 	sg.Adornee = screen
 	sg.Face = Enum.NormalId.Front
-	sg.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
-	sg.PixelsPerStud = 50
+	sg.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
+	sg.CanvasSize = Vector2.new(canvasW, canvasH)
 	sg.LightInfluence = 0
+	sg.Brightness = 1.35
 	sg.AlwaysOnTop = false
 	sg.ResetOnSpawn = false
 	sg.ClipsDescendants = true
@@ -248,25 +795,38 @@ local function buildRoomSurfaceGui(entry: RoomEntry, playerGui: PlayerGui)
 	local root = Instance.new("Frame")
 	root.Name = "Root"
 	root.Size = UDim2.fromScale(1, 1)
+	root.BackgroundColor3 = Color3.fromRGB(7, 9, 12)
+	root.BackgroundTransparency = 0
+	root.BorderSizePixel = 0
 	root.ClipsDescendants = true
 	root.ZIndex = 1
 	root.Parent = sg
-	UiTheme.ApplyPanel(root, {
-		accent = UiTheme.Palette.Teal,
-		bg = Config.Colors.InkDark,
-		transparency = 0.02,
-		withGrunge = true,
-		withScratches = true,
-		withScanlines = true,
-		strokeThickness = 3,
-		strokeTransparency = 0.15,
-	})
-	entry.panelStroke = root:FindFirstChildOfClass("UIStroke")
+
+	local panelStroke = Instance.new("UIStroke")
+	panelStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	panelStroke.Color = UiTheme.Palette.TealBright
+	panelStroke.Thickness = 6
+	panelStroke.Transparency = 0.08
+	panelStroke.Parent = root
+	entry.panelStroke = panelStroke
+
+	-- Subtle scanlines only (keep contrast high for 25-stud readability)
+	local scan = Instance.new("ImageLabel")
+	scan.Name = "Scanlines"
+	scan.Size = UDim2.fromScale(1, 1)
+	scan.BackgroundTransparency = 1
+	scan.Image = UiTheme.Textures.Scanlines
+	scan.ImageColor3 = Color3.fromRGB(165, 190, 200)
+	scan.ImageTransparency = 0.90
+	scan.ScaleType = Enum.ScaleType.Tile
+	scan.TileSize = UDim2.fromOffset(128, 128)
+	scan.ZIndex = 2
+	scan.Parent = root
 
 	local accentStripe = Instance.new("Frame")
 	accentStripe.Name = "AccentStripe"
 	accentStripe.Position = UDim2.fromOffset(0, 0)
-	accentStripe.Size = UDim2.new(0, 8, 1, 0)
+	accentStripe.Size = UDim2.new(0, 16, 1, 0)
 	accentStripe.BackgroundColor3 = Config.Colors.CyanZero
 	accentStripe.BorderSizePixel = 0
 	accentStripe.ZIndex = 3
@@ -275,71 +835,147 @@ local function buildRoomSurfaceGui(entry: RoomEntry, playerGui: PlayerGui)
 
 	local inner = Instance.new("Frame")
 	inner.Name = "Content"
-	inner.Position = UDim2.fromOffset(0, 0)
 	inner.Size = UDim2.fromScale(1, 1)
 	inner.BackgroundTransparency = 1
 	inner.ZIndex = 3
 	inner.Parent = root
 
 	local pad = Instance.new("UIPadding")
-	pad.PaddingLeft = UDim.new(0, 22)
-	pad.PaddingRight = UDim.new(0, 16)
-	pad.PaddingTop = UDim.new(0, 10)
-	pad.PaddingBottom = UDim.new(0, 10)
+	pad.PaddingLeft = UDim.new(0, 34)
+	pad.PaddingRight = UDim.new(0, 24)
+	pad.PaddingTop = UDim.new(0, 18)
+	pad.PaddingBottom = UDim.new(0, 18)
 	pad.Parent = inner
 
-	-- Top Row: DisplayName on left, Count on right
+	-- Band 1 (Top 38%): Lift Name + Mode/Difficulty Badge + Count
 	local topRow = Instance.new("Frame")
 	topRow.Name = "TopRow"
-	topRow.Position = UDim2.fromOffset(0, 0)
-	topRow.Size = UDim2.new(1, 0, 0, 48)
+	topRow.Position = UDim2.fromScale(0, 0)
+	topRow.Size = UDim2.fromScale(1, 0.38)
 	topRow.BackgroundTransparency = 1
 	topRow.ZIndex = 3
 	topRow.Parent = inner
 
 	local nameLbl = Instance.new("TextLabel")
 	nameLbl.Name = "DisplayName"
-	nameLbl.Position = UDim2.fromOffset(0, 0)
-	nameLbl.Size = UDim2.new(0.46, 0, 1, 0)
+	nameLbl.Position = UDim2.fromScale(0, 0)
+	nameLbl.Size = UDim2.fromScale(0.38, 1)
 	nameLbl.BackgroundTransparency = 1
 	nameLbl.Font = UiTheme.Fonts.Header
 	nameLbl.Text = "LIFT 01"
-	nameLbl.TextColor3 = Config.Colors.BoneWhite
-	nameLbl.TextSize = 48
+	nameLbl.TextColor3 = Color3.fromRGB(252, 250, 244)
+	nameLbl.TextScaled = true
 	nameLbl.TextXAlignment = Enum.TextXAlignment.Left
 	nameLbl.TextYAlignment = Enum.TextYAlignment.Center
 	nameLbl.TextStrokeColor3 = Color3.new(0, 0, 0)
-	nameLbl.TextStrokeTransparency = 0.5
+	nameLbl.TextStrokeTransparency = 0.18
 	nameLbl.ZIndex = 4
 	nameLbl.Parent = topRow
+	local nameCon = Instance.new("UITextSizeConstraint")
+	nameCon.MinTextSize = 36
+	nameCon.MaxTextSize = 112
+	nameCon.Parent = nameLbl
 	entry.displayNameLabel = nameLbl
+
+	-- Prominent Mode / Difficulty Badge Pill
+	local modeTagBg = Instance.new("Frame")
+	modeTagBg.Name = "ModeTag"
+	modeTagBg.AnchorPoint = Vector2.new(0.5, 0.5)
+	modeTagBg.Position = UDim2.fromScale(0.59, 0.5)
+	modeTagBg.Size = UDim2.fromScale(0.39, 0.80)
+	modeTagBg.BackgroundColor3 = Color3.fromRGB(24, 48, 58)
+	modeTagBg.BorderSizePixel = 0
+	modeTagBg.ZIndex = 4
+	modeTagBg.Parent = topRow
+	entry.modeTagBg = modeTagBg
+
+	local tagCorner = Instance.new("UICorner")
+	tagCorner.CornerRadius = UDim.new(0, 8)
+	tagCorner.Parent = modeTagBg
+
+	local modeTagStroke = Instance.new("UIStroke")
+	modeTagStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	modeTagStroke.Color = Color3.fromRGB(112, 188, 208)
+	modeTagStroke.Thickness = 4
+	modeTagStroke.Transparency = 0.05
+	modeTagStroke.Parent = modeTagBg
+	entry.modeTagStroke = modeTagStroke
+
+	local tagInner = Instance.new("Frame")
+	tagInner.Name = "TagInner"
+	tagInner.Size = UDim2.fromScale(1, 1)
+	tagInner.BackgroundTransparency = 1
+	tagInner.ZIndex = 5
+	tagInner.Parent = modeTagBg
+
+	local tagPad = Instance.new("UIPadding")
+	tagPad.PaddingLeft = UDim.new(0, 12)
+	tagPad.PaddingRight = UDim.new(0, 12)
+	tagPad.PaddingTop = UDim.new(0, 4)
+	tagPad.PaddingBottom = UDim.new(0, 4)
+	tagPad.Parent = tagInner
+
+	local tagLayout = Instance.new("UIListLayout")
+	tagLayout.FillDirection = Enum.FillDirection.Horizontal
+	tagLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	tagLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+	tagLayout.Padding = UDim.new(0, 10)
+	tagLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	tagLayout.Parent = tagInner
+
+	local lockIcon = createPadlockIcon(tagInner, 44, Color3.fromRGB(255, 244, 215), 5)
+	lockIcon.LayoutOrder = 1
+	lockIcon.Visible = false
+	entry.modeTagLock = lockIcon
+
+	local modeTagLbl = Instance.new("TextLabel")
+	modeTagLbl.Name = "TagLabel"
+	modeTagLbl.LayoutOrder = 2
+	modeTagLbl.Size = UDim2.new(0.84, 0, 1, 0)
+	modeTagLbl.BackgroundTransparency = 1
+	modeTagLbl.Font = UiTheme.Fonts.BodyBold
+	modeTagLbl.Text = "STANDARD"
+	modeTagLbl.TextColor3 = Color3.fromRGB(245, 248, 250)
+	modeTagLbl.TextScaled = true
+	modeTagLbl.TextXAlignment = Enum.TextXAlignment.Center
+	modeTagLbl.TextYAlignment = Enum.TextYAlignment.Center
+	modeTagLbl.TextStrokeColor3 = Color3.new(0, 0, 0)
+	modeTagLbl.TextStrokeTransparency = 0.25
+	modeTagLbl.ZIndex = 5
+	modeTagLbl.Parent = tagInner
+	local tagCon = Instance.new("UITextSizeConstraint")
+	tagCon.MinTextSize = 24
+	tagCon.MaxTextSize = 62
+	tagCon.Parent = modeTagLbl
+	entry.modeTagLabel = modeTagLbl
 
 	local countLbl = Instance.new("TextLabel")
 	countLbl.Name = "CountLabel"
 	countLbl.AnchorPoint = Vector2.new(1, 0.5)
-	countLbl.Position = UDim2.new(1, 0, 0.5, 2)
-	countLbl.Size = UDim2.new(0.54, 0, 1, 0)
+	countLbl.Position = UDim2.fromScale(1, 0.5)
+	countLbl.Size = UDim2.fromScale(0.20, 0.92)
 	countLbl.BackgroundTransparency = 1
-	countLbl.Font = UiTheme.Fonts.Mono
-	countLbl.Text = "0/6 TECHNICIANS"
-	countLbl.TextColor3 = Config.Colors.BoneMuted
-	countLbl.TextSize = 22
+	countLbl.Font = UiTheme.Fonts.BodyBold
+	countLbl.Text = "0/6"
+	countLbl.TextColor3 = Color3.fromRGB(220, 226, 232)
 	countLbl.TextScaled = true
 	countLbl.TextXAlignment = Enum.TextXAlignment.Right
 	countLbl.TextYAlignment = Enum.TextYAlignment.Center
+	countLbl.TextStrokeColor3 = Color3.new(0, 0, 0)
+	countLbl.TextStrokeTransparency = 0.20
 	countLbl.ZIndex = 4
 	countLbl.Parent = topRow
 	local countConstraint = Instance.new("UITextSizeConstraint")
-	countConstraint.MinTextSize = 14
-	countConstraint.MaxTextSize = 26
+	countConstraint.MinTextSize = 32
+	countConstraint.MaxTextSize = 90
 	countConstraint.Parent = countLbl
 	entry.countLabel = countLbl
 
-	-- Middle Row: Player-slot pips
+	-- Band 2 (Middle 22%): Player-slot pips
 	local pipsRow = Instance.new("Frame")
 	pipsRow.Name = "PipsRow"
-	pipsRow.Position = UDim2.fromOffset(0, 54)
-	pipsRow.Size = UDim2.new(1, 0, 0, 22)
+	pipsRow.Position = UDim2.fromScale(0, 0.41)
+	pipsRow.Size = UDim2.fromScale(1, 0.21)
 	pipsRow.BackgroundTransparency = 1
 	pipsRow.ZIndex = 3
 	pipsRow.Parent = inner
@@ -349,27 +985,27 @@ local function buildRoomSurfaceGui(entry: RoomEntry, playerGui: PlayerGui)
 	pipsLayout.FillDirection = Enum.FillDirection.Horizontal
 	pipsLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
 	pipsLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-	pipsLayout.Padding = UDim.new(0, 8)
+	pipsLayout.Padding = UDim.new(0, 12)
 	pipsLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	pipsLayout.Parent = pipsRow
 
 	-- Divider line
 	local divider = Instance.new("Frame")
 	divider.Name = "Divider"
-	divider.Position = UDim2.fromOffset(0, 84)
-	divider.Size = UDim2.new(1, 0, 0, 2)
-	divider.BackgroundColor3 = UiTheme.Palette.BorderMuted
-	divider.BackgroundTransparency = 0.45
+	divider.Position = UDim2.fromScale(0, 0.65)
+	divider.Size = UDim2.new(1, 0, 0, 4)
+	divider.BackgroundColor3 = UiTheme.Palette.TealBright
+	divider.BackgroundTransparency = 0.25
 	divider.BorderSizePixel = 0
 	divider.ZIndex = 3
 	divider.Parent = inner
 	entry.divider = divider
 
-	-- Bottom Row: Status LED + Status text
+	-- Band 3 (Bottom 31%): Status LED + Bold High-Contrast Status Text
 	local statusRow = Instance.new("Frame")
 	statusRow.Name = "StatusRow"
-	statusRow.Position = UDim2.fromOffset(0, 92)
-	statusRow.Size = UDim2.new(1, 0, 0, 44)
+	statusRow.Position = UDim2.fromScale(0, 0.69)
+	statusRow.Size = UDim2.fromScale(1, 0.31)
 	statusRow.BackgroundTransparency = 1
 	statusRow.ZIndex = 3
 	statusRow.Parent = inner
@@ -378,42 +1014,459 @@ local function buildRoomSurfaceGui(entry: RoomEntry, playerGui: PlayerGui)
 	statusDot.Name = "StatusDot"
 	statusDot.AnchorPoint = Vector2.new(0, 0.5)
 	statusDot.Position = UDim2.new(0, 0, 0.5, 0)
-	statusDot.Size = UDim2.fromOffset(12, 12)
-	statusDot.BackgroundColor3 = Config.Colors.BoneMuted
+	statusDot.Size = UDim2.fromOffset(28, 28)
+	statusDot.BackgroundColor3 = Color3.fromRGB(218, 224, 230)
 	statusDot.BorderSizePixel = 0
 	statusDot.ZIndex = 4
 	statusDot.Parent = statusRow
 	local dotCorner = Instance.new("UICorner")
-	dotCorner.CornerRadius = UDim.new(0, 2)
+	dotCorner.CornerRadius = UDim.new(0, 4)
 	dotCorner.Parent = statusDot
 	entry.statusDot = statusDot
 
 	local statusLbl = Instance.new("TextLabel")
 	statusLbl.Name = "StatusLabel"
-	statusLbl.Position = UDim2.new(0, 22, 0, 0)
-	statusLbl.Size = UDim2.new(1, -22, 1, 0)
+	statusLbl.Position = UDim2.new(0, 44, 0, 0)
+	statusLbl.Size = UDim2.new(1, -44, 1, 0)
 	statusLbl.BackgroundTransparency = 1
-	statusLbl.Font = UiTheme.Fonts.Mono
+	statusLbl.Font = UiTheme.Fonts.BodyBold
 	statusLbl.Text = "AWAITING CREW"
-	statusLbl.TextColor3 = Config.Colors.BoneMuted
-	statusLbl.TextSize = 28
+	statusLbl.TextColor3 = Color3.fromRGB(224, 230, 236)
 	statusLbl.TextScaled = true
 	statusLbl.TextXAlignment = Enum.TextXAlignment.Left
 	statusLbl.TextYAlignment = Enum.TextYAlignment.Center
 	statusLbl.TextStrokeColor3 = Color3.new(0, 0, 0)
-	statusLbl.TextStrokeTransparency = 0.55
+	statusLbl.TextStrokeTransparency = 0.18
 	statusLbl.ZIndex = 4
 	statusLbl.Parent = statusRow
 	local statusConstraint = Instance.new("UITextSizeConstraint")
-	statusConstraint.MinTextSize = 16
-	statusConstraint.MaxTextSize = 34
+	statusConstraint.MinTextSize = 28
+	statusConstraint.MaxTextSize = 78
 	statusConstraint.Parent = statusLbl
 	entry.statusLabel = statusLbl
 end
 
+-- === Overview Snapshots & Big StatusBoard (Items 1 & 5) ===
+local function collectLiftOverviewSnapshots(): { HudController.LiftOverviewEntry }
+	local out: { HudController.LiftOverviewEntry } = {}
+	for idx = 1, 6 do
+		local entry = roomsByIndex[idx]
+		if entry then
+			local displayName, state, count, maxPlayers, countdown, mode, difficulty = getRoomAttributes(entry.model)
+			table.insert(out, {
+				roomIndex = idx,
+				displayName = displayName,
+				mode = mode,
+				difficulty = difficulty,
+				count = count,
+				maxPlayers = maxPlayers,
+				state = state,
+				countdown = countdown,
+			})
+		else
+			local defMode, defDiff, defMax = getDefaultLiftSpec(idx)
+			table.insert(out, {
+				roomIndex = idx,
+				displayName = string.format("LIFT %02d", idx),
+				mode = defMode,
+				difficulty = defDiff,
+				count = 0,
+				maxPlayers = defMax,
+				state = "Idle",
+				countdown = 0,
+			})
+		end
+	end
+	return out
+end
+
+local function updateStatusBoard(snapshots: { HudController.LiftOverviewEntry }, localRoomIdx: number)
+	if statusBoardGui then
+		statusBoardGui.Enabled = not isMatchServer()
+	end
+	if not statusBoardGui then return end
+
+	for _, info in ipairs(snapshots) do
+		local ref = statusBoardRows[info.roomIndex]
+		if not ref then continue end
+
+		local isLocal = (localRoomIdx > 0 and info.roomIndex == localRoomIdx)
+		local tagText, tagFill, tagBorder, tagTextCol, showLock = getModeTagVisuals(info.mode, info.difficulty)
+		local statusText, statusColor = formatCompactStatus(info.state, info.countdown)
+		local stateAccent = if info.state == "Teleporting"
+			then Color3.fromRGB(255, 78, 72)
+			elseif info.state == "Launching" then Color3.fromRGB(255, 174, 52)
+			elseif info.state == "Filling" then statusColor
+			else tagBorder
+
+		ref.nameLbl.Text = string.upper(info.displayName)
+		ref.tagLbl.Text = tagText
+		ref.tagBg.BackgroundColor3 = tagFill
+		ref.tagStroke.Color = tagBorder
+		ref.tagLbl.TextColor3 = tagTextCol
+		ref.tagLock.Visible = showLock
+		ref.tagLbl.Size = if showLock then UDim2.new(1, -44, 1, 0) else UDim2.fromScale(1, 1)
+		if showLock then
+			recolorPadlockIcon(ref.tagLock, tagTextCol)
+		end
+
+		ref.countLbl.Text = string.format("%d/%d", info.count, info.maxPlayers)
+		ref.countLbl.TextColor3 = if isLocal or info.count > 0
+			then Color3.fromRGB(252, 250, 244)
+			else Color3.fromRGB(196, 204, 212)
+
+		ref.statusLbl.Text = statusText
+		ref.statusLbl.TextColor3 = if isLocal and info.state == "Idle"
+			then Color3.fromRGB(115, 236, 255)
+			else statusColor
+
+		ref.bar.BackgroundColor3 = if isLocal then Color3.fromRGB(115, 236, 255) else stateAccent
+
+		if isLocal then
+			ref.row.BackgroundColor3 = UiTheme.DarkTint(stateAccent, 0.34)
+			ref.stroke.Color = stateAccent
+			ref.stroke.Thickness = 4
+			ref.stroke.Transparency = 0.05
+		else
+			ref.row.BackgroundColor3 = Color3.fromRGB(14, 17, 22)
+			ref.stroke.Color = Color3.fromRGB(56, 66, 78)
+			ref.stroke.Thickness = 2
+			ref.stroke.Transparency = 0.35
+		end
+	end
+end
+
+local function syncOverviewAndStatusBoard()
+	local localRoomIdx = math.floor(tonumber(localPlayer:GetAttribute("RZ_QueueRoom")) or 0)
+	local snapshots = collectLiftOverviewSnapshots()
+	HudController.UpdateDescentLifts(snapshots, localRoomIdx)
+	updateStatusBoard(snapshots, localRoomIdx)
+end
+
+local function resolveStatusBoardPart(inst: Instance): BasePart?
+	if inst:IsA("BasePart") then
+		return inst
+	end
+	if inst:IsA("Model") then
+		if inst.PrimaryPart then
+			return inst.PrimaryPart
+		end
+		local named = inst:FindFirstChild("Screen") or inst:FindFirstChild("Board")
+		if named and named:IsA("BasePart") then
+			return named
+		end
+		local best: BasePart? = nil
+		local bestArea = 0
+		for _, desc in ipairs(inst:GetDescendants()) do
+			if desc:IsA("BasePart") then
+				local area = desc.Size.X * desc.Size.Y
+				if area > bestArea then
+					bestArea = area
+					best = desc
+				end
+			end
+		end
+		return best
+	end
+	return nil
+end
+
+local function buildStatusBoardGui(boardInst: Instance, playerGui: PlayerGui)
+	local part = resolveStatusBoardPart(boardInst)
+	if not part then return end
+	if statusBoardPart == part and statusBoardGui and statusBoardGui.Parent then
+		return
+	end
+	statusBoardPart = part
+
+	local existing = playerGui:FindFirstChild("RZ_StatusBoardGui")
+	if existing then existing:Destroy() end
+	table.clear(statusBoardRows)
+
+	local aspect = math.clamp(part.Size.X / math.max(0.5, part.Size.Y), 1.2, 2.8)
+	local canvasH = 720
+	local canvasW = math.clamp(math.floor(canvasH * aspect), 960, 1680)
+
+	local sg = Instance.new("SurfaceGui")
+	sg.Name = "RZ_StatusBoardGui"
+	sg.Adornee = part
+	sg.Face = Enum.NormalId.Front
+	sg.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
+	sg.CanvasSize = Vector2.new(canvasW, canvasH)
+	sg.LightInfluence = 0
+	sg.Brightness = 1.35
+	sg.AlwaysOnTop = false
+	sg.ResetOnSpawn = false
+	sg.ClipsDescendants = true
+	sg.Enabled = not isMatchServer()
+	sg.Parent = playerGui
+	statusBoardGui = sg
+
+	local root = Instance.new("Frame")
+	root.Name = "Root"
+	root.Size = UDim2.fromScale(1, 1)
+	root.BackgroundColor3 = Color3.fromRGB(7, 9, 12)
+	root.BorderSizePixel = 0
+	root.ClipsDescendants = true
+	root.ZIndex = 1
+	root.Parent = sg
+
+	local rootStroke = Instance.new("UIStroke")
+	rootStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	rootStroke.Color = UiTheme.Palette.TealBright
+	rootStroke.Thickness = 6
+	rootStroke.Transparency = 0.1
+	rootStroke.Parent = root
+
+	local scan = Instance.new("ImageLabel")
+	scan.Name = "Scanlines"
+	scan.Size = UDim2.fromScale(1, 1)
+	scan.BackgroundTransparency = 1
+	scan.Image = UiTheme.Textures.Scanlines
+	scan.ImageColor3 = Color3.fromRGB(165, 195, 205)
+	scan.ImageTransparency = 0.91
+	scan.ScaleType = Enum.ScaleType.Tile
+	scan.TileSize = UDim2.fromOffset(128, 128)
+	scan.ZIndex = 2
+	scan.Parent = root
+
+	local content = Instance.new("Frame")
+	content.Name = "Content"
+	content.Size = UDim2.fromScale(1, 1)
+	content.BackgroundTransparency = 1
+	content.ZIndex = 3
+	content.Parent = root
+
+	local pad = Instance.new("UIPadding")
+	pad.PaddingLeft = UDim.new(0, 32)
+	pad.PaddingRight = UDim.new(0, 32)
+	pad.PaddingTop = UDim.new(0, 22)
+	pad.PaddingBottom = UDim.new(0, 22)
+	pad.Parent = content
+
+	local header = Instance.new("Frame")
+	header.Name = "Header"
+	header.Size = UDim2.fromScale(1, 0.13)
+	header.BackgroundTransparency = 1
+	header.ZIndex = 4
+	header.Parent = content
+
+	local title = Instance.new("TextLabel")
+	title.Name = "Title"
+	title.Size = UDim2.fromScale(0.68, 1)
+	title.BackgroundTransparency = 1
+	title.Font = UiTheme.Fonts.Header
+	title.Text = "DESCENT LIFTS // SECTOR 0"
+	title.TextColor3 = Color3.fromRGB(252, 250, 244)
+	title.TextScaled = true
+	title.TextXAlignment = Enum.TextXAlignment.Left
+	title.TextYAlignment = Enum.TextYAlignment.Center
+	title.TextStrokeColor3 = Color3.new(0, 0, 0)
+	title.TextStrokeTransparency = 0.2
+	title.ZIndex = 5
+	title.Parent = header
+
+	local liveTag = Instance.new("TextLabel")
+	liveTag.Name = "LiveTag"
+	liveTag.AnchorPoint = Vector2.new(1, 0.5)
+	liveTag.Position = UDim2.fromScale(1, 0.5)
+	liveTag.Size = UDim2.fromScale(0.30, 0.66)
+	liveTag.BackgroundTransparency = 1
+	liveTag.Font = UiTheme.Fonts.BodyBold
+	liveTag.Text = "QUEUE HALL TELEMETRY"
+	liveTag.TextColor3 = Color3.fromRGB(115, 236, 255)
+	liveTag.TextScaled = true
+	liveTag.TextXAlignment = Enum.TextXAlignment.Right
+	liveTag.TextYAlignment = Enum.TextYAlignment.Center
+	liveTag.ZIndex = 5
+	liveTag.Parent = header
+
+	local div = Instance.new("Frame")
+	div.Name = "Divider"
+	div.Position = UDim2.fromScale(0, 0.145)
+	div.Size = UDim2.new(1, 0, 0, 4)
+	div.BackgroundColor3 = Color3.fromRGB(115, 236, 255)
+	div.BackgroundTransparency = 0.2
+	div.BorderSizePixel = 0
+	div.ZIndex = 4
+	div.Parent = content
+
+	local rowsBox = Instance.new("Frame")
+	rowsBox.Name = "Rows"
+	rowsBox.Position = UDim2.fromScale(0, 0.17)
+	rowsBox.Size = UDim2.fromScale(1, 0.83)
+	rowsBox.BackgroundTransparency = 1
+	rowsBox.ZIndex = 4
+	rowsBox.Parent = content
+
+	local rowGap = 12
+	local rowLayout = Instance.new("UIListLayout")
+	rowLayout.FillDirection = Enum.FillDirection.Vertical
+	rowLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
+	rowLayout.Padding = UDim.new(0, rowGap)
+	rowLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	rowLayout.Parent = rowsBox
+
+	local rowOffsetDeduct = math.ceil((5 * rowGap) / 6)
+	for idx = 1, 6 do
+		local row = Instance.new("Frame")
+		row.Name = "BoardRow_" .. tostring(idx)
+		row.LayoutOrder = idx
+		row.Size = UDim2.new(1, 0, 1 / 6, -rowOffsetDeduct)
+		row.BackgroundColor3 = Color3.fromRGB(14, 17, 22)
+		row.BorderSizePixel = 0
+		row.ZIndex = 4
+		row.Parent = rowsBox
+
+		local rCorner = Instance.new("UICorner")
+		rCorner.CornerRadius = UDim.new(0, 6)
+		rCorner.Parent = row
+
+		local rStroke = Instance.new("UIStroke")
+		rStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		rStroke.Color = Color3.fromRGB(56, 66, 78)
+		rStroke.Thickness = 2
+		rStroke.Transparency = 0.35
+		rStroke.Parent = row
+
+		local bar = Instance.new("Frame")
+		bar.Name = "Bar"
+		bar.Size = UDim2.new(0, 12, 1, 0)
+		bar.BackgroundColor3 = UiTheme.Palette.TealBright
+		bar.BorderSizePixel = 0
+		bar.ZIndex = 5
+		bar.Parent = row
+
+		local nameLbl = Instance.new("TextLabel")
+		nameLbl.Name = "LiftName"
+		nameLbl.Position = UDim2.new(0, 28, 0.08, 0)
+		nameLbl.Size = UDim2.new(0.18, 0, 0.84, 0)
+		nameLbl.BackgroundTransparency = 1
+		nameLbl.Font = UiTheme.Fonts.Header
+		nameLbl.Text = string.format("LIFT %02d", idx)
+		nameLbl.TextColor3 = Color3.fromRGB(252, 250, 244)
+		nameLbl.TextScaled = true
+		nameLbl.TextXAlignment = Enum.TextXAlignment.Left
+		nameLbl.TextYAlignment = Enum.TextYAlignment.Center
+		nameLbl.TextStrokeColor3 = Color3.new(0, 0, 0)
+		nameLbl.TextStrokeTransparency = 0.25
+		nameLbl.ZIndex = 5
+		nameLbl.Parent = row
+
+		local tagBg = Instance.new("Frame")
+		tagBg.Name = "ModeTag"
+		tagBg.AnchorPoint = Vector2.new(0, 0.5)
+		tagBg.Position = UDim2.fromScale(0.22, 0.5)
+		tagBg.Size = UDim2.fromScale(0.26, 0.74)
+		tagBg.BackgroundColor3 = Color3.fromRGB(24, 48, 58)
+		tagBg.BorderSizePixel = 0
+		tagBg.ZIndex = 5
+		tagBg.Parent = row
+
+		local tCorner = Instance.new("UICorner")
+		tCorner.CornerRadius = UDim.new(0, 6)
+		tCorner.Parent = tagBg
+
+		local tStroke = Instance.new("UIStroke")
+		tStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		tStroke.Color = Color3.fromRGB(112, 188, 208)
+		tStroke.Thickness = 3
+		tStroke.Parent = tagBg
+
+		local tInner = Instance.new("Frame")
+		tInner.Size = UDim2.fromScale(1, 1)
+		tInner.BackgroundTransparency = 1
+		tInner.ZIndex = 6
+		tInner.Parent = tagBg
+
+		local tPad = Instance.new("UIPadding")
+		tPad.PaddingLeft = UDim.new(0, 10)
+		tPad.PaddingRight = UDim.new(0, 10)
+		tPad.PaddingTop = UDim.new(0, 4)
+		tPad.PaddingBottom = UDim.new(0, 4)
+		tPad.Parent = tInner
+
+		local tLayout = Instance.new("UIListLayout")
+		tLayout.FillDirection = Enum.FillDirection.Horizontal
+		tLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+		tLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+		tLayout.Padding = UDim.new(0, 8)
+		tLayout.SortOrder = Enum.SortOrder.LayoutOrder
+		tLayout.Parent = tInner
+
+		local tLock = createPadlockIcon(tInner, 34, Color3.fromRGB(255, 244, 215), 6)
+		tLock.LayoutOrder = 1
+		tLock.Visible = false
+
+		local tLbl = Instance.new("TextLabel")
+		tLbl.Name = "TagText"
+		tLbl.LayoutOrder = 2
+		tLbl.Size = UDim2.fromScale(0.84, 1)
+		tLbl.BackgroundTransparency = 1
+		tLbl.Font = UiTheme.Fonts.BodyBold
+		tLbl.Text = "STANDARD"
+		tLbl.TextColor3 = Color3.fromRGB(238, 246, 250)
+		tLbl.TextScaled = true
+		tLbl.TextXAlignment = Enum.TextXAlignment.Center
+		tLbl.TextYAlignment = Enum.TextYAlignment.Center
+		tLbl.ZIndex = 6
+		tLbl.Parent = tInner
+
+		local countLbl = Instance.new("TextLabel")
+		countLbl.Name = "Count"
+		countLbl.Position = UDim2.fromScale(0.50, 0.10)
+		countLbl.Size = UDim2.fromScale(0.13, 0.80)
+		countLbl.BackgroundTransparency = 1
+		countLbl.Font = UiTheme.Fonts.BodyBold
+		countLbl.Text = "0/6"
+		countLbl.TextColor3 = Color3.fromRGB(196, 204, 212)
+		countLbl.TextScaled = true
+		countLbl.TextXAlignment = Enum.TextXAlignment.Center
+		countLbl.TextYAlignment = Enum.TextYAlignment.Center
+		countLbl.ZIndex = 5
+		countLbl.Parent = row
+
+		local statusLbl = Instance.new("TextLabel")
+		statusLbl.Name = "Status"
+		statusLbl.Position = UDim2.fromScale(0.64, 0.10)
+		statusLbl.Size = UDim2.new(0.36, -20, 0.80, 0)
+		statusLbl.BackgroundTransparency = 1
+		statusLbl.Font = UiTheme.Fonts.BodyBold
+		statusLbl.Text = "AWAITING CREW"
+		statusLbl.TextColor3 = Color3.fromRGB(198, 206, 214)
+		statusLbl.TextScaled = true
+		statusLbl.TextXAlignment = Enum.TextXAlignment.Right
+		statusLbl.TextYAlignment = Enum.TextYAlignment.Center
+		statusLbl.TextStrokeColor3 = Color3.new(0, 0, 0)
+		statusLbl.TextStrokeTransparency = 0.25
+		statusLbl.ZIndex = 5
+		statusLbl.Parent = row
+
+		statusBoardRows[idx] = {
+			row = row,
+			stroke = rStroke,
+			bar = bar,
+			nameLbl = nameLbl,
+			tagBg = tagBg,
+			tagStroke = tStroke,
+			tagLock = tLock,
+			tagLbl = tLbl,
+			countLbl = countLbl,
+			statusLbl = statusLbl,
+		}
+	end
+
+	syncOverviewAndStatusBoard()
+end
+
+-- === Room Visual Update ===
 local function updateRoomVisuals(entry: RoomEntry, instantDoors: boolean)
-	local displayName, state, count, maxPlayers, countdown = getRoomAttributes(entry.model)
-	local statusText, statusColor, accentColor = formatStatusAndColors(state, countdown)
+	local displayName, state, count, maxPlayers, countdown, mode, difficulty = getRoomAttributes(entry.model)
+	local statusText, statusColor, stateAccent = formatStatusAndColors(state, countdown)
+	local tagText, tagFill, tagBorder, tagTextCol, showLock = getModeTagVisuals(mode, difficulty)
+
+	-- Accent border uses mode color when Idle so Hardcore/Private/Solo stand out from across the hall
+	local frameAccent = if state == "Idle" then tagBorder else stateAccent
 
 	if entry.surfaceGui then
 		entry.surfaceGui.Enabled = not isMatchServer()
@@ -421,9 +1474,30 @@ local function updateRoomVisuals(entry: RoomEntry, instantDoors: boolean)
 	if entry.displayNameLabel then
 		entry.displayNameLabel.Text = string.upper(displayName)
 	end
+	if entry.modeTagBg then
+		entry.modeTagBg.BackgroundColor3 = tagFill
+	end
+	if entry.modeTagStroke then
+		entry.modeTagStroke.Color = tagBorder
+	end
+	if entry.modeTagLabel then
+		entry.modeTagLabel.Text = tagText
+		entry.modeTagLabel.TextColor3 = tagTextCol
+	end
+	if entry.modeTagLock then
+		entry.modeTagLock.Visible = showLock
+		if entry.modeTagLabel then
+			entry.modeTagLabel.Size = if showLock then UDim2.new(1, -56, 1, 0) else UDim2.fromScale(1, 1)
+		end
+		if showLock then
+			recolorPadlockIcon(entry.modeTagLock, tagTextCol)
+		end
+	end
 	if entry.countLabel then
-		entry.countLabel.Text = string.format("%d/%d TECHNICIANS", count, maxPlayers)
-		entry.countLabel.TextColor3 = if count > 0 then Config.Colors.BoneWhite else Config.Colors.BoneMuted
+		entry.countLabel.Text = string.format("%d/%d", count, maxPlayers)
+		entry.countLabel.TextColor3 = if count > 0
+			then Color3.fromRGB(252, 250, 244)
+			else Color3.fromRGB(205, 212, 220)
 	end
 	if entry.statusLabel then
 		entry.statusLabel.Text = statusText
@@ -433,42 +1507,47 @@ local function updateRoomVisuals(entry: RoomEntry, instantDoors: boolean)
 		entry.statusDot.BackgroundColor3 = statusColor
 	end
 	if entry.accentStripe then
-		entry.accentStripe.BackgroundColor3 = accentColor
+		entry.accentStripe.BackgroundColor3 = frameAccent
 	end
 	if entry.divider then
-		entry.divider.BackgroundColor3 = accentColor
+		entry.divider.BackgroundColor3 = frameAccent
 	end
 	if entry.panelStroke then
-		entry.panelStroke.Color = accentColor
-		entry.panelStroke.Transparency = if state == "Idle" then 0.45 else 0.15
+		entry.panelStroke.Color = frameAccent
+		entry.panelStroke.Transparency = if state == "Idle" then 0.18 else 0.04
 	end
 
 	rebuildRoomPips(entry, maxPlayers)
 	local pipFillColor = if state == "Teleporting"
-		then Config.Colors.DangerRed
-		elseif state == "Launching" or (state == "Filling" and countdown > 0 and countdown <= 5) then Config.Colors.WarnAmber
-		else Config.Colors.CyanZero
+		then Color3.fromRGB(255, 78, 72)
+		elseif state == "Launching" or (state == "Filling" and countdown > 0 and countdown <= 5) then Color3.fromRGB(255, 194, 64)
+		elseif difficulty == "Hardcore" and mode ~= "Private" then Color3.fromRGB(255, 92, 86)
+		else Color3.fromRGB(115, 236, 255)
 	for i, pip in ipairs(entry.pips) do
 		local filled = i <= count
 		if filled then
 			pip.frame.BackgroundColor3 = pipFillColor
-			pip.frame.BackgroundTransparency = 0.0
-			pip.stroke.Color = pipFillColor
-			pip.stroke.Transparency = 0.1
+			pip.frame.BackgroundTransparency = 0
+			pip.stroke.Color = Color3.fromRGB(245, 250, 255)
+			pip.stroke.Transparency = 0.18
 		else
-			pip.frame.BackgroundColor3 = Color3.fromRGB(22, 24, 28)
-			pip.frame.BackgroundTransparency = 0.05
-			pip.stroke.Color = UiTheme.Palette.BorderMuted
-			pip.stroke.Transparency = 0.45
+			pip.frame.BackgroundColor3 = Color3.fromRGB(28, 34, 42)
+			pip.frame.BackgroundTransparency = 0
+			pip.stroke.Color = Color3.fromRGB(86, 98, 112)
+			pip.stroke.Transparency = 0.15
 		end
 	end
 
 	-- Doors: closed during Launching / Teleporting, open during Idle / Filling
 	local shouldClose = (state == "Launching" or state == "Teleporting")
 	setRoomDoors(entry, shouldClose, instantDoors)
+
+	-- Cab light & launch alarm
+	applyCabLightForState(entry, state, true)
+	updateRoomLaunchAlarm(entry, state)
 end
 
--- === Full-screen Teleport Fade ===
+-- === Full-screen Teleport Fade (Item 6: Studio + Live) ===
 local function ensureFadeUi(playerGui: PlayerGui)
 	local existing = playerGui:FindFirstChild("RZ_QueueFadeGui")
 	if existing then existing:Destroy() end
@@ -536,7 +1615,7 @@ local function ensureFadeUi(playerGui: PlayerGui)
 	fadeSub = sub
 end
 
-local function fadeOutDescent(immediate: boolean?)
+local function fadeOutDescent(immediate: boolean?, delayBeforeFadeSec: number?)
 	if not fadeGui then return end
 	if not fadeActive and not fadeGui.Enabled then return end
 	fadeActive = false
@@ -552,21 +1631,31 @@ local function fadeOutDescent(immediate: boolean?)
 		return
 	end
 
-	local ti = TweenInfo.new(0.65, Enum.EasingStyle.Sine, Enum.EasingDirection.In)
-	if fadeBackdrop then TweenService:Create(fadeBackdrop, ti, { BackgroundTransparency = 1 }):Play() end
-	if fadeScanlines then TweenService:Create(fadeScanlines, ti, { ImageTransparency = 1 }):Play() end
-	if fadeTitle then TweenService:Create(fadeTitle, ti, { TextTransparency = 1 }):Play() end
-	if fadeSub then TweenService:Create(fadeSub, ti, { TextTransparency = 1 }):Play() end
+	local function runFadeOut()
+		if fadeToken ~= tok or fadeActive then return end
+		local ti = TweenInfo.new(0.65, Enum.EasingStyle.Sine, Enum.EasingDirection.In)
+		if fadeBackdrop then TweenService:Create(fadeBackdrop, ti, { BackgroundTransparency = 1 }):Play() end
+		if fadeScanlines then TweenService:Create(fadeScanlines, ti, { ImageTransparency = 1 }):Play() end
+		if fadeTitle then TweenService:Create(fadeTitle, ti, { TextTransparency = 1 }):Play() end
+		if fadeSub then TweenService:Create(fadeSub, ti, { TextTransparency = 1 }):Play() end
 
-	task.delay(0.68, function()
-		if fadeToken == tok and fadeGui and not fadeActive then
-			fadeGui.Enabled = false
-		end
-	end)
+		task.delay(0.68, function()
+			if fadeToken == tok and fadeGui and not fadeActive then
+				fadeGui.Enabled = false
+			end
+		end)
+	end
+
+	if delayBeforeFadeSec and delayBeforeFadeSec > 0 then
+		task.delay(delayBeforeFadeSec, runFadeOut)
+	else
+		runFadeOut()
+	end
 end
 
 local function fadeInDescent(displayName: string?)
 	if isMatchServer() then return end
+	if localPlayer:GetAttribute("InMatch") == true then return end
 	if not fadeGui then return end
 	if fadeActive then return end
 	fadeActive = true
@@ -587,21 +1676,32 @@ local function fadeInDescent(displayName: string?)
 	if fadeSub then fadeSub.TextTransparency = 1 end
 	fadeGui.Enabled = true
 
-	local ti = TweenInfo.new(0.85, Enum.EasingStyle.Sine, Enum.EasingDirection.Out)
+	local ti = TweenInfo.new(0.80, Enum.EasingStyle.Sine, Enum.EasingDirection.Out)
 	if fadeBackdrop then TweenService:Create(fadeBackdrop, ti, { BackgroundTransparency = 0 }):Play() end
 	if fadeScanlines then TweenService:Create(fadeScanlines, ti, { ImageTransparency = 0.84 }):Play() end
 	if fadeTitle then TweenService:Create(fadeTitle, ti, { TextTransparency = 0 }):Play() end
 	if fadeSub then TweenService:Create(fadeSub, ti, { TextTransparency = 0.15 }):Play() end
 
-	-- Fallback recovery if teleport fails and player remains in lobby after 15s
+	-- Fallback recovery if teleport fails or Studio match does not start within timeout
 	task.delay(FADE_FALLBACK_SEC, function()
 		if fadeToken == tok and fadeActive then
-			fadeOutDescent(false)
+			fadeOutDescent(false, 0)
 		end
 	end)
 end
 
--- === Queue HUD (local player while RZ_QueueRoom > 0) ===
+-- === Remote Resolution ===
+local function resolveRemote(cached: RemoteEvent?, name: string): RemoteEvent?
+	if cached and cached.Parent then
+		return cached
+	end
+	local found = Remotes:FindFirstChild(name)
+	if found and found:IsA("RemoteEvent") then
+		return found
+	end
+	return nil
+end
+
 local function getLeaveButtonText(): string
 	local pref = UserInputService.PreferredInput
 	if pref == Enum.PreferredInput.Touch then
@@ -609,35 +1709,101 @@ local function getLeaveButtonText(): string
 	elseif pref == Enum.PreferredInput.Gamepad then
 		return "LEAVE [D-DOWN]"
 	else
-		local keyStr = UserInputService:GetStringForKeyCode(LEAVE_KEY)
-		if keyStr == nil or keyStr == "" then
-			keyStr = "Q"
+		return string.format("LEAVE [%s]", getKeyString(LEAVE_KEY, "Q"))
+	end
+end
+
+local function getPartyPromptText(roomIdx: number): string
+	local name = getDisplayNameForRoom(roomIdx)
+	local pref = UserInputService.PreferredInput
+	if pref == Enum.PreferredInput.Touch then
+		return string.format("Your party is in %s — tap JOIN", name)
+	elseif pref == Enum.PreferredInput.Gamepad then
+		return string.format("Your party is in %s — press [D-UP] to join", name)
+	else
+		return string.format("Your party is in %s — press [%s] to join", name, getKeyString(JOIN_INVITE_KEY, "J"))
+	end
+end
+
+-- === Bottom Hint Line Sync (Item 2 + Item 11) ===
+local function refreshLobbyBottomHint()
+	local pref = UserInputService.PreferredInput
+	local roomIdx = math.floor(tonumber(localPlayer:GetAttribute("RZ_QueueRoom")) or 0)
+	local deniedIdx = math.floor(tonumber(localPlayer:GetAttribute("RZ_QueueDenied")) or 0)
+	local inviteIdx = math.floor(tonumber(localPlayer:GetAttribute("RZ_PartyInvite")) or 0)
+
+	if roomIdx > 0 then
+		local displayName = getDisplayNameForRoom(roomIdx)
+		local entry = roomsByIndex[roomIdx]
+		local state = "Idle"
+		if entry then
+			local _, st = getRoomAttributes(entry.model)
+			state = st
 		end
-		return string.format("LEAVE [%s]", string.upper(keyStr))
+		if state == "Teleporting" then
+			HudController.UpdateLobbyBottomHint(
+				string.format("%s — Descending to Sector 0...", displayName),
+				Color3.fromRGB(255, 110, 102)
+			)
+		elseif pref == Enum.PreferredInput.Touch then
+			HudController.UpdateLobbyBottomHint(
+				string.format("Queued in %s — Tap LEAVE to exit", displayName),
+				Config.Colors.CyanZero
+			)
+		elseif pref == Enum.PreferredInput.Gamepad then
+			HudController.UpdateLobbyBottomHint(
+				string.format("Queued in %s — [D-DOWN] Leave", displayName),
+				Config.Colors.CyanZero
+			)
+		else
+			HudController.UpdateLobbyBottomHint(
+				string.format("Queued in %s — [%s] Leave", displayName, getKeyString(LEAVE_KEY, "Q")),
+				Config.Colors.CyanZero
+			)
+		end
+	elseif deniedIdx > 0 or codeEntryVisible then
+		HudController.UpdateLobbyBottomHint("Private lift — enter the code", Config.Colors.WarnAmber)
+	elseif inviteIdx > 0 then
+		local invName = getDisplayNameForRoom(inviteIdx)
+		if pref == Enum.PreferredInput.Touch then
+			HudController.UpdateLobbyBottomHint(
+				string.format("Your party is in %s — Tap JOIN  |  Walk into a LIFT to queue", invName),
+				Config.Colors.CyanZero
+			)
+		elseif pref == Enum.PreferredInput.Gamepad then
+			HudController.UpdateLobbyBottomHint(
+				string.format("Your party is in %s — [D-UP] Join  |  Walk into a LIFT to queue", invName),
+				Config.Colors.CyanZero
+			)
+		else
+			HudController.UpdateLobbyBottomHint(
+				string.format("Your party is in %s — [%s] Join  |  Walk into a LIFT to queue", invName, getKeyString(JOIN_INVITE_KEY, "J")),
+				Config.Colors.CyanZero
+			)
+		end
+	else
+		if pref == Enum.PreferredInput.Touch then
+			HudController.UpdateLobbyBottomHint(
+				"Walk into a LIFT to queue  |  Use on-screen controls for Flashlight, Sprint & Crouch",
+				Config.Colors.BoneMuted
+			)
+		elseif pref == Enum.PreferredInput.Gamepad then
+			HudController.UpdateLobbyBottomHint(
+				"Walk into a LIFT to queue  |  [Y] Flashlight, [L3] Sprint, [B] Crouch",
+				Config.Colors.BoneMuted
+			)
+		else
+			HudController.UpdateLobbyBottomHint(
+				"Walk into a LIFT to queue  |  [F] Flashlight, [Shift] Sprint, [C] Crouch, [E] Lockers",
+				Config.Colors.BoneMuted
+			)
+		end
 	end
 end
 
-local function updateLeaveButtonHint()
-	if hudLeaveBtn then
-		hudLeaveBtn.Text = getLeaveButtonText()
-	end
-end
-
-local function resolveQueueLeaveRemote(): RemoteEvent?
-	if queueLeaveRemote and queueLeaveRemote.Parent then
-		return queueLeaveRemote
-	end
-	local found = Remotes:FindFirstChild("QueueLeave")
-	if found and found:IsA("RemoteEvent") then
-		queueLeaveRemote = found
-		return found
-	end
-	return nil
-end
-
+-- === Client -> Server Actions ===
 local function requestLeaveQueue()
-	if isMatchServer() then return end
-	if localPlayer:GetAttribute("InMenu") == true then return end
+	if not isLobbyActiveForLocalPlayer() then return end
 	local roomIdx = math.floor(tonumber(localPlayer:GetAttribute("RZ_QueueRoom")) or 0)
 	if roomIdx <= 0 then return end
 
@@ -650,18 +1816,138 @@ local function requestLeaveQueue()
 	end
 
 	local now = os.clock()
-	if now - lastLeaveAt < LEAVE_DEBOUNCE_SEC then
-		return
-	end
+	if now - lastLeaveAt < ACTION_DEBOUNCE_SEC then return end
 	lastLeaveAt = now
 
 	AudioController.PlayUiClick(0.95)
-	local remote = resolveQueueLeaveRemote()
-	if remote then
-		remote:FireServer()
+	queueLeaveRemote = resolveRemote(queueLeaveRemote, "QueueLeave")
+	if queueLeaveRemote then
+		queueLeaveRemote:FireServer()
 	end
 end
 
+local function requestTogglePrivateDifficulty()
+	if not isLobbyActiveForLocalPlayer() then return end
+	local roomIdx = math.floor(tonumber(localPlayer:GetAttribute("RZ_QueueRoom")) or 0)
+	if roomIdx <= 0 then return end
+
+	local entry = roomsByIndex[roomIdx]
+	local currentDiff = "Standard"
+	local state = "Idle"
+	if entry then
+		local _, st, _, _, _, _, diff = getRoomAttributes(entry.model)
+		state = st
+		currentDiff = diff
+	elseif privateInfoByRoom[roomIdx] then
+		currentDiff = privateInfoByRoom[roomIdx].difficulty
+	end
+	if state == "Teleporting" then return end
+
+	local now = os.clock()
+	if now - lastDifficultyAt < ACTION_DEBOUNCE_SEC then return end
+	lastDifficultyAt = now
+
+	local nextDiff = if currentDiff == "Hardcore" then "Standard" else "Hardcore"
+	AudioController.PlayUiClick(if nextDiff == "Hardcore" then 0.88 else 1.08)
+
+	queueSetDifficultyRemote = resolveRemote(queueSetDifficultyRemote, "QueueSetDifficulty")
+	if queueSetDifficultyRemote then
+		queueSetDifficultyRemote:FireServer(roomIdx, nextDiff)
+	end
+end
+
+local function submitPrivateJoinCode()
+	if not isLobbyActiveForLocalPlayer() then return end
+	if not codeEntryVisible or codeEntryRoomIdx <= 0 then return end
+	if not codeTextBox then return end
+
+	local code = string.upper(string.gsub(codeTextBox.Text, "[^%w]", ""))
+	code = string.sub(code, 1, 4)
+	if #code < 4 then
+		if codeFeedbackLabel then
+			codeFeedbackLabel.Text = "ENTER 4-CHARACTER CODE"
+			codeFeedbackLabel.TextColor3 = Config.Colors.WarnAmber
+		end
+		AudioController.PlayUiError()
+		return
+	end
+
+	local now = os.clock()
+	if now - lastJoinCodeAt < ACTION_DEBOUNCE_SEC then return end
+	lastJoinCodeAt = now
+
+	AudioController.PlayUiClick(1.05)
+	if codeFeedbackLabel then
+		codeFeedbackLabel.Text = "VERIFYING CODE..."
+		codeFeedbackLabel.TextColor3 = Config.Colors.CyanZero
+	end
+
+	queueJoinCodeRemote = resolveRemote(queueJoinCodeRemote, "QueueJoinCode")
+	if queueJoinCodeRemote then
+		queueJoinCodeRemote:FireServer(codeEntryRoomIdx, code)
+	else
+		if codeFeedbackLabel then
+			codeFeedbackLabel.Text = "SERVICE UNAVAILABLE"
+			codeFeedbackLabel.TextColor3 = Config.Colors.DangerRed
+		end
+	end
+end
+
+local function requestAcceptPartyInvite()
+	if not isLobbyActiveForLocalPlayer() then return end
+	local inviteIdx = math.floor(tonumber(localPlayer:GetAttribute("RZ_PartyInvite")) or 0)
+	if inviteIdx <= 0 then return end
+	local queuedIdx = math.floor(tonumber(localPlayer:GetAttribute("RZ_QueueRoom")) or 0)
+	if queuedIdx == inviteIdx then return end
+
+	local now = os.clock()
+	if now - lastAcceptInviteAt < ACTION_DEBOUNCE_SEC then return end
+	lastAcceptInviteAt = now
+
+	AudioController.PlayUiClick(1.1)
+	queueAcceptInviteRemote = resolveRemote(queueAcceptInviteRemote, "QueueAcceptInvite")
+	if queueAcceptInviteRemote then
+		queueAcceptInviteRemote:FireServer(inviteIdx)
+	end
+end
+
+-- === Forward declaration for mutual HUD refresh ===
+local refreshAllQueueUi: () -> ()
+
+local function closeCodeEntryPanel()
+	if not codeEntryVisible then return end
+	codeEntryVisible = false
+	codeEntryRoomIdx = 0
+	codeSuccessToken += 1
+	if codeTextBox and codeTextBox:IsFocused() then
+		codeTextBox:ReleaseFocus()
+	end
+	refreshAllQueueUi()
+end
+
+local function openCodeEntryPanel(roomIdx: number)
+	if roomIdx <= 0 then return end
+	local isNewRoom = (not codeEntryVisible) or (codeEntryRoomIdx ~= roomIdx)
+	codeEntryVisible = true
+	codeEntryRoomIdx = roomIdx
+	codeSuccessToken += 1
+
+	if codeTitleLabel then
+		codeTitleLabel.Text = string.format("PRIVATE LIFT // %s", getDisplayNameForRoom(roomIdx))
+	end
+	if isNewRoom then
+		if codeTextBox then
+			codeTextBox.Text = ""
+		end
+		if codeFeedbackLabel then
+			codeFeedbackLabel.Text = "Enter 4-character access code"
+			codeFeedbackLabel.TextColor3 = Config.Colors.BoneMuted
+		end
+	end
+	refreshAllQueueUi()
+end
+
+-- === Build Queue HUD, Code Entry Box, and Party Invite Prompt (inside RZ_QueueGui) ===
 local function ensureQueueHud(playerGui: PlayerGui)
 	local existing = playerGui:FindFirstChild("RZ_QueueGui")
 	if existing then existing:Destroy() end
@@ -677,72 +1963,89 @@ local function ensureQueueHud(playerGui: PlayerGui)
 	sg.Parent = playerGui
 	queueGui = sg
 
+	-- 1. Main Queue HUD Panel (top-center)
 	local panel = Instance.new("Frame")
 	panel.Name = "QueueHudPanel"
 	panel.AnchorPoint = Vector2.new(0.5, 0)
-	-- Positioned top-center cleanly below the CoreUI bar and well above screen crosshair
 	panel.Position = UDim2.new(0.5, 0, 0, 14)
-	panel.Size = UDim2.new(0, 0, 0, 60)
-	panel.AutomaticSize = Enum.AutomaticSize.X
+	panel.Size = UDim2.new(0, 0, 0, 0)
+	panel.AutomaticSize = Enum.AutomaticSize.XY
 	panel.ClipsDescendants = true
+	panel.Visible = false
 	panel.ZIndex = 10
 	panel.Parent = sg
 	UiTheme.ApplyPanel(panel, {
 		accent = Config.Colors.CyanZero,
 		bg = UiTheme.Palette.BgDeep,
-		transparency = 0.08,
+		transparency = 0.06,
 		withGrunge = true,
 		withScratches = true,
 		withScanlines = true,
-		strokeThickness = 1.6,
-		strokeTransparency = 0.2,
+		strokeThickness = 1.8,
+		strokeTransparency = 0.16,
 	})
 	hudPanel = panel
 	hudStroke = panel:FindFirstChildOfClass("UIStroke")
 
 	local sizeCon = Instance.new("UISizeConstraint")
-	sizeCon.MinSize = Vector2.new(300, 60)
-	sizeCon.MaxSize = Vector2.new(660, 64)
+	sizeCon.MinSize = Vector2.new(330, 62)
+	sizeCon.MaxSize = Vector2.new(720, 142)
 	sizeCon.Parent = panel
 
 	local accentBar = Instance.new("Frame")
 	accentBar.Name = "AccentBar"
 	accentBar.Position = UDim2.fromOffset(0, 0)
-	accentBar.Size = UDim2.new(0, 4, 1, 0)
+	accentBar.Size = UDim2.new(0, 5, 1, 0)
 	accentBar.BackgroundColor3 = Config.Colors.CyanZero
 	accentBar.BorderSizePixel = 0
 	accentBar.ZIndex = 12
 	accentBar.Parent = panel
 	hudAccentBar = accentBar
 
+	local stack = Instance.new("Frame")
+	stack.Name = "Stack"
+	stack.Size = UDim2.new(0, 0, 0, 0)
+	stack.AutomaticSize = Enum.AutomaticSize.XY
+	stack.BackgroundTransparency = 1
+	stack.ZIndex = 12
+	stack.Parent = panel
+
+	local stackPad = Instance.new("UIPadding")
+	stackPad.PaddingLeft = UDim.new(0, 18)
+	stackPad.PaddingRight = UDim.new(0, 12)
+	stackPad.PaddingTop = UDim.new(0, 9)
+	stackPad.PaddingBottom = UDim.new(0, 9)
+	stackPad.Parent = stack
+
+	local stackLayout = Instance.new("UIListLayout")
+	stackLayout.FillDirection = Enum.FillDirection.Vertical
+	stackLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
+	stackLayout.Padding = UDim.new(0, 8)
+	stackLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	stackLayout.Parent = stack
+
+	-- Row 1: State dot + Lift Info + Active LEAVE button
 	local row = Instance.new("Frame")
 	row.Name = "Row"
-	row.Position = UDim2.fromOffset(0, 0)
-	row.Size = UDim2.new(0, 0, 1, 0)
+	row.LayoutOrder = 1
+	row.Size = UDim2.new(0, 0, 0, 44)
 	row.AutomaticSize = Enum.AutomaticSize.X
 	row.BackgroundTransparency = 1
 	row.ZIndex = 12
-	row.Parent = panel
-
-	local rowPad = Instance.new("UIPadding")
-	rowPad.PaddingLeft = UDim.new(0, 16)
-	rowPad.PaddingRight = UDim.new(0, 10)
-	rowPad.PaddingTop = UDim.new(0, 7)
-	rowPad.PaddingBottom = UDim.new(0, 7)
-	rowPad.Parent = row
+	row.Parent = stack
 
 	local rowLayout = Instance.new("UIListLayout")
 	rowLayout.FillDirection = Enum.FillDirection.Horizontal
 	rowLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
 	rowLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-	rowLayout.Padding = UDim.new(0, 12)
+	rowLayout.Padding = UDim.new(0, 14)
 	rowLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	rowLayout.Parent = row
 
 	local dot = Instance.new("Frame")
 	dot.Name = "StateDot"
 	dot.LayoutOrder = 1
-	dot.Size = UDim2.fromOffset(10, 10)
+	dot.Size = UDim2.fromOffset(11, 11)
 	dot.BackgroundColor3 = Config.Colors.CyanZero
 	dot.BorderSizePixel = 0
 	dot.ZIndex = 13
@@ -760,108 +2063,668 @@ local function ensureQueueHud(playerGui: PlayerGui)
 	info.BackgroundTransparency = 1
 	info.Font = UiTheme.Fonts.Header
 	info.Text = "LIFT 01 \u{00B7} 0/6 \u{00B7} AWAITING CREW"
-	info.TextColor3 = Config.Colors.BoneWhite
-	info.TextSize = 23
+	info.TextColor3 = Color3.fromRGB(246, 242, 234)
+	info.TextSize = 24
 	info.TextXAlignment = Enum.TextXAlignment.Left
 	info.TextYAlignment = Enum.TextYAlignment.Center
 	info.TextStrokeColor3 = Color3.new(0, 0, 0)
-	info.TextStrokeTransparency = 0.55
+	info.TextStrokeTransparency = 0.45
 	info.ZIndex = 13
 	info.Parent = row
 	hudInfoLabel = info
 
+	-- Item 3: Clearly active, high-contrast industrial crimson LEAVE button
 	local leaveBtn = Instance.new("TextButton")
 	leaveBtn.Name = "Btn_LeaveQueue"
 	leaveBtn.LayoutOrder = 3
-	leaveBtn.Size = UDim2.new(0, 126, 0, 44)
+	leaveBtn.Size = UDim2.new(0, 142, 0, 44)
 	leaveBtn.Font = UiTheme.Fonts.Header
 	leaveBtn.Text = getLeaveButtonText()
-	leaveBtn.TextSize = 18
+	leaveBtn.TextSize = 20
 	leaveBtn.Active = true
 	leaveBtn.ZIndex = 14
 	leaveBtn.Parent = row
-	UiTheme.ApplyButton(leaveBtn, UiTheme.Palette.CrimsonBright, {
-		fillMix = 0.24,
-		textColor = UiTheme.Palette.Bone,
-		strokeThickness = 1.6,
-		withGrunge = true,
-	})
+	styleInteractiveButton(
+		leaveBtn,
+		Color3.fromRGB(132, 24, 34),
+		Color3.fromRGB(178, 36, 48),
+		Color3.fromRGB(212, 52, 62),
+		Color3.fromRGB(246, 82, 88),
+		Color3.fromRGB(255, 134, 136),
+		Color3.fromRGB(255, 246, 244),
+		2.2
+	)
 	hudLeaveBtn = leaveBtn
 
 	leaveBtn.Activated:Connect(function()
 		requestLeaveQueue()
 	end)
+
+	-- Row 2 (Item 9A): Private Code + Host Difficulty Toggle
+	local privRow = Instance.new("Frame")
+	privRow.Name = "PrivateControlsRow"
+	privRow.LayoutOrder = 2
+	privRow.Size = UDim2.new(0, 0, 0, 42)
+	privRow.AutomaticSize = Enum.AutomaticSize.X
+	privRow.BackgroundTransparency = 1
+	privRow.Visible = false
+	privRow.ZIndex = 12
+	privRow.Parent = stack
+	hudPrivateRow = privRow
+
+	local privLayout = Instance.new("UIListLayout")
+	privLayout.FillDirection = Enum.FillDirection.Horizontal
+	privLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
+	privLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+	privLayout.Padding = UDim.new(0, 12)
+	privLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	privLayout.Parent = privRow
+
+	local codeChip = Instance.new("Frame")
+	codeChip.Name = "CodeChip"
+	codeChip.LayoutOrder = 1
+	codeChip.Size = UDim2.new(0, 0, 0, 38)
+	codeChip.AutomaticSize = Enum.AutomaticSize.X
+	codeChip.BackgroundColor3 = Color3.fromRGB(48, 30, 12)
+	codeChip.BorderSizePixel = 0
+	codeChip.ZIndex = 13
+	codeChip.Parent = privRow
+
+	local codeChipCorner = Instance.new("UICorner")
+	codeChipCorner.CornerRadius = UDim.new(0, 4)
+	codeChipCorner.Parent = codeChip
+
+	local codeChipStroke = Instance.new("UIStroke")
+	codeChipStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	codeChipStroke.Color = Color3.fromRGB(255, 196, 72)
+	codeChipStroke.Thickness = 1.8
+	codeChipStroke.Transparency = 0.1
+	codeChipStroke.Parent = codeChip
+
+	local codeChipPad = Instance.new("UIPadding")
+	codeChipPad.PaddingLeft = UDim.new(0, 12)
+	codeChipPad.PaddingRight = UDim.new(0, 12)
+	codeChipPad.Parent = codeChip
+
+	local codeLbl = Instance.new("TextLabel")
+	codeLbl.Name = "CodeLabel"
+	codeLbl.Size = UDim2.new(0, 0, 1, 0)
+	codeLbl.AutomaticSize = Enum.AutomaticSize.X
+	codeLbl.BackgroundTransparency = 1
+	codeLbl.Font = UiTheme.Fonts.BodyBold
+	codeLbl.Text = "PRIVATE CODE: ----"
+	codeLbl.TextColor3 = Color3.fromRGB(255, 224, 130)
+	codeLbl.TextSize = 18
+	codeLbl.TextXAlignment = Enum.TextXAlignment.Left
+	codeLbl.TextYAlignment = Enum.TextYAlignment.Center
+	codeLbl.ZIndex = 14
+	codeLbl.Parent = codeChip
+	hudCodeLabel = codeLbl
+
+	local diffBtn = Instance.new("TextButton")
+	diffBtn.Name = "Btn_DifficultyToggle"
+	diffBtn.LayoutOrder = 2
+	diffBtn.Size = UDim2.new(0, 178, 0, 40)
+	diffBtn.Font = UiTheme.Fonts.Header
+	diffBtn.Text = "MODE: STANDARD"
+	diffBtn.TextSize = 18
+	diffBtn.Active = true
+	diffBtn.Visible = false
+	diffBtn.ZIndex = 14
+	diffBtn.Parent = privRow
+	styleInteractiveButton(
+		diffBtn,
+		Color3.fromRGB(22, 66, 78),
+		Color3.fromRGB(30, 96, 112),
+		Color3.fromRGB(42, 122, 140),
+		Color3.fromRGB(115, 228, 245),
+		Color3.fromRGB(170, 245, 255),
+		Color3.fromRGB(242, 252, 255),
+		2.0
+	)
+	hudDiffBtn = diffBtn
+
+	diffBtn.Activated:Connect(function()
+		requestTogglePrivateDifficulty()
+	end)
+
+	-- 2. Denied Player Private Code Entry Panel (Item 9B)
+	local cPanel = Instance.new("Frame")
+	cPanel.Name = "CodeEntryPanel"
+	cPanel.AnchorPoint = Vector2.new(0.5, 0.5)
+	cPanel.Position = UDim2.new(0.5, 0, 0.64, 0)
+	cPanel.Size = UDim2.new(0, 344, 0, 152)
+	cPanel.ClipsDescendants = true
+	cPanel.Visible = false
+	cPanel.ZIndex = 16
+	cPanel.Parent = sg
+	UiTheme.ApplyPanel(cPanel, {
+		accent = UiTheme.Palette.AmberBright,
+		bg = UiTheme.Palette.BgDeep,
+		transparency = 0.04,
+		withGrunge = true,
+		withScratches = true,
+		withScanlines = true,
+		strokeThickness = 2.0,
+		strokeTransparency = 0.08,
+	})
+	codePanel = cPanel
+
+	local cAccent = Instance.new("Frame")
+	cAccent.Name = "TopAccent"
+	cAccent.Size = UDim2.new(1, 0, 0, 4)
+	cAccent.BackgroundColor3 = Color3.fromRGB(255, 196, 72)
+	cAccent.BorderSizePixel = 0
+	cAccent.ZIndex = 18
+	cAccent.Parent = cPanel
+
+	local cTitle = Instance.new("TextLabel")
+	cTitle.Name = "Title"
+	cTitle.Position = UDim2.new(0, 16, 0, 12)
+	cTitle.Size = UDim2.new(1, -64, 0, 26)
+	cTitle.BackgroundTransparency = 1
+	cTitle.Font = UiTheme.Fonts.Header
+	cTitle.Text = "PRIVATE LIFT // LIFT 06"
+	cTitle.TextColor3 = Color3.fromRGB(255, 220, 128)
+	cTitle.TextSize = 22
+	cTitle.TextXAlignment = Enum.TextXAlignment.Left
+	cTitle.TextYAlignment = Enum.TextYAlignment.Center
+	cTitle.ZIndex = 18
+	cTitle.Parent = cPanel
+	codeTitleLabel = cTitle
+
+	local cClose = Instance.new("TextButton")
+	cClose.Name = "Btn_CloseCode"
+	cClose.AnchorPoint = Vector2.new(1, 0)
+	cClose.Position = UDim2.new(1, -10, 0, 8)
+	cClose.Size = UDim2.fromOffset(44, 36)
+	cClose.Font = UiTheme.Fonts.BodyBold
+	cClose.Text = "X"
+	cClose.TextSize = 16
+	cClose.Active = true
+	cClose.ZIndex = 19
+	cClose.Parent = cPanel
+	styleInteractiveButton(
+		cClose,
+		Color3.fromRGB(42, 24, 28),
+		Color3.fromRGB(88, 32, 38),
+		Color3.fromRGB(128, 42, 48),
+		Color3.fromRGB(168, 72, 78),
+		Color3.fromRGB(240, 110, 114),
+		Color3.fromRGB(242, 232, 230),
+		1.5
+	)
+	cClose.Activated:Connect(function()
+		AudioController.PlayUiClick(0.9)
+		closeCodeEntryPanel()
+	end)
+
+	local cBox = Instance.new("TextBox")
+	cBox.Name = "CodeInput"
+	cBox.Position = UDim2.new(0, 16, 0, 52)
+	cBox.Size = UDim2.new(0, 174, 0, 48)
+	cBox.BackgroundColor3 = Color3.fromRGB(8, 10, 14)
+	cBox.BorderSizePixel = 0
+	cBox.ClearTextOnFocus = false
+	cBox.Font = UiTheme.Fonts.BodyBold
+	cBox.PlaceholderText = "CODE"
+	cBox.PlaceholderColor3 = Color3.fromRGB(108, 112, 120)
+	cBox.Text = ""
+	cBox.TextColor3 = Color3.fromRGB(255, 248, 232)
+	cBox.TextSize = 28
+	cBox.TextXAlignment = Enum.TextXAlignment.Center
+	cBox.TextYAlignment = Enum.TextYAlignment.Center
+	cBox.ZIndex = 18
+	cBox.Parent = cPanel
+	codeTextBox = cBox
+
+	local cBoxCorner = Instance.new("UICorner")
+	cBoxCorner.CornerRadius = UDim.new(0, 4)
+	cBoxCorner.Parent = cBox
+
+	local cBoxStroke = Instance.new("UIStroke")
+	cBoxStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	cBoxStroke.Color = Color3.fromRGB(235, 172, 62)
+	cBoxStroke.Thickness = 2.0
+	cBoxStroke.Parent = cBox
+	codeBoxStroke = cBoxStroke
+
+	cBox:GetPropertyChangedSignal("Text"):Connect(function()
+		local raw = cBox.Text
+		local cleaned = string.sub(string.upper(string.gsub(raw, "[^%w]", "")), 1, 4)
+		if cleaned ~= raw then
+			cBox.Text = cleaned
+		end
+	end)
+
+	cBox.Focused:Connect(function()
+		if codeBoxStroke then
+			codeBoxStroke.Color = Color3.fromRGB(115, 236, 255)
+		end
+	end)
+
+	cBox.FocusLost:Connect(function(enterPressed: boolean)
+		if codeBoxStroke then
+			codeBoxStroke.Color = Color3.fromRGB(235, 172, 62)
+		end
+		if enterPressed then
+			submitPrivateJoinCode()
+		end
+	end)
+
+	local cSubmit = Instance.new("TextButton")
+	cSubmit.Name = "Btn_SubmitCode"
+	cSubmit.AnchorPoint = Vector2.new(1, 0)
+	cSubmit.Position = UDim2.new(1, -16, 0, 52)
+	cSubmit.Size = UDim2.new(0, 128, 0, 48)
+	cSubmit.Font = UiTheme.Fonts.Header
+	cSubmit.Text = "SUBMIT"
+	cSubmit.TextSize = 21
+	cSubmit.Active = true
+	cSubmit.ZIndex = 18
+	cSubmit.Parent = cPanel
+	styleInteractiveButton(
+		cSubmit,
+		Color3.fromRGB(132, 74, 16),
+		Color3.fromRGB(178, 102, 24),
+		Color3.fromRGB(214, 128, 36),
+		Color3.fromRGB(255, 202, 78),
+		Color3.fromRGB(255, 230, 132),
+		Color3.fromRGB(255, 250, 238),
+		2.2
+	)
+
+	cSubmit.Activated:Connect(function()
+		submitPrivateJoinCode()
+	end)
+
+	local cFeedback = Instance.new("TextLabel")
+	cFeedback.Name = "FeedbackLabel"
+	cFeedback.Position = UDim2.new(0, 16, 0, 110)
+	cFeedback.Size = UDim2.new(1, -32, 0, 30)
+	cFeedback.BackgroundTransparency = 1
+	cFeedback.Font = UiTheme.Fonts.BodyBold
+	cFeedback.Text = "Enter 4-character access code"
+	cFeedback.TextColor3 = Config.Colors.BoneMuted
+	cFeedback.TextSize = 16
+	cFeedback.TextXAlignment = Enum.TextXAlignment.Left
+	cFeedback.TextYAlignment = Enum.TextYAlignment.Center
+	cFeedback.ZIndex = 18
+	cFeedback.Parent = cPanel
+	codeFeedbackLabel = cFeedback
+
+	-- 3. Party Invite Prompt Panel (Item 10)
+	local pPanel = Instance.new("Frame")
+	pPanel.Name = "PartyInvitePanel"
+	pPanel.AnchorPoint = Vector2.new(0.5, 0)
+	pPanel.Position = UDim2.new(0.5, 0, 0, 14)
+	pPanel.Size = UDim2.new(0, 0, 0, 58)
+	pPanel.AutomaticSize = Enum.AutomaticSize.X
+	pPanel.ClipsDescendants = true
+	pPanel.Visible = false
+	pPanel.ZIndex = 14
+	pPanel.Parent = sg
+	UiTheme.ApplyPanel(pPanel, {
+		accent = Color3.fromRGB(115, 236, 255),
+		bg = UiTheme.Palette.BgDeep,
+		transparency = 0.06,
+		withGrunge = true,
+		withScratches = true,
+		withScanlines = true,
+		strokeThickness = 1.8,
+		strokeTransparency = 0.12,
+	})
+	partyPanel = pPanel
+
+	local pSizeCon = Instance.new("UISizeConstraint")
+	pSizeCon.MinSize = Vector2.new(320, 58)
+	pSizeCon.MaxSize = Vector2.new(680, 64)
+	pSizeCon.Parent = pPanel
+
+	local pBar = Instance.new("Frame")
+	pBar.Name = "AccentBar"
+	pBar.Size = UDim2.new(0, 5, 1, 0)
+	pBar.BackgroundColor3 = Color3.fromRGB(115, 236, 255)
+	pBar.BorderSizePixel = 0
+	pBar.ZIndex = 15
+	pBar.Parent = pPanel
+
+	local pRow = Instance.new("Frame")
+	pRow.Name = "Row"
+	pRow.Size = UDim2.new(0, 0, 1, 0)
+	pRow.AutomaticSize = Enum.AutomaticSize.X
+	pRow.BackgroundTransparency = 1
+	pRow.ZIndex = 15
+	pRow.Parent = pPanel
+
+	local pPad = Instance.new("UIPadding")
+	pPad.PaddingLeft = UDim.new(0, 18)
+	pPad.PaddingRight = UDim.new(0, 12)
+	pPad.PaddingTop = UDim.new(0, 7)
+	pPad.PaddingBottom = UDim.new(0, 7)
+	pPad.Parent = pRow
+
+	local pLayout = Instance.new("UIListLayout")
+	pLayout.FillDirection = Enum.FillDirection.Horizontal
+	pLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
+	pLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+	pLayout.Padding = UDim.new(0, 14)
+	pLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	pLayout.Parent = pRow
+
+	local pLbl = Instance.new("TextLabel")
+	pLbl.Name = "PromptText"
+	pLbl.LayoutOrder = 1
+	pLbl.Size = UDim2.new(0, 0, 1, 0)
+	pLbl.AutomaticSize = Enum.AutomaticSize.X
+	pLbl.BackgroundTransparency = 1
+	pLbl.Font = UiTheme.Fonts.Header
+	pLbl.Text = "Your party is in LIFT 03 — press [J] to join"
+	pLbl.TextColor3 = Color3.fromRGB(246, 244, 238)
+	pLbl.TextSize = 21
+	pLbl.TextXAlignment = Enum.TextXAlignment.Left
+	pLbl.TextYAlignment = Enum.TextYAlignment.Center
+	pLbl.TextStrokeColor3 = Color3.new(0, 0, 0)
+	pLbl.TextStrokeTransparency = 0.45
+	pLbl.ZIndex = 16
+	pLbl.Parent = pRow
+	partyPromptLabel = pLbl
+
+	local pJoin = Instance.new("TextButton")
+	pJoin.Name = "Btn_JoinParty"
+	pJoin.LayoutOrder = 2
+	pJoin.Size = UDim2.new(0, 114, 0, 44)
+	pJoin.Font = UiTheme.Fonts.Header
+	pJoin.Text = "JOIN"
+	pJoin.TextSize = 20
+	pJoin.Active = true
+	pJoin.ZIndex = 16
+	pJoin.Parent = pRow
+	styleInteractiveButton(
+		pJoin,
+		Color3.fromRGB(20, 92, 108),
+		Color3.fromRGB(28, 128, 148),
+		Color3.fromRGB(44, 158, 178),
+		Color3.fromRGB(115, 238, 255),
+		Color3.fromRGB(178, 248, 255),
+		Color3.fromRGB(248, 254, 255),
+		2.2
+	)
+
+	pJoin.Activated:Connect(function()
+		requestAcceptPartyInvite()
+	end)
 end
 
-local function refreshLocalQueueHud()
+-- === Refresh Local Queue HUD, Private Controls, Code Entry & Party Invite ===
+refreshAllQueueUi = function()
 	if not queueGui then return end
 
-	if isMatchServer() then
+	local matchServer = isMatchServer()
+	local inMatch = isInMatchOrNotLobby()
+	local inMenu = localPlayer:GetAttribute("InMenu") == true
+
+	if matchServer or inMatch then
+		stopAllHallAudio()
 		queueGui.Enabled = false
+		if hudPanel then hudPanel.Visible = false end
+		if codePanel then codePanel.Visible = false end
+		if partyPanel then partyPanel.Visible = false end
+		codeEntryVisible = false
+		codeEntryRoomIdx = 0
+		lastHudBeep = -1
+		if matchServer then
+			fadeOutDescent(true)
+		elseif fadeActive then
+			-- Studio transition: fade back in cleanly right as the match scene begins
+			fadeOutDescent(false, 0.20)
+		end
+		return
+	end
+
+	if inMenu then
+		stopAllHallAudio()
+		queueGui.Enabled = false
+		if hudPanel then hudPanel.Visible = false end
+		if codePanel then codePanel.Visible = false end
+		if partyPanel then partyPanel.Visible = false end
+		lastHudBeep = -1
 		fadeOutDescent(true)
 		return
 	end
 
-	local inMenu = localPlayer:GetAttribute("InMenu") == true
 	local roomIdx = math.floor(tonumber(localPlayer:GetAttribute("RZ_QueueRoom")) or 0)
-	if inMenu or roomIdx <= 0 then
-		queueGui.Enabled = false
+	local inviteIdx = math.floor(tonumber(localPlayer:GetAttribute("RZ_PartyInvite")) or 0)
+
+	-- Track room join/leave transitions for arrival ding & private cache cleanup
+	if roomIdx ~= lastQueuedRoomIdx then
+		if lastQueuedRoomIdx > 0 and lastQueuedRoomIdx ~= roomIdx then
+			privateInfoByRoom[lastQueuedRoomIdx] = nil
+		end
+		if roomIdx > 0 then
+			-- Item 7: subtle arrival ding when joining a lift
+			AudioController.PlayKey("LiftArrivalAlert", 1.06, 0.42)
+			-- Hide code entry box immediately on entering any lift
+			codeEntryVisible = false
+			codeEntryRoomIdx = 0
+		end
+		lastQueuedRoomIdx = roomIdx
+	end
+
+	-- 1. Main Queue HUD
+	local showQueueHud = (roomIdx > 0)
+	if showQueueHud then
+		local entry = roomsByIndex[roomIdx]
+		local displayName = string.format("LIFT %02d", roomIdx)
+		local state = "Idle"
+		local count = 1
+		local maxPlayers = Config.MaxPlayers
+		local countdown = 0
+		local mode = "Public"
+		local difficulty = "Standard"
+		local hostUserId = 0
+
+		if entry then
+			displayName, state, count, maxPlayers, countdown, mode, difficulty, hostUserId = getRoomAttributes(entry.model)
+		end
+
+		local statusText, statusColor, accentColor = formatStatusAndColors(state, countdown)
+		if hudInfoLabel then
+			hudInfoLabel.Text = string.format("%s \u{00B7} %d/%d \u{00B7} %s", string.upper(displayName), count, maxPlayers, statusText)
+		end
+		if hudStroke then
+			hudStroke.Color = accentColor
+		end
+		if hudAccentBar then
+			hudAccentBar.BackgroundColor3 = accentColor
+		end
+		if hudDot then
+			hudDot.BackgroundColor3 = statusColor
+		end
+		if hudLeaveBtn then
+			local canLeave = (state ~= "Teleporting")
+			hudLeaveBtn.Text = getLeaveButtonText()
+			hudLeaveBtn.Visible = canLeave
+			hudLeaveBtn.Active = canLeave
+		end
+
+		-- Item 9A: Private lift code + host difficulty toggle
+		local pInfo = privateInfoByRoom[roomIdx]
+		local isPrivate = (mode == "Private") or (pInfo ~= nil and pInfo.code ~= "")
+		local isHost = (hostUserId ~= 0 and hostUserId == localPlayer.UserId)
+			or (pInfo ~= nil and pInfo.isHost == true)
+		local codeText = if pInfo and pInfo.code ~= "" then pInfo.code else ""
+		local effectiveDiff = if entry then difficulty elseif pInfo then pInfo.difficulty else "Standard"
+
+		if hudPrivateRow then
+			local showPrivRow = isPrivate and (codeText ~= "" or isHost) and (state ~= "Teleporting")
+			hudPrivateRow.Visible = showPrivRow
+			if showPrivRow then
+				if hudCodeLabel then
+					hudCodeLabel.Text = if codeText ~= ""
+						then ("PRIVATE CODE: " .. codeText)
+						else "PRIVATE LIFT"
+				end
+				if hudDiffBtn then
+					local canToggleDiff = isHost and (state == "Filling" or state == "Idle")
+					hudDiffBtn.Visible = canToggleDiff
+					hudDiffBtn.Active = canToggleDiff
+					if canToggleDiff then
+						if effectiveDiff == "Hardcore" then
+							hudDiffBtn.Text = "MODE: HARDCORE"
+							styleInteractiveButton(
+								hudDiffBtn,
+								Color3.fromRGB(132, 22, 28),
+								Color3.fromRGB(178, 32, 40),
+								Color3.fromRGB(212, 46, 54),
+								Color3.fromRGB(255, 86, 82),
+								Color3.fromRGB(255, 138, 134),
+								Color3.fromRGB(255, 246, 244),
+								2.0
+							)
+						else
+							hudDiffBtn.Text = "MODE: STANDARD"
+							styleInteractiveButton(
+								hudDiffBtn,
+								Color3.fromRGB(22, 66, 78),
+								Color3.fromRGB(30, 96, 112),
+								Color3.fromRGB(42, 122, 140),
+								Color3.fromRGB(115, 228, 245),
+								Color3.fromRGB(170, 245, 255),
+								Color3.fromRGB(242, 252, 255),
+								2.0
+							)
+						end
+					end
+				end
+			end
+		end
+
+		if hudPanel then
+			hudPanel.Visible = (state ~= "Teleporting")
+		end
+
+		-- Audio countdown beep for final 3 seconds in local player's queued lift
+		if (state == "Filling" or state == "Launching") and countdown > 0 and countdown <= 3 then
+			if countdown ~= lastHudBeep then
+				lastHudBeep = countdown
+				AudioController.PlayCountdownBeep(countdown)
+			end
+		else
+			lastHudBeep = -1
+		end
+
+		-- Item 6: Full-screen fade on Teleporting; clear smoothly on non-Teleporting
+		if state == "Teleporting" then
+			fadeInDescent(displayName)
+		elseif fadeActive then
+			fadeOutDescent(false, 0)
+		end
+	else
+		if hudPanel then hudPanel.Visible = false end
 		lastHudBeep = -1
-		if roomIdx <= 0 then
-			fadeOutDescent(false)
+		if fadeActive then
+			-- Brief 0.30s hold prevents a 1-frame lobby flash in Studio right before MatchService flips InMatch
+			fadeOutDescent(false, 0.30)
+		end
+	end
+
+	-- 2. Denied Player Code Entry Box (Item 9B)
+	local showCodeBox = codeEntryVisible and (roomIdx <= 0)
+	if codePanel then
+		codePanel.Visible = showCodeBox
+	end
+
+	-- 3. Party Invite Prompt (Item 10)
+	local showPartyPrompt = (inviteIdx > 0) and (inviteIdx ~= roomIdx)
+	if partyPanel then
+		partyPanel.Visible = showPartyPrompt
+		if showPartyPrompt then
+			local yPos = if (hudPanel and hudPanel.Visible)
+				then (if (hudPrivateRow and hudPrivateRow.Visible) then 134 else 84)
+				else 14
+			partyPanel.Position = UDim2.new(0.5, 0, 0, yPos)
+			if partyPromptLabel then
+				partyPromptLabel.Text = getPartyPromptText(inviteIdx)
+			end
+		end
+	end
+
+	queueGui.Enabled = (hudPanel ~= nil and hudPanel.Visible) or showCodeBox or showPartyPrompt
+	syncOverviewAndStatusBoard()
+	refreshLobbyBottomHint()
+end
+
+-- === Server -> Client QueueInfo Handler (Item 9) ===
+local function handleQueueInfo(payload: any)
+	if typeof(payload) ~= "table" then return end
+
+	local rIdx = math.floor(tonumber(payload.roomIndex) or 0)
+
+	-- Case 1: Code entry reply ({ roomIndex, ok = true } or { roomIndex, ok = false, err = "BAD_CODE" })
+	if payload.ok ~= nil then
+		if payload.ok == true then
+			codeSuccessToken += 1
+			local tok = codeSuccessToken
+			AudioController.PlayUiClick(1.22)
+			if codeFeedbackLabel then
+				codeFeedbackLabel.Text = "ACCESS GRANTED — walk in"
+				codeFeedbackLabel.TextColor3 = UiTheme.Palette.MossBright
+			end
+			task.delay(2.2, function()
+				if codeSuccessToken == tok and codeEntryVisible then
+					closeCodeEntryPanel()
+				end
+			end)
+		else
+			local errStr = tostring(payload.err or "BAD_CODE")
+			local msg = if errStr == "BAD_CODE" or errStr == ""
+				then "WRONG CODE"
+				else string.upper(string.gsub(errStr, "_", " "))
+			AudioController.PlayUiError()
+			if codeFeedbackLabel then
+				codeFeedbackLabel.Text = msg
+				codeFeedbackLabel.TextColor3 = Color3.fromRGB(255, 88, 82)
+			end
 		end
 		return
 	end
 
-	local entry = roomsByIndex[roomIdx]
-	local displayName = "LIFT 0" .. tostring(roomIdx)
-	local state = "Idle"
-	local count = 1
-	local maxPlayers = Config.MaxPlayers
-	local countdown = 0
-	if entry then
-		displayName, state, count, maxPlayers, countdown = getRoomAttributes(entry.model)
+	-- Case 2: Private lift host/member info ({ roomIndex, code, isHost, difficulty })
+	if rIdx <= 0 then
+		rIdx = math.floor(tonumber(localPlayer:GetAttribute("RZ_QueueRoom")) or 0)
 	end
+	if rIdx > 0 then
+		local existing = privateInfoByRoom[rIdx]
+		local codeStr = if typeof(payload.code) == "string"
+			then string.upper(payload.code)
+			elseif existing then existing.code
+			else ""
+		local isHost = if payload.isHost ~= nil
+			then (payload.isHost == true)
+			elseif existing then existing.isHost
+			else false
+		local diff = if typeof(payload.difficulty) == "string" and payload.difficulty ~= ""
+			then payload.difficulty
+			elseif existing then existing.difficulty
+			else "Standard"
 
-	local statusText, statusColor, accentColor = formatStatusAndColors(state, countdown)
-	if hudInfoLabel then
-		hudInfoLabel.Text = string.format("%s \u{00B7} %d/%d \u{00B7} %s", string.upper(displayName), count, maxPlayers, statusText)
-	end
-	if hudStroke then
-		hudStroke.Color = accentColor
-	end
-	if hudAccentBar then
-		hudAccentBar.BackgroundColor3 = accentColor
-	end
-	if hudDot then
-		hudDot.BackgroundColor3 = statusColor
-	end
-	if hudLeaveBtn then
-		local canLeave = (state ~= "Teleporting")
-		hudLeaveBtn.Visible = canLeave
-		hudLeaveBtn.Active = canLeave
-	end
-
-	queueGui.Enabled = true
-
-	-- Audio countdown beep for final 3 seconds in local player's queued lift
-	if state == "Filling" and countdown > 0 and countdown <= 3 then
-		if countdown ~= lastHudBeep then
-			lastHudBeep = countdown
-			AudioController.PlayCountdownBeep(countdown)
-		end
-	else
-		lastHudBeep = -1
-	end
-
-	-- Full-screen fade on Teleporting; clear on any non-Teleporting state
-	if state == "Teleporting" then
-		fadeInDescent(displayName)
-	else
-		fadeOutDescent(false)
+		privateInfoByRoom[rIdx] = {
+			code = codeStr,
+			isHost = isHost,
+			difficulty = diff,
+		}
+		refreshAllQueueUi()
 	end
 end
 
+local function bindQueueInfoRemote(rem: RemoteEvent)
+	if boundQueueInfoRemote == rem then return end
+	boundQueueInfoRemote = rem
+	rem.OnClientEvent:Connect(handleQueueInfo)
+end
+
+-- === Server Role / Match State Sync ===
 local function refreshAllServerRole()
 	local match = isMatchServer()
 	for _, entry in pairs(roomsByIndex) do
@@ -869,9 +2732,16 @@ local function refreshAllServerRole()
 			entry.surfaceGui.Enabled = not match
 		end
 	end
-	refreshLocalQueueHud()
+	if statusBoardGui then
+		statusBoardGui.Enabled = not match
+	end
+	if match or isInMatchOrNotLobby() then
+		stopAllHallAudio()
+	end
+	refreshAllQueueUi()
 end
 
+-- === Bind Individual Queue Room ===
 local function bindRoom(room: Model, playerGui: PlayerGui)
 	if roomsByModel[room] then return end
 	local idx = getRoomIndexAttr(room)
@@ -891,6 +2761,18 @@ local function bindRoom(room: Model, playerGui: PlayerGui)
 	local openR = if doorR and typeof(doorR:GetAttribute("OpenCFrame")) == "CFrame" then doorR:GetAttribute("OpenCFrame") :: CFrame else nil
 	local closedR = if doorR and typeof(doorR:GetAttribute("ClosedCFrame")) == "CFrame" then doorR:GetAttribute("ClosedCFrame") :: CFrame else nil
 
+	local exitInst = room:FindFirstChild("ExitPoint")
+	local exitPoint: BasePart? = if exitInst and exitInst:IsA("BasePart") then exitInst else nil
+
+	local cabFolder = room:FindFirstChild("Cab")
+	local rawLampAnchor = if cabFolder then cabFolder:FindFirstChild("CabLampAnchor") else nil
+	local cabLampAnchor: BasePart? = if rawLampAnchor and rawLampAnchor:IsA("BasePart") then rawLampAnchor else nil
+	local rawCabLight = if cabLampAnchor
+		then (cabLampAnchor:FindFirstChild("CabLight") or cabLampAnchor:FindFirstChildOfClass("PointLight"))
+		else room:FindFirstChild("CabLight", true)
+	local cabLight: PointLight? = if rawCabLight and rawCabLight:IsA("PointLight") then rawCabLight else nil
+	local cabBaseBright = if cabLight and cabLight.Brightness > 0.1 then cabLight.Brightness else 1.8
+
 	local entry: RoomEntry = {
 		model = room,
 		roomIndex = idx,
@@ -900,6 +2782,10 @@ local function bindRoom(room: Model, playerGui: PlayerGui)
 		accentStripe = nil,
 		divider = nil,
 		displayNameLabel = nil,
+		modeTagBg = nil,
+		modeTagStroke = nil,
+		modeTagLock = nil,
+		modeTagLabel = nil,
 		countLabel = nil,
 		statusDot = nil,
 		statusLabel = nil,
@@ -915,40 +2801,101 @@ local function bindRoom(room: Model, playerGui: PlayerGui)
 		doorsClosed = false,
 		tweenL = nil,
 		tweenR = nil,
+		exitPoint = exitPoint,
+		cabLampAnchor = cabLampAnchor,
+		cabLight = cabLight,
+		cabLightBaseBrightness = cabBaseBright,
+		cabLightPanel = nil,
+		launchAlarmSound = nil,
 		conns = {},
 	}
 
 	roomsByModel[room] = entry
 	roomsByIndex[idx] = entry
 
+	resolveCabLightPanel(entry)
 	buildRoomSurfaceGui(entry, playerGui)
+	recomputeHallHumAnchor()
+
 	-- Snap doors to current state immediately for late joiners
 	updateRoomVisuals(entry, true)
+	syncOverviewAndStatusBoard()
 
 	local function onRoomAttrChanged()
 		updateRoomVisuals(entry, false)
+		syncOverviewAndStatusBoard()
 		local queuedIdx = math.floor(tonumber(localPlayer:GetAttribute("RZ_QueueRoom")) or 0)
-		if queuedIdx == entry.roomIndex then
-			refreshLocalQueueHud()
+		local inviteIdx = math.floor(tonumber(localPlayer:GetAttribute("RZ_PartyInvite")) or 0)
+		if queuedIdx == entry.roomIndex or inviteIdx == entry.roomIndex or codeEntryRoomIdx == entry.roomIndex then
+			refreshAllQueueUi()
 		end
 	end
 
-	for _, attrName in ipairs({ "State", "Count", "Countdown", "DisplayName", "MaxPlayers" }) do
+	for _, attrName in ipairs({ "State", "Count", "Countdown", "DisplayName", "MaxPlayers", "Mode", "Difficulty", "HostUserId" }) do
 		table.insert(entry.conns, room:GetAttributeChangedSignal(attrName):Connect(onRoomAttrChanged))
 	end
 
-	-- If player was already queued in this room before the room bound, refresh HUD now
 	if math.floor(tonumber(localPlayer:GetAttribute("RZ_QueueRoom")) or 0) == idx then
-		refreshLocalQueueHud()
+		refreshAllQueueUi()
 	end
 end
 
-local function watchQueueRooms(playerGui: PlayerGui)
+-- === Watch QueueHall, QueueRooms, Dressing & StatusBoard ===
+local function watchQueueHall(playerGui: PlayerGui)
 	task.spawn(function()
 		local lobby = workspace:WaitForChild("Lobby", 15)
 		if not lobby then return end
 		local queueHall = lobby:WaitForChild("QueueHall", 15)
 		if not queueHall then return end
+		queueHallRef = queueHall
+
+		-- Watch optional big StatusBoard (never block if missing)
+		local existingBoard = queueHall:FindFirstChild("StatusBoard")
+		if existingBoard then
+			buildStatusBoardGui(existingBoard, playerGui)
+		end
+
+		-- Watch Dressing for CabInterior_<n> neon panels
+		local function bindDressing(dressing: Instance)
+			dressingFolderRef = dressing
+			for _, entry in pairs(roomsByIndex) do
+				resolveCabLightPanel(entry)
+			end
+			dressing.ChildAdded:Connect(function(child)
+				local idx = tonumber(string.match(child.Name, "^CabInterior_(%d+)$"))
+				if idx and roomsByIndex[idx] then
+					resolveCabLightPanel(roomsByIndex[idx])
+				end
+			end)
+		end
+		local existingDressing = queueHall:FindFirstChild("Dressing")
+		if existingDressing then
+			bindDressing(existingDressing)
+		end
+
+		queueHall.ChildAdded:Connect(function(child)
+			if child.Name == "StatusBoard" then
+				task.defer(function()
+					if child.Parent == queueHall then
+						buildStatusBoardGui(child, playerGui)
+					end
+				end)
+			elseif child.Name == "Dressing" then
+				bindDressing(child)
+			end
+		end)
+
+		queueHall.ChildRemoved:Connect(function(child)
+			if child.Name == "StatusBoard" then
+				statusBoardPart = nil
+				if statusBoardGui then
+					statusBoardGui:Destroy()
+					statusBoardGui = nil
+				end
+				table.clear(statusBoardRows)
+			end
+		end)
+
 		local queueRooms = queueHall:WaitForChild("QueueRooms", 15)
 		if not queueRooms then return end
 
@@ -966,45 +2913,153 @@ local function watchQueueRooms(playerGui: PlayerGui)
 	end)
 end
 
+-- === Lightweight Heartbeat: Cab Red Blink, Positional Hall Audio Gating, Code Box Walk-Away ===
+local function startLobbyLoop()
+	local accum = 0
+	RunService.Heartbeat:Connect(function(dt: number)
+		accum += dt
+		if accum < 0.12 then return end
+		accum = 0
+
+		if not isLobbyActiveForLocalPlayer() then
+			stopAllHallAudio()
+			return
+		end
+
+		local blinkOn = (math.floor(os.clock() * 4.5) % 2) == 0
+		local hrpPos = getLocalHrpPosition()
+
+		-- Hall ambient hum: play quietly only when near QueueHall
+		if hallHumSound and hallHumSound.Parent and hallCentroid and hrpPos then
+			local distToHall = (hrpPos - hallCentroid).Magnitude
+			if distToHall <= 72 then
+				if not hallHumSound.IsPlaying then
+					hallHumSound:Play()
+				end
+			else
+				if hallHumSound.IsPlaying then
+					hallHumSound:Stop()
+				end
+			end
+		end
+
+		-- Per-room cab light blink & positional launching alarm
+		for _, entry in pairs(roomsByIndex) do
+			local _, state = getRoomAttributes(entry.model)
+			if state == "Launching" then
+				applyCabLightForState(entry, state, blinkOn)
+			end
+			updateRoomLaunchAlarm(entry, state)
+		end
+
+		-- Code entry auto-hide when RZ_QueueDenied == 0 and player walks away (and not typing)
+		if codeEntryVisible and codeEntryRoomIdx > 0 then
+			local deniedAttr = math.floor(tonumber(localPlayer:GetAttribute("RZ_QueueDenied")) or 0)
+			if deniedAttr <= 0 then
+				local typing = (codeTextBox ~= nil and codeTextBox:IsFocused())
+				if not typing then
+					local entry = roomsByIndex[codeEntryRoomIdx]
+					local refPos = if entry then getRoomReferencePosition(entry) else nil
+					if hrpPos and refPos and (hrpPos - refPos).Magnitude > CODE_WALK_AWAY_DIST then
+						closeCodeEntryPanel()
+					end
+				end
+			end
+		end
+	end)
+end
+
+-- === Init ===
 function QueueController.Init()
 	local playerGui = localPlayer:WaitForChild("PlayerGui") :: PlayerGui
+
+	lastQueuedRoomIdx = math.floor(tonumber(localPlayer:GetAttribute("RZ_QueueRoom")) or 0)
 
 	ensureQueueHud(playerGui)
 	ensureFadeUi(playerGui)
 
-	-- Non-blocking resolution of QueueLeave remote (created by server)
-	task.spawn(function()
-		local r = Remotes:WaitForChild("QueueLeave", 30)
-		if r and r:IsA("RemoteEvent") then
-			queueLeaveRemote = r
-		end
-	end)
-	Remotes.ChildAdded:Connect(function(child)
-		if child.Name == "QueueLeave" and child:IsA("RemoteEvent") then
+	-- Non-blocking resolution of all queue remotes (created by server; may arrive late)
+	local function wireRemote(child: Instance)
+		if not child:IsA("RemoteEvent") then return end
+		if child.Name == "QueueLeave" then
 			queueLeaveRemote = child
+		elseif child.Name == "QueueInfo" then
+			bindQueueInfoRemote(child)
+		elseif child.Name == "QueueJoinCode" then
+			queueJoinCodeRemote = child
+		elseif child.Name == "QueueSetDifficulty" then
+			queueSetDifficultyRemote = child
+		elseif child.Name == "QueueAcceptInvite" then
+			queueAcceptInviteRemote = child
 		end
+	end
+
+	for _, name in ipairs({ "QueueLeave", "QueueInfo", "QueueJoinCode", "QueueSetDifficulty", "QueueAcceptInvite" }) do
+		local existing = Remotes:FindFirstChild(name)
+		if existing then
+			wireRemote(existing)
+		else
+			task.spawn(function()
+				local r = Remotes:WaitForChild(name, 30)
+				if r then
+					wireRemote(r)
+				end
+			end)
+		end
+	end
+	Remotes.ChildAdded:Connect(wireRemote)
+
+	-- Bind lifts, optional StatusBoard, and Dressing asynchronously so Init never blocks
+	watchQueueHall(playerGui)
+
+	-- Adaptive input hints via PreferredInput (never TouchEnabled)
+	UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(function()
+		if hudLeaveBtn then
+			hudLeaveBtn.Text = getLeaveButtonText()
+		end
+		local inviteIdx = math.floor(tonumber(localPlayer:GetAttribute("RZ_PartyInvite")) or 0)
+		if partyPromptLabel and inviteIdx > 0 then
+			partyPromptLabel.Text = getPartyPromptText(inviteIdx)
+		end
+		refreshLobbyBottomHint()
 	end)
 
-	-- Bind all lift rooms asynchronously so Init never blocks on Match servers
-	watchQueueRooms(playerGui)
-
-	-- Input hint adaptation using PreferredInput (no TouchEnabled)
-	UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(updateLeaveButtonHint)
-	updateLeaveButtonHint()
-
-	-- Keyboard / Gamepad leave keybind
+	-- Keyboard / Gamepad bindings (Q / D-Down to leave, J / D-Up to accept party invite)
 	UserInputService.InputBegan:Connect(function(input, gameProcessed)
 		if gameProcessed then return end
+		if UserInputService:GetFocusedTextBox() ~= nil then return end
+
 		if input.KeyCode == LEAVE_KEY or input.KeyCode == LEAVE_GAMEPAD_KEY then
 			requestLeaveQueue()
+		elseif input.KeyCode == JOIN_INVITE_KEY or input.KeyCode == JOIN_INVITE_GAMEPAD_KEY then
+			requestAcceptPartyInvite()
 		end
 	end)
 
-	-- React to local player queue room, menu state, and server role changes
-	localPlayer:GetAttributeChangedSignal("RZ_QueueRoom"):Connect(refreshLocalQueueHud)
-	localPlayer:GetAttributeChangedSignal("InMenu"):Connect(refreshLocalQueueHud)
+	-- React to local player & match state attributes
+	localPlayer:GetAttributeChangedSignal("RZ_QueueRoom"):Connect(refreshAllQueueUi)
+	localPlayer:GetAttributeChangedSignal("InMenu"):Connect(refreshAllQueueUi)
+	localPlayer:GetAttributeChangedSignal("InMatch"):Connect(refreshAllQueueUi)
+	localPlayer:GetAttributeChangedSignal("RZ_PartyInvite"):Connect(refreshAllQueueUi)
+	localPlayer:GetAttributeChangedSignal("RZ_QueueDenied"):Connect(function()
+		local deniedIdx = math.floor(tonumber(localPlayer:GetAttribute("RZ_QueueDenied")) or 0)
+		if deniedIdx > 0 and isLobbyActiveForLocalPlayer() then
+			openCodeEntryPanel(deniedIdx)
+		else
+			refreshLobbyBottomHint()
+		end
+	end)
+
+	Shared:GetAttributeChangedSignal("MatchState"):Connect(refreshAllServerRole)
 	workspace:GetAttributeChangedSignal("RZ_ServerRole"):Connect(refreshAllServerRole)
 
+	-- Handle pre-existing RZ_QueueDenied if already set on init
+	local initialDenied = math.floor(tonumber(localPlayer:GetAttribute("RZ_QueueDenied")) or 0)
+	if initialDenied > 0 and isLobbyActiveForLocalPlayer() then
+		openCodeEntryPanel(initialDenied)
+	end
+
+	startLobbyLoop()
 	refreshAllServerRole()
 end
 

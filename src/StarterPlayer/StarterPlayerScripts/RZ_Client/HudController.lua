@@ -29,8 +29,34 @@ local JumpscareController = require(script.Parent:WaitForChild("JumpscareControl
 
 local HudController = {}
 
+export type LiftOverviewEntry = {
+	roomIndex: number,
+	displayName: string,
+	mode: string,
+	difficulty: string,
+	count: number,
+	maxPlayers: number,
+	state: string,
+	countdown: number,
+}
+
+type LiftOverviewRowRef = {
+	row: Frame,
+	stroke: UIStroke,
+	bar: Frame,
+	nameLbl: TextLabel,
+	tagBg: Frame,
+	tagStroke: UIStroke,
+	tagLbl: TextLabel,
+	countLbl: TextLabel,
+	statusLbl: TextLabel,
+}
+
 local localPlayer = Players.LocalPlayer
 local lobbyGui: ScreenGui? = nil
+local lobbyGearHintLabel: TextLabel? = nil
+local descentLiftsPanel: Frame? = nil
+local descentLiftRows: { [number]: LiftOverviewRowRef } = {}
 local hudGui: ScreenGui? = nil
 local endGui: ScreenGui? = nil
 local fxGui: ScreenGui? = nil
@@ -512,7 +538,10 @@ local function updateHideAndSpectatorUI()
 end
 
 function HudController.SetMode(mode: "Menu" | "Lobby" | "Descending" | "Gameplay" | "Cutscene" | "Ending")
-	if lobbyGui then lobbyGui.Enabled = (mode == "Lobby") end
+	local isMatchServer = workspace:GetAttribute("RZ_ServerRole") == "Match"
+	local showLobby = (mode == "Lobby") and not isMatchServer
+	if lobbyGui then lobbyGui.Enabled = showLobby end
+	if descentLiftsPanel then descentLiftsPanel.Visible = showLobby and (localPlayer:GetAttribute("InMatch") ~= true) end
 	if hudGui then
 		currentHudMode = mode
 		hudGui.Enabled = (mode == "Descending" or mode == "Gameplay")
@@ -1632,6 +1661,352 @@ local function ensureObjectiveHintAndControlsUi()
 	end
 end
 
+local function getOverviewTagStyle(mode: string, difficulty: string): (string, Color3, Color3, Color3)
+	-- Returns (label, bgColor, borderColor, textColor)
+	if mode == "Solo" then
+		return "SOLO", Color3.fromRGB(16, 62, 74), UiTheme.Palette.TealBright, Color3.fromRGB(145, 238, 250)
+	elseif mode == "Private" then
+		if difficulty == "Hardcore" then
+			return "PRIV · HC", Color3.fromRGB(92, 26, 24), Color3.fromRGB(238, 86, 68), Color3.fromRGB(255, 198, 130)
+		end
+		return "PRIVATE", Color3.fromRGB(78, 48, 16), UiTheme.Palette.AmberBright, Color3.fromRGB(255, 214, 128)
+	elseif difficulty == "Hardcore" then
+		return "HARDCORE", Color3.fromRGB(94, 18, 22), Color3.fromRGB(240, 68, 62), Color3.fromRGB(255, 186, 182)
+	else
+		return "STANDARD", Color3.fromRGB(22, 34, 42), Color3.fromRGB(96, 148, 162), Color3.fromRGB(205, 224, 230)
+	end
+end
+
+local function formatOverviewStatus(state: string, countdown: number): (string, Color3)
+	if state == "Filling" then
+		local txt = if countdown > 0 then string.format("DESCENT IN %ds", countdown) else "BOARDING"
+		local col = if countdown > 0 and countdown <= 5 then Config.Colors.WarnAmber else Config.Colors.CyanZero
+		return txt, col
+	elseif state == "Launching" then
+		return "SEALING", Config.Colors.WarnAmber
+	elseif state == "Teleporting" then
+		return "DESCENDING", Config.Colors.DangerRed
+	else
+		return "AWAITING CREW", Config.Colors.BoneMuted
+	end
+end
+
+local function buildDescentLiftsPanel()
+	if not lobbyGui then return end
+
+	local anchor = Vector2.new(0, 0)
+	local pos = UDim2.new(0, 18, 0, 18)
+
+	local oldSlots = lobbyGui:FindFirstChild("SlotsPanel")
+	if oldSlots then
+		if oldSlots:IsA("GuiObject") then
+			anchor = oldSlots.AnchorPoint
+			pos = oldSlots.Position
+		end
+		oldSlots:Destroy()
+	end
+
+	local existing = lobbyGui:FindFirstChild("DescentLiftsPanel")
+	if existing then existing:Destroy() end
+	table.clear(descentLiftRows)
+
+	local panel = Instance.new("Frame")
+	panel.Name = "DescentLiftsPanel"
+	panel.AnchorPoint = anchor
+	panel.Position = pos
+	panel.Size = UDim2.new(0, 396, 0, 238)
+	panel.ClipsDescendants = true
+	panel.Active = false
+	panel.Interactable = false
+	panel.Visible = (workspace:GetAttribute("RZ_ServerRole") ~= "Match") and (localPlayer:GetAttribute("InMatch") ~= true)
+	panel.ZIndex = 4
+	panel.Parent = lobbyGui
+	UiTheme.ApplyPanel(panel, {
+		accent = UiTheme.Palette.Teal,
+		bg = UiTheme.Palette.BgDeep,
+		transparency = 0.08,
+		withGrunge = true,
+		withScratches = true,
+		withScanlines = true,
+		strokeThickness = 1.6,
+		strokeTransparency = 0.22,
+	})
+	descentLiftsPanel = panel
+
+	local topAccent = Instance.new("Frame")
+	topAccent.Name = "TopAccent"
+	topAccent.Size = UDim2.new(1, 0, 0, 3)
+	topAccent.BackgroundColor3 = Config.Colors.CyanZero
+	topAccent.BorderSizePixel = 0
+	topAccent.ZIndex = 6
+	topAccent.Parent = panel
+
+	local content = Instance.new("Frame")
+	content.Name = "Content"
+	content.Size = UDim2.fromScale(1, 1)
+	content.BackgroundTransparency = 1
+	content.ZIndex = 5
+	content.Parent = panel
+
+	local pad = Instance.new("UIPadding")
+	pad.PaddingLeft = UDim.new(0, 12)
+	pad.PaddingRight = UDim.new(0, 12)
+	pad.PaddingTop = UDim.new(0, 9)
+	pad.PaddingBottom = UDim.new(0, 8)
+	pad.Parent = content
+
+	local headerRow = Instance.new("Frame")
+	headerRow.Name = "HeaderRow"
+	headerRow.Size = UDim2.new(1, 0, 0, 24)
+	headerRow.BackgroundTransparency = 1
+	headerRow.ZIndex = 6
+	headerRow.Parent = content
+
+	local headerTitle = Instance.new("TextLabel")
+	headerTitle.Name = "Title"
+	headerTitle.Size = UDim2.new(0.65, 0, 1, 0)
+	headerTitle.BackgroundTransparency = 1
+	headerTitle.Font = UiTheme.Fonts.Header
+	headerTitle.Text = "DESCENT LIFTS"
+	headerTitle.TextColor3 = Config.Colors.BoneWhite
+	headerTitle.TextSize = 20
+	headerTitle.TextXAlignment = Enum.TextXAlignment.Left
+	headerTitle.TextYAlignment = Enum.TextYAlignment.Center
+	headerTitle.ZIndex = 6
+	headerTitle.Parent = headerRow
+
+	local headerMeta = Instance.new("TextLabel")
+	headerMeta.Name = "Meta"
+	headerMeta.AnchorPoint = Vector2.new(1, 0.5)
+	headerMeta.Position = UDim2.new(1, 0, 0.5, 0)
+	headerMeta.Size = UDim2.new(0.35, 0, 1, 0)
+	headerMeta.BackgroundTransparency = 1
+	headerMeta.Font = UiTheme.Fonts.Mono
+	headerMeta.Text = "QUEUE HALL"
+	headerMeta.TextColor3 = Config.Colors.CyanZero
+	headerMeta.TextSize = 12
+	headerMeta.TextXAlignment = Enum.TextXAlignment.Right
+	headerMeta.TextYAlignment = Enum.TextYAlignment.Center
+	headerMeta.ZIndex = 6
+	headerMeta.Parent = headerRow
+
+	local divider = Instance.new("Frame")
+	divider.Name = "Divider"
+	divider.Position = UDim2.fromOffset(0, 28)
+	divider.Size = UDim2.new(1, 0, 0, 1)
+	divider.BackgroundColor3 = UiTheme.Palette.Teal
+	divider.BackgroundTransparency = 0.45
+	divider.BorderSizePixel = 0
+	divider.ZIndex = 6
+	divider.Parent = content
+
+	local rowsContainer = Instance.new("Frame")
+	rowsContainer.Name = "LiftRows"
+	rowsContainer.Position = UDim2.fromOffset(0, 34)
+	rowsContainer.Size = UDim2.new(1, 0, 1, -34)
+	rowsContainer.BackgroundTransparency = 1
+	rowsContainer.ZIndex = 6
+	rowsContainer.Parent = content
+
+	local rowsLayout = Instance.new("UIListLayout")
+	rowsLayout.FillDirection = Enum.FillDirection.Vertical
+	rowsLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
+	rowsLayout.Padding = UDim.new(0, 3)
+	rowsLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	rowsLayout.Parent = rowsContainer
+
+	for idx = 1, 6 do
+		local row = Instance.new("Frame")
+		row.Name = "LiftRow_" .. tostring(idx)
+		row.LayoutOrder = idx
+		row.Size = UDim2.new(1, 0, 0, 28)
+		row.BackgroundColor3 = UiTheme.Palette.BgPanel
+		row.BackgroundTransparency = 0.28
+		row.BorderSizePixel = 0
+		row.ZIndex = 6
+		row.Parent = rowsContainer
+
+		local rCorner = Instance.new("UICorner")
+		rCorner.CornerRadius = UDim.new(0, 3)
+		rCorner.Parent = row
+
+		local rStroke = Instance.new("UIStroke")
+		rStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		rStroke.Color = UiTheme.Palette.BorderMuted
+		rStroke.Thickness = 1
+		rStroke.Transparency = 0.65
+		rStroke.Parent = row
+
+		local bar = Instance.new("Frame")
+		bar.Name = "StateBar"
+		bar.Position = UDim2.fromOffset(0, 0)
+		bar.Size = UDim2.new(0, 4, 1, 0)
+		bar.BackgroundColor3 = UiTheme.Palette.Teal
+		bar.BorderSizePixel = 0
+		bar.ZIndex = 7
+		bar.Parent = row
+
+		local nameLbl = Instance.new("TextLabel")
+		nameLbl.Name = "LiftName"
+		nameLbl.Position = UDim2.fromOffset(10, 0)
+		nameLbl.Size = UDim2.new(0, 62, 1, 0)
+		nameLbl.BackgroundTransparency = 1
+		nameLbl.Font = UiTheme.Fonts.Header
+		nameLbl.Text = string.format("LIFT %02d", idx)
+		nameLbl.TextColor3 = Config.Colors.BoneWhite
+		nameLbl.TextSize = 16
+		nameLbl.TextXAlignment = Enum.TextXAlignment.Left
+		nameLbl.TextYAlignment = Enum.TextYAlignment.Center
+		nameLbl.ZIndex = 7
+		nameLbl.Parent = row
+
+		local tagBg = Instance.new("Frame")
+		tagBg.Name = "ModeTag"
+		tagBg.AnchorPoint = Vector2.new(0, 0.5)
+		tagBg.Position = UDim2.new(0, 74, 0.5, 0)
+		tagBg.Size = UDim2.new(0, 76, 0, 20)
+		tagBg.BackgroundColor3 = Color3.fromRGB(22, 34, 42)
+		tagBg.BorderSizePixel = 0
+		tagBg.ZIndex = 7
+		tagBg.Parent = row
+
+		local tagCorner = Instance.new("UICorner")
+		tagCorner.CornerRadius = UDim.new(0, 3)
+		tagCorner.Parent = tagBg
+
+		local tagStroke = Instance.new("UIStroke")
+		tagStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		tagStroke.Color = Color3.fromRGB(96, 148, 162)
+		tagStroke.Thickness = 1.1
+		tagStroke.Transparency = 0.25
+		tagStroke.Parent = tagBg
+
+		local tagLbl = Instance.new("TextLabel")
+		tagLbl.Name = "TagText"
+		tagLbl.Size = UDim2.fromScale(1, 1)
+		tagLbl.BackgroundTransparency = 1
+		tagLbl.Font = UiTheme.Fonts.Header
+		tagLbl.Text = "STANDARD"
+		tagLbl.TextColor3 = Color3.fromRGB(205, 224, 230)
+		tagLbl.TextSize = 13
+		tagLbl.TextXAlignment = Enum.TextXAlignment.Center
+		tagLbl.TextYAlignment = Enum.TextYAlignment.Center
+		tagLbl.ZIndex = 8
+		tagLbl.Parent = tagBg
+
+		local countLbl = Instance.new("TextLabel")
+		countLbl.Name = "Count"
+		countLbl.Position = UDim2.fromOffset(156, 0)
+		countLbl.Size = UDim2.new(0, 38, 1, 0)
+		countLbl.BackgroundTransparency = 1
+		countLbl.Font = UiTheme.Fonts.BodyBold
+		countLbl.Text = "0/6"
+		countLbl.TextColor3 = Config.Colors.BoneMuted
+		countLbl.TextSize = 14
+		countLbl.TextXAlignment = Enum.TextXAlignment.Center
+		countLbl.TextYAlignment = Enum.TextYAlignment.Center
+		countLbl.ZIndex = 7
+		countLbl.Parent = row
+
+		local statusLbl = Instance.new("TextLabel")
+		statusLbl.Name = "Status"
+		statusLbl.Position = UDim2.fromOffset(198, 0)
+		statusLbl.Size = UDim2.new(1, -206, 1, 0)
+		statusLbl.BackgroundTransparency = 1
+		statusLbl.Font = UiTheme.Fonts.BodyBold
+		statusLbl.Text = "AWAITING CREW"
+		statusLbl.TextColor3 = Config.Colors.BoneMuted
+		statusLbl.TextSize = 13
+		statusLbl.TextTruncate = Enum.TextTruncate.AtEnd
+		statusLbl.TextXAlignment = Enum.TextXAlignment.Right
+		statusLbl.TextYAlignment = Enum.TextYAlignment.Center
+		statusLbl.ZIndex = 7
+		statusLbl.Parent = row
+
+		descentLiftRows[idx] = {
+			row = row,
+			stroke = rStroke,
+			bar = bar,
+			nameLbl = nameLbl,
+			tagBg = tagBg,
+			tagStroke = tagStroke,
+			tagLbl = tagLbl,
+			countLbl = countLbl,
+			statusLbl = statusLbl,
+		}
+	end
+
+	-- Seed sensible defaults matching planned lift layout until QueueController pushes live attributes
+	local defaults: { LiftOverviewEntry } = {
+		{ roomIndex = 1, displayName = "LIFT 01", mode = "Solo", difficulty = "Standard", count = 0, maxPlayers = 1, state = "Idle", countdown = 0 },
+		{ roomIndex = 2, displayName = "LIFT 02", mode = "Public", difficulty = "Standard", count = 0, maxPlayers = 6, state = "Idle", countdown = 0 },
+		{ roomIndex = 3, displayName = "LIFT 03", mode = "Public", difficulty = "Standard", count = 0, maxPlayers = 6, state = "Idle", countdown = 0 },
+		{ roomIndex = 4, displayName = "LIFT 04", mode = "Public", difficulty = "Hardcore", count = 0, maxPlayers = 6, state = "Idle", countdown = 0 },
+		{ roomIndex = 5, displayName = "LIFT 05", mode = "Public", difficulty = "Hardcore", count = 0, maxPlayers = 6, state = "Idle", countdown = 0 },
+		{ roomIndex = 6, displayName = "LIFT 06", mode = "Private", difficulty = "Standard", count = 0, maxPlayers = 6, state = "Idle", countdown = 0 },
+	}
+	HudController.UpdateDescentLifts(defaults, 0)
+end
+
+function HudController.UpdateDescentLifts(lifts: { LiftOverviewEntry }, localRoomIndex: number)
+	if descentLiftsPanel then
+		local isMatchServer = workspace:GetAttribute("RZ_ServerRole") == "Match"
+		descentLiftsPanel.Visible = (not isMatchServer) and (localPlayer:GetAttribute("InMatch") ~= true)
+	end
+
+	for _, info in ipairs(lifts) do
+		local ref = descentLiftRows[info.roomIndex]
+		if not ref then continue end
+
+		local isLocal = (localRoomIndex > 0 and info.roomIndex == localRoomIndex)
+		local tagText, tagBgCol, tagBorderCol, tagTextCol = getOverviewTagStyle(info.mode, info.difficulty)
+		local statusText, statusColor = formatOverviewStatus(info.state, info.countdown)
+
+		local stateAccent = if info.state == "Teleporting"
+			then Config.Colors.DangerRed
+			elseif info.state == "Launching" then Config.Colors.WarnAmber
+			elseif info.state == "Filling" then statusColor
+			else tagBorderCol
+
+		ref.nameLbl.Text = string.upper(info.displayName)
+		ref.tagLbl.Text = tagText
+		ref.tagBg.BackgroundColor3 = tagBgCol
+		ref.tagStroke.Color = tagBorderCol
+		ref.tagLbl.TextColor3 = tagTextCol
+
+		ref.countLbl.Text = string.format("%d/%d", info.count, info.maxPlayers)
+		ref.countLbl.TextColor3 = if isLocal or info.count > 0 then Config.Colors.BoneWhite else Config.Colors.BoneMuted
+
+		ref.statusLbl.Text = statusText
+		ref.statusLbl.TextColor3 = if isLocal and info.state == "Idle" then Config.Colors.CyanZero else statusColor
+
+		ref.bar.BackgroundColor3 = if isLocal then Config.Colors.CyanZero else stateAccent
+
+		if isLocal then
+			ref.row.BackgroundColor3 = UiTheme.DarkTint(stateAccent, 0.36)
+			ref.row.BackgroundTransparency = 0.06
+			ref.stroke.Color = stateAccent
+			ref.stroke.Thickness = 1.8
+			ref.stroke.Transparency = 0.08
+			ref.nameLbl.TextColor3 = Color3.fromRGB(255, 252, 245)
+		else
+			ref.row.BackgroundColor3 = UiTheme.Palette.BgPanel
+			ref.row.BackgroundTransparency = 0.28
+			ref.stroke.Color = UiTheme.Palette.BorderMuted
+			ref.stroke.Thickness = 1
+			ref.stroke.Transparency = 0.65
+			ref.nameLbl.TextColor3 = Config.Colors.BoneWhite
+		end
+	end
+end
+
+function HudController.UpdateLobbyBottomHint(hintText: string, accentColor: Color3?)
+	if lobbyGearHintLabel then
+		lobbyGearHintLabel.Text = hintText
+		lobbyGearHintLabel.TextColor3 = accentColor or Config.Colors.BoneMuted
+	end
+end
+
 function HudController.Init()
 	local playerGui = localPlayer:WaitForChild("PlayerGui")
 	lobbyGui = playerGui:WaitForChild("LobbyGui", 10) :: ScreenGui?
@@ -1653,13 +2028,10 @@ function HudController.Init()
 		end
 		local gearHint = if actions then actions:FindFirstChild("GearHint") :: TextLabel? else nil
 		if gearHint then
+			lobbyGearHintLabel = gearHint
 			gearHint.Text = "Walk into a LIFT to queue  |  [F] Flashlight, [Shift] Sprint, [C] Crouch, [E] Lockers"
 		end
-		local slotsPanel = lobbyGui:FindFirstChild("SlotsPanel")
-		local squadMeta = if slotsPanel then slotsPanel:FindFirstChild("SquadMeta") :: TextLabel? else nil
-		if squadMeta then
-			squadMeta.Text = "Walk into a LIFT to queue"
-		end
+		buildDescentLiftsPanel()
 		local backMenuBtn = lobbyGui:FindFirstChild("Btn_BackMenu", true) :: TextButton?
 		if backMenuBtn then
 			backMenuBtn.Activated:Connect(function()
@@ -1800,6 +2172,21 @@ function HudController.Init()
 	localPlayer:GetAttributeChangedSignal("Lives"):Connect(syncHeartsToAttributes)
 	localPlayer:GetAttributeChangedSignal("MaxLives"):Connect(syncHeartsToAttributes)
 	localPlayer:GetAttributeChangedSignal("Invulnerable"):Connect(refreshLivesPanelStyle)
+	localPlayer:GetAttributeChangedSignal("InMatch"):Connect(function()
+		if descentLiftsPanel then
+			descentLiftsPanel.Visible = (workspace:GetAttribute("RZ_ServerRole") ~= "Match")
+				and (localPlayer:GetAttribute("InMatch") ~= true)
+		end
+	end)
+	workspace:GetAttributeChangedSignal("RZ_ServerRole"):Connect(function()
+		local isMatchServer = workspace:GetAttribute("RZ_ServerRole") == "Match"
+		if isMatchServer and lobbyGui then
+			lobbyGui.Enabled = false
+		end
+		if descentLiftsPanel then
+			descentLiftsPanel.Visible = (not isMatchServer) and (localPlayer:GetAttribute("InMatch") ~= true)
+		end
+	end)
 	Shared:GetAttributeChangedSignal("Difficulty"):Connect(syncHeartsToAttributes)
 	Shared:GetAttributeChangedSignal("MatchState"):Connect(refreshLivesPanelStyle)
 	ensureSubtitleUi()
@@ -1822,44 +2209,6 @@ function HudController.Init()
 		end
 
 		if not lobbyGui then return end
-		local sp = lobbyGui:FindFirstChild("SlotsPanel")
-		if sp then
-			local meta = sp:FindFirstChild("SquadMeta") :: TextLabel?
-			if meta then
-				meta.Text = string.format("Walk into a LIFT to queue  |  %s", string.upper(tostring(payload.difficulty or "STANDARD")))
-			end
-			local rows = sp:FindFirstChild("Rows")
-			if rows and typeof(payload.slots) == "table" then
-				for _, slotInfo in ipairs(payload.slots) do
-					local r = rows:FindFirstChild("Slot_" .. tostring(slotInfo.slotIndex))
-					if r then
-						local nm = r:FindFirstChild("PlayerName") :: TextLabel?
-						local badge = r:FindFirstChild("ReadyBadge") :: TextLabel?
-						if nm then
-							if slotInfo.displayName then
-								nm.Text = string.format("[%d] %s", slotInfo.slotIndex, tostring(slotInfo.displayName))
-								nm.TextColor3 = Config.Colors.BoneWhite
-							else
-								nm.Text = string.format("[%d] Empty Slot", slotInfo.slotIndex)
-								nm.TextColor3 = Config.Colors.BoneMuted
-							end
-						end
-						if badge then
-							if not slotInfo.displayName then
-								badge.Text = "OPEN"
-								badge.TextColor3 = Config.Colors.BoneMuted
-							elseif slotInfo.ready then
-								badge.Text = "READY"
-								badge.TextColor3 = Config.Colors.CyanZero
-							else
-								badge.Text = "WAITING"
-								badge.TextColor3 = Config.Colors.BoneWhite
-							end
-						end
-					end
-				end
-			end
-		end
 
 		local actions = lobbyGui:FindFirstChild("LobbyActions")
 		local readyBtn = if actions then actions:FindFirstChild("Btn_Ready") :: TextButton? else nil
