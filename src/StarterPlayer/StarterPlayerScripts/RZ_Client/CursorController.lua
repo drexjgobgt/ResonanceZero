@@ -156,6 +156,15 @@ local function applyCursorAndCameraState()
 			-- but NEVER fight Roblox CameraModule's LockCurrentPosition (RMB drag) or Classic zoom-in-FP!
 			local blockingModal = hasBlockingModalReason()
 			if wasLockedFirstPerson or blockingModal then
+				if wasLockedFirstPerson then
+					-- Leaving LockFirstPerson keeps the Classic zoom at the minimum, which leaves the
+					-- lobby camera inside the head with the cursor locked. Push it back to third person.
+					local prevMin = localPlayer.CameraMinZoomDistance
+					localPlayer.CameraMinZoomDistance = math.max(prevMin, 10)
+					task.delay(0.25, function()
+						localPlayer.CameraMinZoomDistance = prevMin
+					end)
+				end
 				wasLockedFirstPerson = false
 				if UserInputService.MouseBehavior == Enum.MouseBehavior.LockCenter or blockingModal then
 					if UserInputService.MouseBehavior ~= Enum.MouseBehavior.Default then
