@@ -50,7 +50,116 @@ local pose = {
 	crouch = 0.15, lean = 0.12, headPitch = 0.1, headYaw = 0, headRoll = 0,
 	armFwd = 0.05, armOut = 0.06, elbow = 0.25, armSwing = 0.3, gaitAmp = 0.35,
 	lunge = 0, reachR = 0,
+	-- per-limb idle-act offsets (radians) + torso yaw, lateral weight shift, breathing amount
+	armL = 0, armR = 0, elbL = 0, elbR = 0, legL = 0, legR = 0,
+	torsoYaw = 0, sway = 0, breathAmt = 1,
 }
+local lastDigBeat = -1
+
+-- Deterministic pseudo-random in [-1, 1] per integer slot, so every client picks the same jerk
+local function slotNoise(slot: number, salt: number): number
+	local x = math.sin(slot * 12.9898 + salt * 78.233) * 43758.5453
+	return (x - math.floor(x)) * 2 - 1
+end
+
+type IdleTargets = {
+	crouch: number?, lean: number?, headPitch: number?, headYaw: number?, headRoll: number?,
+	armFwd: number?, armOut: number?, elbow: number?,
+	armL: number, armR: number, elbL: number, elbR: number, legL: number, legR: number,
+	torsoYaw: number, sway: number, breathAmt: number,
+	bodyRate: number, headRate: number, dig: boolean,
+}
+
+-- Body language for the server-chosen dwell act. t = seconds since the act started.
+local function computeIdleAct(act: string, t: number, reduced: boolean): IdleTargets
+	local o: IdleTargets = {
+		armL = 0, armR = 0, elbL = 0, elbR = 0, legL = 0, legR = 0,
+		torsoYaw = 0, sway = 0, breathAmt = 1, bodyRate = 6, headRate = 6, dig = false,
+	}
+	local snap = if reduced then 7 else 18
+
+	if act == "Look" then
+		-- freeze and listen, snap head one way, hold, snap the other way, dip
+		local c = t % 4.4
+		o.headRate = snap
+		o.breathAmt = 0.35
+		if c < 0.8 then
+			o.headYaw, o.headPitch, o.headRoll = 0, 0.02, 0.1
+		elseif c < 2.0 then
+			o.headYaw, o.headRoll, o.torsoYaw = 1.05, 0.28, 0.32
+			o.legR, o.sway = 0.12, 0.08
+			o.elbL = 0.25 + 0.08 * math.sin(t * 15)
+		elseif c < 2.35 then
+			o.headYaw, o.headRoll = 0, 0
+		elseif c < 3.6 then
+			o.headYaw, o.headRoll, o.torsoYaw = -1.05, -0.32, -0.32
+			o.legL, o.sway = 0.12, -0.08
+			o.elbR = 0.25 + 0.08 * math.sin(t * 15)
+		else
+			o.headYaw, o.headPitch, o.headRoll = 0, 0.4, 0.45
+		end
+		-- fingers curl/uncurl the whole time
+		o.armL += math.sin(t * 1.3) * 0.06
+		o.armR += math.sin(t * 1.1 + 2) * 0.06
+	elseif act == "Crouch" then
+		-- sudden drop, claws scrape the floor, head jerks around, sometimes freezes to listen
+		local c = t % 3.4
+		local listening = c > 2.3 and c < 3.0
+		o.crouch, o.lean = 1.35, 1.0
+		o.armFwd, o.armOut, o.elbow = 0.55, 0.2, 0.45
+		o.bodyRate = if t < 0.35 then (if reduced then 8 else 16) else 6
+		o.headRate = snap
+		if listening then
+			o.headPitch, o.headYaw, o.headRoll = -0.3, 0, 0.15
+			o.breathAmt = 0
+			o.armL, o.armR = 0.1, 0.1
+		else
+			local slot = math.floor(t / 0.55)
+			o.headPitch = 0.4
+			o.headYaw = slotNoise(slot, 1) * 0.6
+			o.headRoll = slotNoise(slot, 2) * 0.35
+			local amp = if reduced then 0.16 else 0.3
+			o.armL = math.sin(t * 6.5) * amp
+			o.armR = math.sin(t * 6.5 + math.pi) * amp
+			o.elbL = 0.35 * math.max(0, math.sin(t * 6.5 + 0.6))
+			o.elbR = 0.35 * math.max(0, math.sin(t * 6.5 + math.pi + 0.6))
+			o.sway = math.sin(t * 3.25) * 0.06
+			o.legL = 0.1 * math.max(0, math.sin(t * 1.6))
+			o.legR = 0.1 * math.max(0, -math.sin(t * 1.6))
+			o.dig = t > 0.35
+		end
+	elseif act == "Fidget" then
+		-- right claw raised near the face, twitching; left arm swings loose; foot taps
+		local burst = math.sin(t * 1.3) > 0.1
+		o.armR, o.elbR = 1.15, 1.45 + (if burst and not reduced then 0.2 * math.sin(t * 19) else 0)
+		o.armL = 0.32 * math.sin(t * 1.7)
+		o.elbL = 0.2 + 0.15 * math.sin(t * 1.7 + 1)
+		o.headYaw = -0.35 + 0.12 * math.sin(t * 0.7)
+		o.headRoll = 0.45 + 0.1 * math.sin(t * 0.9)
+		o.headPitch = 0.18
+		o.headRate = 8
+		o.armOut = 0.06 + 0.08 * math.sin(t * 0.8)
+		o.legL = if (t % 1.5) < 0.28 then 0.38 else 0
+		o.sway = 0.1 * math.sin(t * 0.8)
+		o.torsoYaw = -0.12
+	elseif act == "Still" then
+		-- unnaturally still, no breathing, head cocked; rare full-body jerk
+		local c = t % 3.3
+		o.breathAmt = 0
+		o.headPitch, o.headRoll, o.headYaw = 0.22, 0.55, 0.1
+		o.headRate = 3
+		o.bodyRate = 3
+		if c > 2.9 and c < 3.05 and not reduced then
+			local slot = math.floor(t / 3.3)
+			o.headYaw = slotNoise(slot, 3) * 0.8
+			o.headRoll = -0.4
+			o.armL, o.armR = 0.45, -0.3
+			o.elbL, o.elbR = 0.6, 0.5
+			o.headRate, o.bodyRate = 40, 30
+		end
+	end
+	return o
+end
 local gaitWeight = 0
 local idleClock = 0
 local idleJerkTimer = 3
@@ -450,12 +559,54 @@ local function stepEchoVisualLocomotion(dt: number)
 		tHeadRoll = math.sin(idleClock * 0.23) * 0.12
 	end
 
-	local poseAlpha = 1 - math.exp(-(if isCapture then 14 else 6) * dt)
+	-- Server-chosen dwell act (Look / Crouch / Fidget / Still) while standing in Patrol
+	local idleAct = tostring(activeEcho:GetAttribute("IdleAct") or "")
+	local act: IdleTargets? = nil
+	if idleAct ~= "" and st == "Patrol" and smoothSpeed < 3 then
+		local startedAt = tonumber(activeEcho:GetAttribute("IdleActAt")) or workspace:GetServerTimeNow()
+		local actT = math.max(0, workspace:GetServerTimeNow() - startedAt)
+		local a = computeIdleAct(idleAct, actT, reduced)
+		act = a
+		tCrouch = a.crouch or tCrouch
+		tLean = a.lean or tLean
+		tHeadPitch = a.headPitch or tHeadPitch
+		tHeadYaw = a.headYaw or tHeadYaw
+		tHeadRoll = a.headRoll or tHeadRoll
+		tArmFwd = a.armFwd or tArmFwd
+		tArmOut = a.armOut or tArmOut
+		tElbow = a.elbow or tElbow
+
+		-- claw scrape sound on each dig stroke
+		local beat = math.floor(actT * 6.5 / math.pi)
+		if a.dig and beat ~= lastDigBeat then
+			lastDigBeat = beat
+			AudioController.Play3DOnPart("EchoFootstep", root, 6, 40, 0.22, 1.5 + math.random() * 0.3)
+		end
+	end
+
+	local bodyRate = if isCapture then 14 elseif act then act.bodyRate else 6
+	local headRate = if act then act.headRate else bodyRate
+	local poseAlpha = 1 - math.exp(-bodyRate * dt)
+	local headAlpha = 1 - math.exp(-headRate * dt)
+	local limbAlpha = 1 - math.exp(-(if act then math.max(bodyRate, 9) else 6) * dt)
+	local poseAny = pose :: any
+	local function blendLimb(key: string, target: number)
+		poseAny[key] += (target - poseAny[key]) * limbAlpha
+	end
+	blendLimb("armL", if act then act.armL else 0)
+	blendLimb("armR", if act then act.armR else 0)
+	blendLimb("elbL", if act then act.elbL else 0)
+	blendLimb("elbR", if act then act.elbR else 0)
+	blendLimb("legL", if act then act.legL else 0)
+	blendLimb("legR", if act then act.legR else 0)
+	blendLimb("torsoYaw", if act then act.torsoYaw else 0)
+	blendLimb("sway", if act then act.sway else 0)
+	pose.breathAmt += ((if act then act.breathAmt else 1) - pose.breathAmt) * poseAlpha
 	pose.crouch += (tCrouch - pose.crouch) * poseAlpha
 	pose.lean += (tLean - pose.lean) * poseAlpha
-	pose.headPitch += (tHeadPitch - pose.headPitch) * poseAlpha
-	pose.headYaw += (tHeadYaw - pose.headYaw) * poseAlpha
-	pose.headRoll += (tHeadRoll - pose.headRoll) * poseAlpha
+	pose.headPitch += (tHeadPitch - pose.headPitch) * headAlpha
+	pose.headYaw += (tHeadYaw - pose.headYaw) * headAlpha
+	pose.headRoll += (tHeadRoll - pose.headRoll) * headAlpha
 	pose.armFwd += (tArmFwd - pose.armFwd) * poseAlpha
 	pose.armOut += (tArmOut - pose.armOut) * poseAlpha
 	pose.elbow += (tElbow - pose.elbow) * poseAlpha
@@ -476,7 +627,7 @@ local function stepEchoVisualLocomotion(dt: number)
 	local phi = stridePhase
 
 	-- Pelvis motion: bob (2 per cycle), lateral sway, roll
-	local breath = math.sin(idleClock * 1.35)
+	local breath = math.sin(idleClock * 1.35) * pose.breathAmt
 	local bobY = gaitWeight * (0.12 + speedNorm * 0.3) * (math.abs(math.cos(phi)) - 0.5)
 		+ (1 - gaitWeight) * breath * 0.05
 	local swayX = gaitWeight * math.sin(phi) * (0.08 + speedNorm * 0.12)
@@ -544,8 +695,8 @@ local function stepEchoVisualLocomotion(dt: number)
 		return CFrame.new(p) * r * CFrame.new(-p)
 	end
 
-	local base = CFrame.new(swayX, bobY - pose.crouch, -pose.lunge) * CFrame.Angles(0, relYaw, 0)
-	local torsoCF = base * pivot(joints.Pelvis, CFrame.Angles(-pose.lean - breath * 0.025, twist, rollZ))
+	local base = CFrame.new(swayX + pose.sway, bobY - pose.crouch, -pose.lunge) * CFrame.Angles(0, relYaw, 0)
+	local torsoCF = base * pivot(joints.Pelvis, CFrame.Angles(-pose.lean - breath * 0.025, twist + pose.torsoYaw, rollZ - pose.sway * 0.6))
 	local headCF = torsoCF
 		* pivot(joints.Neck, CFrame.Angles(pose.lean * 0.75 + pose.headPitch, pose.headYaw, pose.headRoll)
 			* twitchCurrent * idleJerkCurrent)
@@ -563,8 +714,9 @@ local function stepEchoVisualLocomotion(dt: number)
 		local knee = joints["Knee" .. s]
 		local phiS = phi + (if s == "L" then 0 else math.pi)
 		local swingFwd = math.max(0, math.cos(phiS))
-		local thighPitch = crouchFlex + gaitWeight * pose.gaitAmp * math.sin(phiS)
-		local kneeBend = 2 * crouchFlex + gaitWeight * (0.25 + pose.gaitAmp * 1.3) * swingFwd
+		local lift = if s == "L" then pose.legL else pose.legR
+		local thighPitch = crouchFlex + gaitWeight * pose.gaitAmp * math.sin(phiS) + lift
+		local kneeBend = 2 * crouchFlex + gaitWeight * (0.25 + pose.gaitAmp * 1.3) * swingFwd + lift * 1.7
 		local splay = (if hip.X >= 0 then 1 else -1) * math.rad(2.5)
 		local thigh = base * pivot(hip, CFrame.Angles(thighPitch, 0, splay))
 		legCF[s] = thigh
@@ -583,9 +735,11 @@ local function stepEchoVisualLocomotion(dt: number)
 			+ (1 - gaitWeight) * math.sin(idleClock * 0.9 + (if s == "L" then 0 else 1.7)) * 0.05
 		local reach = if s == "R" then pose.reachR else 0
 		local claw = if isChase and not reduced then math.sin(idleClock * 9 + (if s == "L" then 0 else 2)) * 0.12 else 0
-		local upper = torsoCF * pivot(sh, CFrame.Angles(pose.lean + pose.armFwd + reach + swing, 0, outSign * pose.armOut))
+		local extraArm = if s == "L" then pose.armL else pose.armR
+		local extraElb = if s == "L" then pose.elbL else pose.elbR
+		local upper = torsoCF * pivot(sh, CFrame.Angles(pose.lean + pose.armFwd + reach + swing + extraArm, 0, outSign * pose.armOut))
 		uarmCF[s] = upper
-		farmCF[s] = upper * pivot(el, CFrame.Angles(pose.elbow + reach * 0.4 + claw + gaitWeight * 0.15 * math.max(0, -math.sin(phiS)), 0, 0))
+		farmCF[s] = upper * pivot(el, CFrame.Angles(pose.elbow + extraElb + reach * 0.4 + claw + gaitWeight * 0.15 * math.max(0, -math.sin(phiS)), 0, 0))
 	end
 
 	for _, entry in ipairs(visualJoints) do

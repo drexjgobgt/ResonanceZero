@@ -260,6 +260,16 @@ local function setEchoAttributes(state: string, intensity: number)
 	end
 end
 
+-- Idle "dwell" acts, replicated so every client plays the same body language (see EchoClientController)
+local ECHO_IDLE_ACTS = { "Look", "Look", "Crouch", "Fidget", "Still" }
+
+local function setEchoIdleAct(act: string)
+	if not (echoModel and echoModel.Parent) then return end
+	if echoModel:GetAttribute("IdleAct") == act then return end
+	echoModel:SetAttribute("IdleAct", act)
+	echoModel:SetAttribute("IdleActAt", workspace:GetServerTimeNow())
+end
+
 local function getPlayerRoot(player: Player): BasePart?
 	local char = player.Character
 	if not char then return nil end
@@ -760,6 +770,15 @@ function EntityService.SpawnForMatch(mapFolder: Instance)
 	local lastChaseLosAt = -999
 	local chaseRampStartSpeed = Config.EchoInvestigateSpeed
 	local prevBrainState = "Patrol"
+	local dwellUntil = 0
+
+	local function startDwell(now: number, act: string, minSec: number, maxSec: number)
+		dwellUntil = now + minSec + math.random() * (maxSec - minSec)
+		setEchoIdleAct(act)
+		if echoHum and echoRoot then
+			echoHum:MoveTo(echoRoot.Position) -- plant the feet; otherwise the Humanoid coasts to its last MoveTo
+		end
+	end
 
 	local function pickNextPatrolIndex(now: number): number
 		if #waypoints <= 1 then return 1 end
@@ -1027,6 +1046,8 @@ function EntityService.SpawnForMatch(mapFolder: Instance)
 				goalDirect = false
 				goalTargetRoot = nil
 				setEchoAttributes("Patrol", 0)
+				dwellUntil = 0
+				setEchoIdleAct("")
 				task.wait(BRAIN_TICK_SEC)
 				continue
 			end
@@ -1224,6 +1245,8 @@ function EntityService.SpawnForMatch(mapFolder: Instance)
 					if echoState == "Investigate" and not lureActive then
 						echoState = "Patrol"
 						investigatePos = nil
+						-- Reached the sound: drop down and search the floor where it came from
+						startDwell(now, "Crouch", 3.5, 5.5)
 					end
 					goalPos = nil
 					table.clear(activePathPts)
@@ -1239,18 +1262,34 @@ function EntityService.SpawnForMatch(mapFolder: Instance)
 				movementPaused = false
 				goalDirect = false
 				goalTargetRoot = nil
-				if #waypoints > 0 then
+				if now < dwellUntil then
+					-- Dwelling: stand in place and play the idle act (any noise/sight above breaks it next tick)
+					movementPaused = true
+					goalPos = nil
+					table.clear(activePathPts)
+				elseif #waypoints > 0 then
+					setEchoIdleAct("")
 					local wp = waypoints[patrolIdx]
 					if wp and xzDistance(wp, echoRoot.Position) <= 5.5 then
 						patrolIdx = pickNextPatrolIndex(now)
 						wp = waypoints[patrolIdx]
 						forceRepath = true
+						if math.random() < 0.75 then
+							startDwell(now, ECHO_IDLE_ACTS[math.random(1, #ECHO_IDLE_ACTS)], 4.0, 7.5)
+						end
 					end
 					desiredSpeed = Config.EchoPatrolSpeed
-					goalPos = wp
+					goalPos = if now < dwellUntil then nil else wp
 				else
 					goalPos = nil
+					if now >= dwellUntil then
+						startDwell(now, ECHO_IDLE_ACTS[math.random(1, #ECHO_IDLE_ACTS)], 4.0, 7.5)
+					end
 				end
+			end
+			if echoState ~= "Patrol" then
+				dwellUntil = 0
+				setEchoIdleAct("")
 			end
 
 			task.wait(BRAIN_TICK_SEC)
