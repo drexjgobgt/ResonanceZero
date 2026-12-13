@@ -71,7 +71,8 @@ type IdleTargets = {
 }
 
 -- Body language for the server-chosen dwell act. t = seconds since the act started.
-local function computeIdleAct(act: string, t: number, reduced: boolean): IdleTargets
+-- room: 0 = blocked right in front (wall/prop), 1 = clear floor ahead (claw reach scales with it)
+local function computeIdleAct(act: string, t: number, reduced: boolean, room: number): IdleTargets
 	local o: IdleTargets = {
 		armL = 0, armR = 0, elbL = 0, elbR = 0, legL = 0, legR = 0,
 		torsoYaw = 0, sway = 0, breathAmt = 1, bodyRate = 6, headRate = 6, dig = false,
@@ -86,13 +87,13 @@ local function computeIdleAct(act: string, t: number, reduced: boolean): IdleTar
 		if c < 0.8 then
 			o.headYaw, o.headPitch, o.headRoll = 0, 0.02, 0.1
 		elseif c < 2.0 then
-			o.headYaw, o.headRoll, o.torsoYaw = 1.05, 0.28, 0.32
+			o.headYaw, o.headRoll, o.torsoYaw = 1.5, 0.3, 0.38
 			o.legR, o.sway = 0.12, 0.08
 			o.elbL = 0.25 + 0.08 * math.sin(t * 15)
 		elseif c < 2.35 then
 			o.headYaw, o.headRoll = 0, 0
 		elseif c < 3.6 then
-			o.headYaw, o.headRoll, o.torsoYaw = -1.05, -0.32, -0.32
+			o.headYaw, o.headRoll, o.torsoYaw = -1.5, -0.34, -0.38
 			o.legL, o.sway = 0.12, -0.08
 			o.elbR = 0.25 + 0.08 * math.sin(t * 15)
 		else
@@ -105,8 +106,9 @@ local function computeIdleAct(act: string, t: number, reduced: boolean): IdleTar
 		-- sudden drop, claws scrape the floor, head jerks around, sometimes freezes to listen
 		local c = t % 3.4
 		local listening = c > 2.3 and c < 3.0
-		o.crouch, o.lean = 1.35, 1.0
-		o.armFwd, o.armOut, o.elbow = 0.55, 0.2, 0.45
+		-- with no room ahead the torso stays more upright and the claws tuck under the body
+		o.crouch, o.lean = 1.35, 0.55 + 0.45 * room
+		o.armFwd, o.armOut, o.elbow = -0.2 + 0.75 * room, 0.06 + 0.14 * room, 0.45 + 0.5 * (1 - room)
 		o.bodyRate = if t < 0.35 then (if reduced then 8 else 16) else 6
 		o.headRate = snap
 		if listening then
@@ -118,7 +120,7 @@ local function computeIdleAct(act: string, t: number, reduced: boolean): IdleTar
 			o.headPitch = 0.4
 			o.headYaw = slotNoise(slot, 1) * 0.6
 			o.headRoll = slotNoise(slot, 2) * 0.35
-			local amp = if reduced then 0.16 else 0.3
+			local amp = (if reduced then 0.16 else 0.3) * (0.4 + 0.6 * room)
 			o.armL = math.sin(t * 6.5) * amp
 			o.armR = math.sin(t * 6.5 + math.pi) * amp
 			o.elbL = 0.35 * math.max(0, math.sin(t * 6.5 + 0.6))
@@ -480,6 +482,65 @@ local function rigEchoVisual(echoModel: Model)
 	end))
 end
 
+-- Clearance in front of / beside the Echo, sampled a few times a second while it crouches
+local crouchRoom = 1
+local crouchRoomAt = 0
+local roomParams = OverlapParams.new()
+roomParams.FilterType = Enum.RaycastFilterType.Exclude
+roomParams.RespectCanCollide = false
+local floorParams = RaycastParams.new()
+floorParams.FilterType = Enum.RaycastFilterType.Exclude
+
+-- Box slices ahead of the Echo where the claws land; the nearest slice holding a visible part sets the room.
+-- Catches thin props (railings, pipes, cabinets) that single rays slip past.
+local ROOM_SLICES = { 1.4, 2.4, 3.4 } -- slice centres, studs ahead of the root
+local function sampleCrouchRoom(root: BasePart, act: string): number
+	if act ~= "Crouch" then
+		crouchRoom = 1
+		return 1
+	end
+	local now = os.clock()
+	if now - crouchRoomAt < 0.25 then
+		return crouchRoom
+	end
+	crouchRoomAt = now
+	local ignore: { Instance } = { activeEcho :: Instance }
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p.Character then
+			table.insert(ignore, p.Character)
+		end
+	end
+	roomParams.FilterDescendantsInstances = ignore
+	floorParams.FilterDescendantsInstances = ignore
+
+	local cf = root.CFrame
+	local floorHit = workspace:Raycast(cf.Position, Vector3.new(0, -8, 0), floorParams)
+	local floorY = if floorHit then floorHit.Position.Y else cf.Position.Y - 3
+	local bottom = floorY + 0.35 -- ignore the floor itself
+	local top = cf.Position.Y + 1.2
+	local height = math.max(0.5, top - bottom)
+	local midY = (top + bottom) * 0.5 - cf.Position.Y
+
+	local blockedAt = #ROOM_SLICES + 1
+	for i, z in ipairs(ROOM_SLICES) do
+		local boxCf = cf * CFrame.new(0, midY, -z)
+		local parts = workspace:GetPartBoundsInBox(boxCf, Vector3.new(4.6, height, 1.0), roomParams)
+		local hit = false
+		for _, part in ipairs(parts) do
+			if part.Transparency < 0.95 and not part:IsA("Terrain") then
+				hit = true
+				break
+			end
+		end
+		if hit then
+			blockedAt = i
+			break
+		end
+	end
+	crouchRoom = (blockedAt - 1) / #ROOM_SLICES
+	return crouchRoom
+end
+
 local function stepEchoVisualLocomotion(dt: number)
 	if not (activeEcho and activeEcho.Parent and activeRoot and activeRoot.Parent) then
 		return
@@ -565,7 +626,7 @@ local function stepEchoVisualLocomotion(dt: number)
 	if idleAct ~= "" and st == "Patrol" and smoothSpeed < 3 then
 		local startedAt = tonumber(activeEcho:GetAttribute("IdleActAt")) or workspace:GetServerTimeNow()
 		local actT = math.max(0, workspace:GetServerTimeNow() - startedAt)
-		local a = computeIdleAct(idleAct, actT, reduced)
+		local a = computeIdleAct(idleAct, actT, reduced, sampleCrouchRoom(root, idleAct))
 		act = a
 		tCrouch = a.crouch or tCrouch
 		tLean = a.lean or tLean
