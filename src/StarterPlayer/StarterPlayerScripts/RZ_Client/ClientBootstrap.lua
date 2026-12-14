@@ -6,6 +6,21 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local StarterGui = game:GetService("StarterGui")
+
+-- Disable the Roblox menu "Reset Character" button: a reset mid-match respawned the player in the lobby while
+-- the match state kept running. SetCore errors until the CoreScripts register it, so retry for a while.
+task.spawn(function()
+	for _ = 1, 120 do
+		local ok = pcall(function()
+			StarterGui:SetCore("ResetButtonCallback", false)
+		end)
+		if ok then
+			return
+		end
+		task.wait(0.5)
+	end
+end)
 
 local Shared = ReplicatedStorage:WaitForChild("RZ_Shared")
 

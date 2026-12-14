@@ -1459,7 +1459,86 @@ function MatchService.HandlePlayerLeaving(player: Player)
 	end
 end
 
+-- === Mid-match respawn guard ===
+-- The Roblox Reset button is disabled on the client, but a character can still respawn mid-match (void fall,
+-- physics kill, exploit). Without this the engine drops the participant at the lobby SpawnLocation while
+-- InMatch stays true. Sample each participant's last safe CFrame and put a respawned character back there.
+local lastSafeMatchCFrame: { [Player]: CFrame } = {}
+local respawnGuardConns: { [Player]: RBXScriptConnection } = {}
+
+local function isActState(st: string): boolean
+	return st == "Act1" or st == "Act2" or st == "Act3"
+end
+
+local function isGuardedParticipant(player: Player): boolean
+	return isActState(MatchService.GetState())
+		and table.find(activeParticipants, player) ~= nil
+		and player:GetAttribute("InMatch") == true
+end
+
+local function restoreRespawnedParticipant(player: Player, char: Model)
+	local hrp = char:WaitForChild("HumanoidRootPart", 5)
+	if not hrp then return end
+	-- Re-apply after the engine's SpawnLocation placement settles (same pattern as the lobby cab hold)
+	for _, delaySec in ipairs({ 0, 0.15, 0.5 }) do
+		if delaySec > 0 then
+			task.wait(delaySec)
+		else
+			RunService.Heartbeat:Wait()
+		end
+		if player.Parent ~= Players or player.Character ~= char or not isGuardedParticipant(player) then
+			return
+		end
+		HideService.ExitHide(player, true)
+		teleportPlayerToCFrame(player, lastSafeMatchCFrame[player] or EntityService.GetSafeRespawnCFrame())
+	end
+end
+
+local function guardPlayerRespawns(player: Player)
+	if respawnGuardConns[player] then return end
+	respawnGuardConns[player] = player.CharacterAdded:Connect(function(char: Model)
+		if isGuardedParticipant(player) then
+			task.spawn(restoreRespawnedParticipant, player, char)
+		end
+	end)
+end
+
+local function startRespawnGuard()
+	for _, p in ipairs(Players:GetPlayers()) do
+		guardPlayerRespawns(p)
+	end
+	Players.PlayerAdded:Connect(guardPlayerRespawns)
+	Players.PlayerRemoving:Connect(function(p: Player)
+		local c = respawnGuardConns[p]
+		if c then c:Disconnect() end
+		respawnGuardConns[p] = nil
+		lastSafeMatchCFrame[p] = nil
+	end)
+	task.spawn(function()
+		while true do
+			task.wait(1)
+			local st = MatchService.GetState()
+			if not isActState(st) then
+				table.clear(lastSafeMatchCFrame) -- never carry a CFrame from an old map into the next match
+			else
+				for _, p in ipairs(activeParticipants) do
+					local char = p.Character
+					local hrp = if char then char:FindFirstChild("HumanoidRootPart") else nil
+					local hum = if char then char:FindFirstChildOfClass("Humanoid") else nil
+					if hrp and hrp:IsA("BasePart") and hum and hum.Health > 0
+						and hum.FloorMaterial ~= Enum.Material.Air
+						and hrp.Position.Y > workspace.FallenPartsDestroyHeight + 50
+					then
+						lastSafeMatchCFrame[p] = hrp.CFrame
+					end
+				end
+			end
+		end
+	end)
+end
+
 function MatchService.Init()
+	startRespawnGuard()
 	ObjectiveService.SetCallbacks(
 		function(nextAct: number)
 			setState("Act" .. tostring(nextAct), nextAct)
