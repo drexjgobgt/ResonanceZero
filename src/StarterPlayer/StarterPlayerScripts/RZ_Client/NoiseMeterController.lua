@@ -10,6 +10,7 @@ local TweenService = game:GetService("TweenService")
 
 local Shared = ReplicatedStorage:WaitForChild("RZ_Shared")
 local Config = require(Shared:WaitForChild("Config"))
+local UiTheme = require(Shared:WaitForChild("UiTheme"))
 local Remotes = ReplicatedStorage:WaitForChild("RZ_Remotes")
 local InteractRemote = Remotes:WaitForChild("Interact") :: RemoteEvent
 
@@ -18,16 +19,22 @@ local ChallengeController = require(script.Parent:WaitForChild("ChallengeControl
 
 local NoiseMeterController = {}
 
+local P = UiTheme.Palette
 local localPlayer = Players.LocalPlayer
 local hudNoiseLabel: TextLabel? = nil
 local hudTunerBearing: TextLabel? = nil
 local hudNoiseBar: Frame? = nil
+local setNoiseMeterFn: ((number, string?, Color3?) -> ())? = nil
+local hudTunerSlot: GuiObject? = nil
 local hudTunerStatus: TextLabel? = nil
-local hudNoiseIcon: ImageLabel? = nil
 local hudTunerIcon: ImageLabel? = nil
+local hudTunerActiveBar: Frame? = nil
+local hudTunerStroke: UIStroke? = nil
+local hudNoiseIcon: ImageLabel? = nil
 local hudWaveBars: { Frame } = {}
 local menuWaveBars: { Frame } = {}
 local pingPulseFrame: Frame? = nil
+local currentInputMode: UiTheme.InputMode = UiTheme.GetPreferredInput()
 
 local resonatorDistortion = 0
 local echoProximity = 0
@@ -268,6 +275,9 @@ function NoiseMeterController.TriggerPing()
 	pingHighlightUntil = now + 2.5
 	InteractRemote:FireServer("TunerPing")
 	AudioController.PlayOneShot("TunerPing", 1.12, 0.75)
+	if hudTunerSlot and not (reduceFlashing or GuiService.ReducedMotionEnabled) then
+		UiTheme.Pop(hudTunerSlot, 1.08, 0.16)
+	end
 
 	if pingPulseFrame and not (reduceFlashing or GuiService.ReducedMotionEnabled) then
 		pingPulseFrame.Visible = true
@@ -304,21 +314,55 @@ function NoiseMeterController.Init()
 	if hudGui then
 		local bl = hudGui:FindFirstChild("BottomLeftHud")
 		local np = if bl then bl:FindFirstChild("NoisePanel") else nil
-		if np then
-			hudNoiseLabel = np:FindFirstChild("NoiseLabel") :: TextLabel?
-			hudNoiseIcon = np:FindFirstChild("NoiseIcon") :: ImageLabel?
-			hudTunerBearing = np:FindFirstChild("TunerBearing") :: TextLabel?
-			local bg = np:FindFirstChild("NoiseBarBg")
-			hudNoiseBar = if bg then bg:FindFirstChild("NoiseBarFill") :: Frame? else nil
-			hudWaveBars = collectBars(np:FindFirstChild("NoiseWaveform"))
+		if np and np:IsA("GuiObject") then
+			-- Build or reuse a Refined RZ v2 MakeMeter inside NoisePanel
+			for _, legacyName in ipairs({ "NoiseLabel", "NoiseIcon", "NoiseBarBg", "GrungeBg", "RZ_ThemeScratches", "RZ_ThemeScanlines", "NoiseMeter" }) do
+				local old = np:FindFirstChild(legacyName)
+				if old then old:Destroy() end
+			end
+			local meterFrame, setter = UiTheme.MakeMeter(np, "NoiseMeter", "NOISE", P.Teal)
+			meterFrame.Position = UDim2.fromOffset(0, 0)
+			meterFrame.Size = UDim2.new(1, 0, 0, 38)
+			meterFrame.ZIndex = 4
+			setNoiseMeterFn = setter
+			hudNoiseLabel = meterFrame:FindFirstChild("Label") :: TextLabel?
+			local track = meterFrame:FindFirstChild("Track")
+			hudNoiseBar = if track then track:FindFirstChild("Fill") :: Frame? else nil
+
+			-- Keep TunerBearing & NoiseWaveform refs whether inside NoisePanel or BottomLeftHud
+			local bearing = np:FindFirstChild("TunerBearing") or (if bl then bl:FindFirstChild("TunerBearing") else nil)
+			if bearing and bearing:IsA("TextLabel") then
+				hudTunerBearing = bearing
+				-- Long deception warnings land here; shrink to 8 px before truncating
+				if not bearing:FindFirstChildOfClass("UITextSizeConstraint") then
+					local cap = Instance.new("UITextSizeConstraint")
+					cap.MaxTextSize = math.max(bearing.TextSize, 8)
+					cap.MinTextSize = 8
+					cap.Parent = bearing
+				end
+				bearing.TextScaled = true
+			end
+			local wave = np:FindFirstChild("NoiseWaveform") or (if bl then bl:FindFirstChild("NoiseWaveform") else nil)
+			hudWaveBars = collectBars(wave)
 		end
-		local hb = if bl then bl:FindFirstChild("Hotbar") else nil
+
+		local hb = hudGui:FindFirstChild("Hotbar") or (if bl then bl:FindFirstChild("Hotbar") else nil)
 		local tuner = if hb then hb:FindFirstChild("Slot_Tuner") else nil
-		if tuner then
+		if tuner and tuner:IsA("GuiObject") then
+			hudTunerSlot = tuner
 			hudTunerStatus = tuner:FindFirstChild("Status") :: TextLabel?
 			hudTunerIcon = tuner:FindFirstChild("Icon") :: ImageLabel?
+			hudTunerActiveBar = tuner:FindFirstChild("ActiveBar") :: Frame?
+			local st = tuner:FindFirstChild("RZ_ThemeStroke") or tuner:FindFirstChildOfClass("UIStroke")
+			if st and st:IsA("UIStroke") then
+				hudTunerStroke = st
+			end
 		end
 	end
+
+	UiTheme.OnPreferredInputChanged(function(mode: UiTheme.InputMode)
+		currentInputMode = mode
+	end, true)
 
 	if menuGui then
 		local tb = menuGui:FindFirstChild("TitleBlock")
@@ -326,7 +370,7 @@ function NoiseMeterController.Init()
 		menuWaveBars = collectBars(if sr then sr:FindFirstChild("TitleWaveform") else nil)
 	end
 
-	-- Bind [T] Tuner Ping (with mobile touch button)
+	-- Bind [T] Tuner Ping (custom Refined RZ round touch button in GameplayHudGui replaces default CAS button)
 	ContextActionService:BindAction("RZ_TunerPing", function(_, inputState)
 		if localPlayer:GetAttribute("InMenu") == true then
 			return Enum.ContextActionResult.Pass
@@ -336,9 +380,7 @@ function NoiseMeterController.Init()
 			return Enum.ContextActionResult.Sink
 		end
 		return Enum.ContextActionResult.Pass
-	end, true, Enum.KeyCode.T, Enum.KeyCode.ButtonX)
-	ContextActionService:SetTitle("RZ_TunerPing", "PING")
-	ContextActionService:SetPosition("RZ_TunerPing", UDim2.new(1, -225, 1, -66))
+	end, false, Enum.KeyCode.T, Enum.KeyCode.ButtonX)
 
 	task.spawn(function()
 		local phase = 0
@@ -413,97 +455,127 @@ function NoiseMeterController.Init()
 				local dangerSpike = echoDanger or resonatorDistortion > 0.25 or teaserActive or hudGlitchActive
 				local pingActive = now <= pingHighlightUntil
 				local displayNorm = if teaserActive or hudGlitchActive then math.max(norm, 0.85) else norm
+				local highNoise = noise >= Config.EchoHighNoiseChaseThreshold or dangerSpike
+				-- "HIGH" describes the player's own noise; Echo nearby alone only turns the bar crimson
+				local loudNow = noise >= Config.EchoHighNoiseChaseThreshold or teaserActive or hudGlitchActive
+				local noisePct = math.floor(displayNorm * 100 + 0.5)
 
-				if hudNoiseBar then
-					local barColor = if noise >= Config.EchoHighNoiseChaseThreshold or dangerSpike
-						then Config.Colors.DangerRed
-						elseif mimicAnomaly then Config.Colors.WarnAmber
-						else Config.Colors.CyanZero
+				local barColor = if highNoise
+					then P.Crimson
+					elseif mimicAnomaly then P.Amber
+					else P.Teal
+
+				local valueStr: string
+				if currentInputMode == "Touch" then
+					valueStr = string.format("%d%%", noisePct)
+				elseif loudNow then
+					valueStr = string.format("HIGH %d%%", noisePct)
+				elseif mimicAnomaly then
+					valueStr = string.format("%d%%?", noisePct)
+				else
+					valueStr = string.format("%d%%", noisePct)
+				end
+
+				if setNoiseMeterFn then
+					setNoiseMeterFn(displayNorm, valueStr, barColor)
+				elseif hudNoiseBar then
 					TweenService:Create(hudNoiseBar, barTween, {
 						Size = UDim2.fromScale(displayNorm, 1),
 						BackgroundColor3 = barColor,
 					}):Play()
-					if hudNoiseIcon then
-						hudNoiseIcon.ImageColor3 = barColor
-					end
-					if hudTunerIcon then
-						hudTunerIcon.ImageColor3 = if dangerSpike then Config.Colors.DangerRed elseif mimicAnomaly then Config.Colors.WarnAmber else Config.Colors.CyanZero
-					end
+				end
+
+				if hudNoiseIcon then
+					hudNoiseIcon.ImageColor3 = barColor
+				end
+				if hudTunerIcon then
+					hudTunerIcon.ImageColor3 = if dangerSpike then P.Crimson elseif mimicAnomaly then P.Amber else Color3.new(1, 1, 1)
+				end
+				if hudTunerActiveBar then
+					hudTunerActiveBar.Visible = pingActive
+				end
+				if hudTunerStroke then
+					hudTunerStroke.Color = if dangerSpike then P.Crimson elseif pingActive then P.Teal else P.Stroke
+					hudTunerStroke.Thickness = if pingActive or dangerSpike then 2 else 1
 				end
 
 				if hudNoiseLabel then
 					if hudGlitchActive then
-						hudNoiseLabel.Text = hudGlitchMessage
-						hudNoiseLabel.TextColor3 = Config.Colors.DangerRed
+						hudNoiseLabel.Text = "SIGNAL ERROR"
+						hudNoiseLabel.TextColor3 = P.Crimson
 					elseif teaserActive then
-						hudNoiseLabel.Text = "ACOUSTIC SPIKE OUTSIDE // KEEP QUIET!"
-						hudNoiseLabel.TextColor3 = Config.Colors.DangerRed
+						hudNoiseLabel.Text = "ACOUSTIC SPIKE"
+						hudNoiseLabel.TextColor3 = P.Crimson
 					elseif resonatorDistortion > 0.25 then
-						hudNoiseLabel.Text = string.format("RESONATOR INTERFERENCE // %.1f Hz", math.random(1, 9) * 0.1)
-						hudNoiseLabel.TextColor3 = Config.Colors.DangerRed
+						hudNoiseLabel.Text = "INTERFERENCE"
+						hudNoiseLabel.TextColor3 = P.Crimson
 					elseif echoDanger then
-						hudNoiseLabel.Text = string.format("ECHO PROXIMITY // %dm  NOISE: %d dB", math.floor(echoDistance), noise)
-						hudNoiseLabel.TextColor3 = Config.Colors.DangerRed
+						hudNoiseLabel.Text = string.format("NOISE  //  ECHO %dm", math.floor(echoDistance))
+						hudNoiseLabel.TextColor3 = P.Crimson
 					elseif mimicAnomaly then
-						-- Subtle Mimic tell: Tuner shows impossible negative/phase-inverted Hz near doppelganger
-						local wrongHz = -((math.floor(phase * 3) % 9) * 0.3 + 0.1)
-						hudNoiseLabel.Text = string.format("TUNER %.1f Hz? // NOISE: %d dB", wrongHz, noise)
-						hudNoiseLabel.TextColor3 = Config.Colors.WarnAmber
+						hudNoiseLabel.Text = "NOISE  //  DRIFT"
+						hudNoiseLabel.TextColor3 = P.Amber
 					else
-						hudNoiseLabel.Text = string.format("TUNER %.1f Hz // NOISE: %d dB", objHz, noise)
-						hudNoiseLabel.TextColor3 = if noise >= Config.EchoHighNoiseChaseThreshold then Config.Colors.DangerRed else Config.Colors.CyanZero
+						hudNoiseLabel.Text = "NOISE"
+						hudNoiseLabel.TextColor3 = P.Bone
 					end
 				end
 
 				if hudTunerBearing then
 					local cachedSummary = ChallengeController.GetCachedPatternSummary()
+					local pingHint = if currentInputMode == "Touch"
+						then ""
+						elseif currentInputMode == "Gamepad" then "  [X]"
+						else string.format("  [%s]", UiTheme.GetKeyLabel(Enum.KeyCode.T))
+
 					if hudGlitchActive then
-						hudTunerBearing.Text = "OBJECTIVE: DO NOT TURN AROUND"
-						hudTunerBearing.TextColor3 = Config.Colors.DangerRed
+						hudTunerBearing.Text = if hudGlitchMessage ~= "" then hudGlitchMessage else "OBJECTIVE: DO NOT TURN AROUND"
+						hudTunerBearing.TextColor3 = P.Crimson
 					elseif echoDanger then
 						local spikeHz = 12.0 + math.clamp((Config.EchoDangerRadius - echoDistance) / Config.EchoDangerRadius, 0, 1) * 12.0
-						hudTunerBearing.Text = string.format("DANGER: ECHO <40m (%.1f Hz)", spikeHz)
-						hudTunerBearing.TextColor3 = Config.Colors.DangerRed
+						hudTunerBearing.Text = string.format("ECHO <40m  %.1f Hz", spikeHz)
+						hudTunerBearing.TextColor3 = P.Crimson
 					elseif mimicAnomaly then
-						hudTunerBearing.Text = "SIGNAL: PHASE DRIFT DETECTED (0.0 Hz?)"
-						hudTunerBearing.TextColor3 = Config.Colors.WarnAmber
+						local wrongHz = -((math.floor(phase * 3) % 9) * 0.3 + 0.1)
+						hudTunerBearing.Text = string.format("PHASE DRIFT  %.1f Hz?", wrongHz)
+						hudTunerBearing.TextColor3 = P.Amber
 					elseif cachedSummary then
 						hudTunerBearing.Text = "CODE: " .. cachedSummary
-						hudTunerBearing.TextColor3 = Config.Colors.CyanZero
+						hudTunerBearing.TextColor3 = P.Teal
 					elseif objPos then
 						if pingActive then
-							hudTunerBearing.Text = string.format("PING: %s %s %dm (%.1f Hz)", objLabel, arrow, math.floor(objDist + 0.5), objHz)
-							hudTunerBearing.TextColor3 = Config.Colors.BoneWhite
+							hudTunerBearing.Text = string.format("%s %s %dm  %.1f Hz", arrow, objLabel, math.floor(objDist + 0.5), objHz)
+							hudTunerBearing.TextColor3 = P.Bone
 						else
-							hudTunerBearing.Text = string.format("SIGNAL: %s %s %.1f Hz  [T] PING", arrow, objLabel, objHz)
-							hudTunerBearing.TextColor3 = Config.Colors.CyanZero
+							hudTunerBearing.Text = string.format("%s %s  %.1f Hz%s", arrow, objLabel, objHz, pingHint)
+							hudTunerBearing.TextColor3 = P.Teal
 						end
 					else
-						hudTunerBearing.Text = "SIGNAL: 0.0 Hz STANDBY  [T] PING"
-						hudTunerBearing.TextColor3 = Config.Colors.BoneMuted
+						hudTunerBearing.Text = "0.0 Hz STANDBY" .. pingHint
+						hudTunerBearing.TextColor3 = P.Muted
 					end
 				end
 
 				if hudTunerStatus then
 					if hudGlitchActive then
-						hudTunerStatus.Text = "0.0 Hz!"
-						hudTunerStatus.TextColor3 = Config.Colors.DangerRed
+						hudTunerStatus.Text = "0.0!"
+						hudTunerStatus.TextColor3 = P.Crimson
 					elseif resonatorDistortion > 0.25 then
-						hudTunerStatus.Text = "ERR Hz"
-						hudTunerStatus.TextColor3 = Config.Colors.DangerRed
+						hudTunerStatus.Text = "ERR"
+						hudTunerStatus.TextColor3 = P.Crimson
 					elseif echoDanger then
 						local spikeHz = 12.0 + math.clamp((Config.EchoDangerRadius - echoDistance) / Config.EchoDangerRadius, 0, 1) * 12.0
-						hudTunerStatus.Text = string.format("%.1f Hz!", spikeHz)
-						hudTunerStatus.TextColor3 = Config.Colors.DangerRed
+						hudTunerStatus.Text = string.format("%.1f!", spikeHz)
+						hudTunerStatus.TextColor3 = P.Crimson
 					elseif mimicAnomaly then
-						hudTunerStatus.Text = "-0.0 Hz"
-						hudTunerStatus.TextColor3 = Config.Colors.WarnAmber
+						hudTunerStatus.Text = "-0.0"
+						hudTunerStatus.TextColor3 = P.Amber
 					elseif objPos then
-						hudTunerStatus.Text = string.format("%s %.1f", arrow, objHz)
-						hudTunerStatus.TextColor3 = if pingActive then Config.Colors.BoneWhite else Config.Colors.CyanZero
+						hudTunerStatus.Text = string.format("%s%.1f", arrow, objHz)
+						hudTunerStatus.TextColor3 = if pingActive then P.Bone else P.Teal
 					else
-						hudTunerStatus.Text = "0.0 Hz"
-						hudTunerStatus.TextColor3 = Config.Colors.CyanZero
+						hudTunerStatus.Text = "0.0Hz"
+						hudTunerStatus.TextColor3 = P.Muted
 					end
 				end
 
@@ -511,7 +583,7 @@ function NoiseMeterController.Init()
 					local amp = 0.10 + norm * 0.58 + (if objPos then (objHz / 10) * 0.22 else 0) + jitter * (if reduced then 0.14 else 0.45)
 					local wave = math.abs(math.sin(phase * 1.4 + idx * 0.6))
 					local h = math.clamp(0.10 + wave * amp, 0.10, 0.96)
-					local col = if (noise >= Config.EchoHighNoiseChaseThreshold or dangerSpike) then Config.Colors.DangerRed else Config.Colors.CyanZero
+					local col = if highNoise then P.Crimson elseif mimicAnomaly then P.Amber else P.Teal
 					TweenService:Create(bar, barTween, {
 						Size = UDim2.new(bar.Size.X.Scale, 0, h, 0),
 						BackgroundColor3 = col,

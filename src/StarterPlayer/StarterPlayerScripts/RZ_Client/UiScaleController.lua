@@ -2,18 +2,32 @@
 -- StarterPlayerScripts.RZ_Client.UiScaleController
 -- Applies one clamped responsive UIScale per interactive ScreenGui so layouts fit cleanly
 -- across 1920x1080, 1366x768, 1280x720, 1024x768 (tablet), and 844x390 (phone landscape)
--- without collapsing, overlapping, or shrinking text below 12px / taps below 44px.
+-- without collapsing, overlapping, or shrinking text below ~14px / touch targets below 44px.
 
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Shared = ReplicatedStorage:WaitForChild("RZ_Shared")
+local UiTheme = require(Shared:WaitForChild("UiTheme"))
 
 local UiScaleController = {}
 
+type ScaleSpec = {
+	baseW: number,
+	baseH: number,
+	minScale: number,
+	maxScale: number,
+	touchMinScale: number?,
+}
+
 local localPlayer = Players.LocalPlayer
-local MANAGED_GUIS = {
-	MainMenuGui = { baseW = 1280, baseH = 720, minScale = 0.58, maxScale = 1.15 },
+local camViewportConn: RBXScriptConnection? = nil
+
+local MANAGED_GUIS: { [string]: ScaleSpec } = {
+	MainMenuGui = { baseW = 1280, baseH = 720, minScale = 0.58, maxScale = 1.15, touchMinScale = 0.64 },
 	LobbyGui = { baseW = 1280, baseH = 720, minScale = 0.56, maxScale = 1.12 },
 	GameplayHudGui = { baseW = 1280, baseH = 720, minScale = 0.56, maxScale = 1.12 },
-	StoreGui = { baseW = 1280, baseH = 720, minScale = 0.58, maxScale = 1.10 },
+	StoreGui = { baseW = 1280, baseH = 720, minScale = 0.58, maxScale = 1.10, touchMinScale = 0.64 },
 	EndScreenGui = { baseW = 1280, baseH = 720, minScale = 0.58, maxScale = 1.12 },
 	ChallengeGui = { baseW = 1280, baseH = 720, minScale = 0.58, maxScale = 1.12 },
 	RZ_SpectateGui = { baseW = 1280, baseH = 720, minScale = 0.56, maxScale = 1.12 },
@@ -21,7 +35,7 @@ local MANAGED_GUIS = {
 	RZ_QueueGui = { baseW = 1280, baseH = 720, minScale = 0.56, maxScale = 1.12 },
 }
 
-local function ensureGuiScale(gui: ScreenGui, spec: { baseW: number, baseH: number, minScale: number, maxScale: number }, vp: Vector2)
+local function ensureGuiScale(gui: ScreenGui, spec: ScaleSpec, vp: Vector2, isTouch: boolean)
 	local scaleObj = gui:FindFirstChild("RZ_DeviceScale")
 	if not (scaleObj and scaleObj:IsA("UIScale")) then
 		-- Avoid duplicate UIScales directly under the ScreenGui
@@ -35,7 +49,8 @@ local function ensureGuiScale(gui: ScreenGui, spec: { baseW: number, baseH: numb
 
 	local sx = vp.X / spec.baseW
 	local sy = vp.Y / spec.baseH
-	local chosen = math.clamp(math.min(sx, sy), spec.minScale, spec.maxScale)
+	local floorScale = if isTouch and spec.touchMinScale ~= nil then spec.touchMinScale else spec.minScale
+	local chosen = math.clamp(math.min(sx, sy), floorScale, spec.maxScale)
 	local uiScale = scaleObj :: UIScale
 	uiScale.Scale = chosen
 end
@@ -48,10 +63,12 @@ function UiScaleController.RefreshAll()
 	local pg = localPlayer:FindFirstChild("PlayerGui")
 	if not pg then return end
 
+	local isTouch = (UiTheme.GetPreferredInput() == "Touch")
+
 	for guiName, spec in pairs(MANAGED_GUIS) do
 		local gui = pg:FindFirstChild(guiName)
 		if gui and gui:IsA("ScreenGui") then
-			ensureGuiScale(gui, spec, vp)
+			ensureGuiScale(gui, spec, vp, isTouch)
 		end
 	end
 end
@@ -65,14 +82,21 @@ function UiScaleController.Init()
 	end)
 
 	local function bindCamera(cam: Camera?)
+		if camViewportConn then
+			camViewportConn:Disconnect()
+			camViewportConn = nil
+		end
 		if not cam then return end
-		cam:GetPropertyChangedSignal("ViewportSize"):Connect(UiScaleController.RefreshAll)
+		camViewportConn = cam:GetPropertyChangedSignal("ViewportSize"):Connect(UiScaleController.RefreshAll)
 		UiScaleController.RefreshAll()
 	end
 
 	workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
 		bindCamera(workspace.CurrentCamera)
 	end)
+	UiTheme.OnPreferredInputChanged(function()
+		UiScaleController.RefreshAll()
+	end, false)
 	bindCamera(workspace.CurrentCamera)
 	task.delay(0.4, UiScaleController.RefreshAll)
 end

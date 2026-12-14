@@ -9,11 +9,9 @@ local Players = game:GetService("Players")
 local ProximityPromptService = game:GetService("ProximityPromptService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
-local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("RZ_Shared")
-local Config = require(Shared:WaitForChild("Config"))
 local UiTheme = require(Shared:WaitForChild("UiTheme"))
 
 local CursorController = {}
@@ -36,7 +34,7 @@ local crosshairGui: ScreenGui? = nil
 local modalUnlockBtn: TextButton? = nil
 local crosshairRoot: Frame? = nil
 local reticleScale: UIScale? = nil
-local reticleParts: { Frame } = {}
+local reticleIcon: ImageLabel? = nil
 local freeCursorPill: Frame? = nil
 local freeCursorLabel: TextLabel? = nil
 
@@ -49,9 +47,7 @@ local CLASSIC_CAMERA_REASONS: { [string]: boolean } = {
 }
 
 local function isTouchOnlyDevice(): boolean
-	return UserInputService.TouchEnabled
-		and not UserInputService.MouseEnabled
-		and not UserInputService.KeyboardEnabled
+	return UiTheme.GetPreferredInput() == "Touch"
 end
 
 local function hasAnyUnlockReason(): boolean
@@ -76,11 +72,11 @@ local function updateCrosshairStyle(interactHover: boolean)
 	end
 	isInteractHover = interactHover
 
-	local col = if interactHover then Config.Colors.CyanZero else Config.Colors.BoneWhite
+	local col = if interactHover then UiTheme.Palette.Teal else Color3.fromRGB(218, 236, 238)
 	local trans = if interactHover then 0.0 else 0.22
-	for _, part in ipairs(reticleParts) do
-		part.BackgroundColor3 = col
-		part.BackgroundTransparency = trans
+	if reticleIcon then
+		reticleIcon.ImageColor3 = col
+		reticleIcon.ImageTransparency = trans
 	end
 
 	if reticleScale then
@@ -88,9 +84,7 @@ local function updateCrosshairStyle(interactHover: boolean)
 		if GuiService.ReducedMotionEnabled then
 			reticleScale.Scale = targetScale
 		else
-			TweenService:Create(reticleScale, TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-				Scale = targetScale,
-			}):Play()
+			UiTheme.Tween(reticleScale, { Scale = targetScale }, 0.12)
 		end
 	end
 end
@@ -197,10 +191,12 @@ local function applyCursorAndCameraState()
 		local showPill = isFirstPersonMatch and manualAlt and not otherUi and not touchOnly
 		freeCursorPill.Visible = showPill
 		if showPill then
+			local lAlt = UiTheme.GetKeyLabel(Enum.KeyCode.LeftAlt)
+			local rAlt = UiTheme.GetKeyLabel(Enum.KeyCode.RightAlt)
 			if unlockReasons.AltToggle then
-				freeCursorLabel.Text = "CURSOR FREE (TOGGLED)  |  PRESS [R-ALT] TO RELOCK"
+				freeCursorLabel.Text = string.format("CURSOR FREE (TOGGLED)  //  PRESS [%s] TO RELOCK", rAlt)
 			else
-				freeCursorLabel.Text = "CURSOR FREE  |  RELEASE [L-ALT] TO RELOCK"
+				freeCursorLabel.Text = string.format("CURSOR FREE  //  RELEASE [%s] TO RELOCK", lAlt)
 			end
 		end
 	end
@@ -307,7 +303,7 @@ local function buildCrosshairGui()
 	root.Name = "CrosshairRoot"
 	root.AnchorPoint = Vector2.new(0.5, 0.5)
 	root.Position = UDim2.fromScale(0.5, 0.5)
-	root.Size = UDim2.fromOffset(24, 24)
+	root.Size = UDim2.fromOffset(28, 28)
 	root.BackgroundTransparency = 1
 	root.Active = false
 	root.Interactable = false
@@ -322,44 +318,29 @@ local function buildCrosshairGui()
 	sc.Parent = root
 	reticleScale = sc
 
-	table.clear(reticleParts)
-
-	local function makeTick(name: string, size: UDim2, pos: UDim2)
-		local f = Instance.new("Frame")
-		f.Name = name
-		f.AnchorPoint = Vector2.new(0.5, 0.5)
-		f.Position = pos
-		f.Size = size
-		f.BackgroundColor3 = Config.Colors.BoneWhite
-		f.BackgroundTransparency = 0.22
-		f.BorderSizePixel = 0
-		f.Active = false
-		f.Interactable = false
-		f.ZIndex = 6
-		f.Parent = root
-
-		local st = Instance.new("UIStroke")
-		st.Color = Config.Colors.InkDark
-		st.Thickness = 1
-		st.Transparency = 0.45
-		st.Parent = f
-
-		table.insert(reticleParts, f)
-	end
-
-	-- Center 2x2 dot + 4 subtle thin ticks
-	makeTick("CenterDot", UDim2.fromOffset(2, 2), UDim2.fromScale(0.5, 0.5))
-	makeTick("TickTop", UDim2.fromOffset(2, 5), UDim2.new(0.5, 0, 0.5, -7))
-	makeTick("TickBottom", UDim2.fromOffset(2, 5), UDim2.new(0.5, 0, 0.5, 7))
-	makeTick("TickLeft", UDim2.fromOffset(5, 2), UDim2.new(0.5, -7, 0.5, 0))
-	makeTick("TickRight", UDim2.fromOffset(5, 2), UDim2.new(0.5, 7, 0.5, 0))
+	local icon = Instance.new("ImageLabel")
+	icon.Name = "ReticleIcon"
+	icon.AnchorPoint = Vector2.new(0.5, 0.5)
+	icon.Position = UDim2.fromScale(0.5, 0.5)
+	icon.Size = UDim2.fromScale(1, 1)
+	icon.BackgroundTransparency = 1
+	icon.BorderSizePixel = 0
+	icon.Image = UiTheme.Icons.reticle
+	icon.ImageColor3 = Color3.fromRGB(218, 236, 238)
+	icon.ImageTransparency = 0.22
+	icon.ScaleType = Enum.ScaleType.Fit
+	icon.Active = false
+	icon.Interactable = false
+	icon.ZIndex = 6
+	icon.Parent = root
+	reticleIcon = icon
 
 	-- Manual Alt Free-Cursor indicator pill (positioned below TopbarInset safely)
 	local pill = Instance.new("Frame")
 	pill.Name = "FreeCursorPill"
 	pill.AnchorPoint = Vector2.new(0.5, 0)
 	pill.Position = UDim2.new(0.5, 0, 0, 68)
-	pill.Size = UDim2.fromOffset(0, 28)
+	pill.Size = UDim2.fromOffset(0, 30)
 	pill.AutomaticSize = Enum.AutomaticSize.X
 	pill.Active = false
 	pill.Interactable = false
@@ -367,16 +348,17 @@ local function buildCrosshairGui()
 	pill.ZIndex = 10
 	pill.Parent = sg
 	UiTheme.ApplyPanel(pill, {
-		accent = UiTheme.Palette.Teal,
-		bg = UiTheme.Palette.BgDeep,
-		transparency = 0.14,
-		withScratches = true,
+		accentTop = true,
+		cornerRadius = 6,
+		strokeColor = UiTheme.Palette.Stroke,
+		strokeThickness = 1,
+		transparency = 0.08,
 	})
 	freeCursorPill = pill
 
 	local pPad = Instance.new("UIPadding")
-	pPad.PaddingLeft = UDim.new(0, 12)
-	pPad.PaddingRight = UDim.new(0, 12)
+	pPad.PaddingLeft = UDim.new(0, 14)
+	pPad.PaddingRight = UDim.new(0, 14)
 	pPad.Parent = pill
 
 	local pLbl = Instance.new("TextLabel")
@@ -384,10 +366,8 @@ local function buildCrosshairGui()
 	pLbl.Size = UDim2.new(0, 0, 1, 0)
 	pLbl.AutomaticSize = Enum.AutomaticSize.X
 	pLbl.BackgroundTransparency = 1
-	pLbl.Font = Enum.Font.Oswald
-	pLbl.Text = "CURSOR FREE  |  RELEASE [L-ALT] TO RELOCK"
-	pLbl.TextColor3 = UiTheme.Palette.TealBright
-	pLbl.TextSize = 15
+	pLbl.Text = string.format("CURSOR FREE  //  RELEASE [%s] TO RELOCK", UiTheme.GetKeyLabel(Enum.KeyCode.LeftAlt))
+	UiTheme.ApplyMono(pLbl, 13, UiTheme.Palette.Teal)
 	pLbl.Active = false
 	pLbl.Interactable = false
 	pLbl.ZIndex = 11
@@ -482,6 +462,11 @@ function CursorController.Init()
 		end
 		applyCursorAndCameraState()
 	end)
+
+	-- React to PreferredInput changes dynamically (e.g. Touch <-> KeyboardAndMouse / Gamepad)
+	UiTheme.OnPreferredInputChanged(function()
+		applyCursorAndCameraState()
+	end, false)
 
 	applyCursorAndCameraState()
 end

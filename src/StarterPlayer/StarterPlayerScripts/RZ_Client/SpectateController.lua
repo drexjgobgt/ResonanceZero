@@ -6,6 +6,7 @@
 --   * Server keeps the spectated area streamed in (MenuAction "SpectateTarget").
 -- The server owns every rule (eligibility, once-per-match, prompt gating); this module only presents it.
 
+local GuiService = game:GetService("GuiService")
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -41,6 +42,9 @@ local spectateBtn: TextButton? = nil
 local specBar: Frame? = nil
 local specKicker: TextLabel? = nil
 local specName: TextLabel? = nil
+local specEyeBadge: Frame? = nil
+local noTeammatesBanner: Frame? = nil
+local viewfinderFrame: Frame? = nil
 local miniReviveBtn: TextButton? = nil
 local hauntBtn: TextButton? = nil
 
@@ -122,16 +126,14 @@ end
 
 -- ===================== UI construction =====================
 
-local function mkLabel(parent: Instance, name: string, text: string, font: Enum.Font, size: number, color: Color3, order: number, height: number?): TextLabel
+local function mkLabel(parent: Instance, name: string, text: string, fontFace: Font, size: number, color: Color3, order: number, height: number?): TextLabel
 	local l = Instance.new("TextLabel")
 	l.Name = name
 	l.BackgroundTransparency = 1
 	l.Size = UDim2.new(1, 0, 0, height or (size + 6))
-	l.Font = font
+	l.FontFace = fontFace
 	l.TextSize = size
 	l.TextColor3 = color
-	l.TextStrokeColor3 = Color3.new(0, 0, 0)
-	l.TextStrokeTransparency = 0.65
 	l.Text = text
 	l.TextWrapped = true
 	l.LayoutOrder = order
@@ -139,27 +141,25 @@ local function mkLabel(parent: Instance, name: string, text: string, font: Enum.
 	return l
 end
 
-local function mkButton(parent: Instance, name: string, text: string, accent: Color3, size: UDim2, order: number, opts: UiTheme.ButtonOpts?): TextButton
+local function mkButton(parent: Instance, name: string, text: string, accent: Color3?, size: UDim2, order: number, opts: UiTheme.ButtonOpts?): TextButton
 	local b = Instance.new("TextButton")
 	b.Name = name
 	b.Size = size
 	b.Text = text
-	b.TextSize = 17
-	b.Font = UiTheme.Fonts.Header
+	b.TextSize = 15
+	b.FontFace = UiTheme.FontFaces.Button
 	b.LayoutOrder = order
 	b.Parent = parent
 	local btnOpts: UiTheme.ButtonOpts = {
-		font = UiTheme.Fonts.Header,
-		fillMix = if opts and opts.fillMix ~= nil then opts.fillMix else 0.16,
-		textColor = if opts and opts.textColor then opts.textColor else P.Bone,
-		strokeThickness = if opts and opts.strokeThickness ~= nil then opts.strokeThickness else 1.6,
-		withGrunge = if opts and opts.withGrunge ~= nil then opts.withGrunge else true,
-		withScratches = if opts and opts.withScratches ~= nil then opts.withScratches else false,
+		variant = if opts then opts.variant else nil,
+		fontFace = UiTheme.FontFaces.Button,
+		fillMix = if opts and opts.fillMix ~= nil then opts.fillMix else 0.18,
+		textColor = if opts then opts.textColor else nil,
+		strokeThickness = if opts and opts.strokeThickness ~= nil then opts.strokeThickness else 1,
+		strokeColor = if opts then opts.strokeColor else nil,
+		cornerRadius = if opts and opts.cornerRadius ~= nil then opts.cornerRadius else 6,
 	}
 	UiTheme.ApplyButton(b, accent, btnOpts)
-	local c = Instance.new("UICorner")
-	c.CornerRadius = UDim.new(0, 4)
-	c.Parent = b
 	return b
 end
 
@@ -203,11 +203,12 @@ local function setButtonEnabled(b: TextButton?, enabled: boolean)
 	if not b then return end
 	b.Active = enabled
 	b.AutoButtonColor = false
-	b.TextTransparency = if enabled then 0 else 0.5
-	b.BackgroundTransparency = if enabled then 0.06 else 0.4
+	b.TextTransparency = if enabled then 0 else 0.55
+	local baseTrans = tonumber(b:GetAttribute("RZ_BaseTrans")) or 0
+	b.BackgroundTransparency = if enabled then baseTrans else 0.45
 	local stroke = b:FindFirstChild("RZ_ThemeStroke")
 	if stroke and stroke:IsA("UIStroke") then
-		stroke.Transparency = if enabled then 0.15 else 0.65
+		stroke.Transparency = if enabled then 0.2 else 0.65
 	end
 end
 
@@ -246,34 +247,21 @@ local function buildGui()
 	panel.ZIndex = 2
 	panel.Parent = sg
 	UiTheme.ApplyPanel(panel, {
-		accent = P.CrimsonBright,
-		bg = P.BgPanel,
-		transparency = 0.06,
-		withGrunge = true,
-		withScratches = true,
-		withScanlines = true,
-		strokeThickness = 1.6,
-		strokeTransparency = 0.22,
+		accentTop = P.Crimson,
+		cornerRadius = 10,
+		strokeColor = P.Crimson,
+		strokeThickness = 1.2,
+		strokeTransparency = 0.35,
+		transparency = 0.05,
 	})
-	local pc = Instance.new("UICorner")
-	pc.CornerRadius = UDim.new(0, 4)
-	pc.Parent = panel
 	local pcon = Instance.new("UISizeConstraint")
-	pcon.MinSize = Vector2.new(420, 180)
+	pcon.MinSize = Vector2.new(400, 180)
 	pcon.MaxSize = Vector2.new(480, 520)
 	pcon.Parent = panel
-	local pTopBar = Instance.new("Frame")
-	pTopBar.Name = "TopAccent"
-	pTopBar.Position = UDim2.fromOffset(0, 0)
-	pTopBar.Size = UDim2.new(1, 0, 0, 3)
-	pTopBar.BackgroundColor3 = P.CrimsonBright
-	pTopBar.BorderSizePixel = 0
-	pTopBar.ZIndex = 4
-	pTopBar.Parent = panel
 	downPanel = panel
 
-	-- Inner Content keeps UIListLayout/UIPadding isolated from ApplyPanel's full-bleed texture layers
-	local panelContent = mkContentHost(panel, 3, 22, 20, 24, 24, 12)
+	-- Inner Content keeps UIListLayout/UIPadding isolated from ApplyPanel's decorative layers
+	local panelContent = mkContentHost(panel, 3, 24, 20, 24, 24, 12)
 
 	-- Header block (78px)
 	local header = Instance.new("Frame")
@@ -283,14 +271,13 @@ local function buildGui()
 	header.LayoutOrder = 1
 	header.Parent = panelContent
 
-	local kicker = mkLabel(header, "Kicker", "0.0 Hz // SIGNAL TERMINATED", UiTheme.Fonts.Header, 13, P.CrimsonBright, 1, 16)
+	local kicker = mkLabel(header, "Kicker", "0.0 Hz // SIGNAL TERMINATED", UiTheme.FontFaces.Mono, 13, P.Crimson, 1, 16)
 	kicker.Position = UDim2.fromOffset(0, 0)
-	kicker.TextTransparency = 0.12
 
-	local titleLbl = mkLabel(header, "Title", "SIGNAL LOST", UiTheme.Fonts.Title, 34, P.CrimsonBright, 2, 38)
+	local titleLbl = mkLabel(header, "Title", "SIGNAL LOST", UiTheme.FontFaces.Title, 34, P.Bone, 2, 38)
 	titleLbl.Position = UDim2.fromOffset(0, 18)
 
-	local subLbl = mkLabel(header, "Sub", "You are out of lives.", UiTheme.Fonts.Body, 15, P.BoneMuted, 3, 20)
+	local subLbl = mkLabel(header, "Sub", "You are out of lives.", UiTheme.FontFaces.Body, 15, P.Muted, 3, 20)
 	subLbl.Position = UDim2.fromOffset(0, 58)
 
 	-- Thin crimson divider
@@ -298,7 +285,7 @@ local function buildGui()
 	divider.Name = "Divider"
 	divider.Size = UDim2.new(1, 0, 0, 1)
 	divider.BackgroundColor3 = P.Crimson
-	divider.BackgroundTransparency = 0.45
+	divider.BackgroundTransparency = 0.55
 	divider.BorderSizePixel = 0
 	divider.LayoutOrder = 2
 	divider.Parent = panelContent
@@ -312,39 +299,41 @@ local function buildGui()
 	card.ZIndex = 4
 	card.Parent = panelContent
 	UiTheme.ApplyPanel(card, {
-		accent = P.AmberBright,
-		bg = UiTheme.DarkTint(P.Amber, 0.16),
+		bg = UiTheme.DarkTint(P.Amber, 0.14),
+		cornerRadius = 8,
+		strokeColor = P.Amber,
+		strokeThickness = 1,
+		strokeTransparency = 0.35,
 		transparency = 0.08,
-		withGrunge = false,
-		withScratches = true,
-		strokeThickness = 1.4,
-		strokeTransparency = 0.28,
 	})
-	local cc = Instance.new("UICorner")
-	cc.CornerRadius = UDim.new(0, 4)
-	cc.Parent = card
 	local ccon = Instance.new("UISizeConstraint")
 	ccon.MinSize = Vector2.new(0, 150)
 	ccon.MaxSize = Vector2.new(500, 240)
 	ccon.Parent = card
 	local cardAccent = Instance.new("Frame")
 	cardAccent.Name = "CardAccent"
-	cardAccent.Position = UDim2.fromOffset(0, 0)
-	cardAccent.Size = UDim2.new(0, 3, 1, 0)
-	cardAccent.BackgroundColor3 = P.AmberBright
+	cardAccent.AnchorPoint = Vector2.new(0, 0.5)
+	cardAccent.Position = UDim2.new(0, 5, 0.5, 0)
+	cardAccent.Size = UDim2.new(0, 3, 1, -14)
+	cardAccent.BackgroundColor3 = P.Amber
 	cardAccent.BorderSizePixel = 0
 	cardAccent.ZIndex = 6
 	cardAccent.Parent = card
+	local cardAccentCorner = Instance.new("UICorner")
+	cardAccentCorner.CornerRadius = UDim.new(0, 2)
+	cardAccentCorner.Parent = cardAccent
 	reviveCard = card
 
-	local cardContent = mkContentHost(card, 5, 14, 14, 18, 16, 8)
-	mkLabel(cardContent, "Head", "SECOND WIND", UiTheme.Fonts.Header, 22, P.AmberBright, 1, 26)
-	mkLabel(cardContent, "Desc", "Get back in with 1 life. Once per match.", UiTheme.Fonts.Body, 15, P.Bone, 2, 20)
-	local revBtn = mkButton(cardContent, "Btn_Revive", "REVIVE", P.AmberBright, UDim2.new(1, 0, 0, 48), 3, {
-		fillMix = 0.22,
-		strokeThickness = 1.8,
+	local cardContent = mkContentHost(card, 5, 14, 14, 20, 16, 8)
+	mkLabel(cardContent, "Head", "SECOND WIND", UiTheme.FontFaces.HeaderHeavy, 20, P.Amber, 1, 24)
+	mkLabel(cardContent, "Desc", "Get back in with 1 life. Once per match.", UiTheme.FontFaces.Body, 14, P.Bone, 2, 18)
+	local revBtn = mkButton(cardContent, "Btn_Revive", "REVIVE", P.Amber, UDim2.new(1, 0, 0, 48), 3, {
+		fillMix = 0.30,
+		strokeColor = P.Amber,
+		strokeThickness = 1.2,
+		textColor = P.Bone,
 	})
-	revBtn.TextSize = 18
+	revBtn.TextSize = 16
 	reviveBtn = revBtn
 
 	local timerWrap = Instance.new("Frame")
@@ -357,47 +346,46 @@ local function buildGui()
 	local bar = Instance.new("Frame")
 	bar.Name = "TimerBar"
 	bar.Position = UDim2.fromOffset(0, 2)
-	bar.Size = UDim2.new(1, 0, 0, 6)
-	bar.BackgroundColor3 = P.BgDeep
+	bar.Size = UDim2.new(1, 0, 0, 8)
+	bar.BackgroundColor3 = P.Bg
 	bar.BorderSizePixel = 0
+	bar.ClipsDescendants = true
 	bar.Parent = timerWrap
 	local barCorner = Instance.new("UICorner")
-	barCorner.CornerRadius = UDim.new(0, 2)
+	barCorner.CornerRadius = UDim.new(0, 4)
 	barCorner.Parent = bar
 	local barStroke = Instance.new("UIStroke")
 	barStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	barStroke.Color = P.BorderMuted
+	barStroke.Color = P.Stroke
 	barStroke.Thickness = 1
-	barStroke.Transparency = 0.35
 	barStroke.Parent = bar
 	local fill = Instance.new("Frame")
 	fill.Name = "Fill"
 	fill.Size = UDim2.fromScale(1, 1)
-	fill.BackgroundColor3 = P.AmberBright
+	fill.BackgroundColor3 = P.Amber
 	fill.BorderSizePixel = 0
 	fill.Parent = bar
 	local fillCorner = Instance.new("UICorner")
-	fillCorner.CornerRadius = UDim.new(0, 2)
+	fillCorner.CornerRadius = UDim.new(0, 4)
 	fillCorner.Parent = fill
 	reviveBarFill = fill
 
-	local tLbl = mkLabel(timerWrap, "Timer", "", UiTheme.Fonts.Body, 13, P.BoneMuted, 2, 16)
-	tLbl.Position = UDim2.fromOffset(0, 12)
+	local tLbl = mkLabel(timerWrap, "Timer", "", UiTheme.FontFaces.Mono, 12, P.Muted, 2, 16)
+	tLbl.Position = UDim2.fromOffset(0, 13)
 	reviveTimer = tLbl
 
 	-- Status readout shown when ReviveCard is hidden (expired / already used)
-	local noteLbl = mkLabel(panelContent, "Note", "", UiTheme.Fonts.Body, 14, P.BoneMuted, 4, 34)
-	noteLbl.BackgroundColor3 = P.BgDeep
-	noteLbl.BackgroundTransparency = 0.28
+	local noteLbl = mkLabel(panelContent, "Note", "", UiTheme.FontFaces.Body, 14, P.Muted, 4, 34)
+	noteLbl.BackgroundColor3 = P.Bg
+	noteLbl.BackgroundTransparency = 0.2
 	noteLbl.Visible = false
 	local noteCorner = Instance.new("UICorner")
-	noteCorner.CornerRadius = UDim.new(0, 4)
+	noteCorner.CornerRadius = UDim.new(0, 6)
 	noteCorner.Parent = noteLbl
 	local noteStroke = Instance.new("UIStroke")
 	noteStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	noteStroke.Color = P.BorderMuted
+	noteStroke.Color = P.Stroke
 	noteStroke.Thickness = 1
-	noteStroke.Transparency = 0.35
 	noteStroke.Parent = noteLbl
 	reviveNote = noteLbl
 
@@ -414,91 +402,241 @@ local function buildGui()
 	rlist.SortOrder = Enum.SortOrder.LayoutOrder
 	rlist.Padding = UDim.new(0, 10)
 	rlist.Parent = row
-	spectateBtn = mkButton(row, "Btn_Spectate", "SPECTATE", P.TealBright, UDim2.new(0.5, -5, 1, 0), 1)
-	local exitBtn = mkButton(row, "Btn_Exit", "EXIT TO LOBBY", P.CrimsonBright, UDim2.new(0.5, -5, 1, 0), 2)
+	spectateBtn = mkButton(row, "Btn_Spectate", "SPECTATE", nil, UDim2.new(0.5, -5, 1, 0), 1, { variant = "primary" })
+	local exitBtn = mkButton(row, "Btn_Exit", "EXIT TO LOBBY", nil, UDim2.new(0.5, -5, 1, 0), 2, { variant = "danger" })
 
-	-- ===== Spectator bar (492 x 129 bottom-center at 1280x720; clears HUD corners & subtitles) =====
+	-- ===== Viewfinder Corner Brackets (visible during Spectate mode, per Spectate render) =====
+	local vf = Instance.new("Frame")
+	vf.Name = "Viewfinder"
+	vf.Size = UDim2.fromScale(1, 1)
+	vf.BackgroundTransparency = 1
+	vf.Active = false
+	vf.Interactable = false
+	vf.Visible = false
+	vf.ZIndex = 1
+	vf.Parent = sg
+	viewfinderFrame = vf
+
+	local function makeBracket(name: string, anchor: Vector2, pos: UDim2, hAnchor: Vector2, hPos: UDim2, vAnchor: Vector2, vPos: UDim2)
+		local corner = Instance.new("Frame")
+		corner.Name = name
+		corner.AnchorPoint = anchor
+		corner.Position = pos
+		corner.Size = UDim2.fromOffset(22, 22)
+		corner.BackgroundTransparency = 1
+		corner.Active = false
+		corner.Interactable = false
+		corner.Parent = vf
+
+		local h = Instance.new("Frame")
+		h.AnchorPoint = hAnchor
+		h.Position = hPos
+		h.Size = UDim2.fromOffset(22, 2)
+		h.BackgroundColor3 = P.Stroke
+		h.BackgroundTransparency = 0.25
+		h.BorderSizePixel = 0
+		h.Parent = corner
+
+		local v = Instance.new("Frame")
+		v.AnchorPoint = vAnchor
+		v.Position = vPos
+		v.Size = UDim2.fromOffset(2, 22)
+		v.BackgroundColor3 = P.Stroke
+		v.BackgroundTransparency = 0.25
+		v.BorderSizePixel = 0
+		v.Parent = corner
+	end
+
+	makeBracket("TopLeft", Vector2.new(0, 0), UDim2.new(0, 22, 0, 56), Vector2.new(0, 0), UDim2.fromScale(0, 0), Vector2.new(0, 0), UDim2.fromScale(0, 0))
+	makeBracket("TopRight", Vector2.new(1, 0), UDim2.new(1, -22, 0, 56), Vector2.new(1, 0), UDim2.fromScale(1, 0), Vector2.new(1, 0), UDim2.fromScale(1, 0))
+	makeBracket("BottomLeft", Vector2.new(0, 1), UDim2.new(0, 22, 1, -22), Vector2.new(0, 1), UDim2.fromScale(0, 1), Vector2.new(0, 1), UDim2.fromScale(0, 1))
+	makeBracket("BottomRight", Vector2.new(1, 1), UDim2.new(1, -22, 1, -22), Vector2.new(1, 1), UDim2.fromScale(1, 1), Vector2.new(1, 1), UDim2.fromScale(1, 1))
+
+	-- ===== Top-center crimson alert banner: "NO ALIVE TEAMMATES REMAINING" =====
+	local alert = Instance.new("Frame")
+	alert.Name = "NoTeammatesBanner"
+	alert.AnchorPoint = Vector2.new(0.5, 0)
+	alert.Position = UDim2.new(0.5, 0, 0, 58)
+	alert.Size = UDim2.fromOffset(480, 44)
+	alert.BackgroundColor3 = Color3.fromRGB(38, 13, 18)
+	alert.BackgroundTransparency = 0.08
+	alert.BorderSizePixel = 0
+	alert.Active = false
+	alert.Interactable = false
+	alert.Visible = false
+	alert.ZIndex = 3
+	alert.Parent = sg
+	noTeammatesBanner = alert
+
+	local alertCorner = Instance.new("UICorner")
+	alertCorner.CornerRadius = UDim.new(0, 6)
+	alertCorner.Parent = alert
+
+	local alertStroke = Instance.new("UIStroke")
+	alertStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	alertStroke.Color = P.Crimson
+	alertStroke.Thickness = 1.5
+	alertStroke.Parent = alert
+
+	local alertGrad = Instance.new("UIGradient")
+	alertGrad.Rotation = 0
+	alertGrad.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(28, 12, 16)),
+		ColorSequenceKeypoint.new(0.5, Color3.fromRGB(58, 18, 24)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(28, 12, 16)),
+	})
+	alertGrad.Parent = alert
+
+	local alertCon = Instance.new("UISizeConstraint")
+	alertCon.MinSize = Vector2.new(280, 38)
+	alertCon.MaxSize = Vector2.new(520, 48)
+	alertCon.Parent = alert
+
+	local alertLbl = Instance.new("TextLabel")
+	alertLbl.Name = "Label"
+	alertLbl.Size = UDim2.fromScale(1, 1)
+	alertLbl.BackgroundTransparency = 1
+	alertLbl.Text = "NO ALIVE TEAMMATES REMAINING"
+	alertLbl.FontFace = UiTheme.FontFaces.HeaderHeavy
+	alertLbl.TextSize = 15
+	alertLbl.TextColor3 = P.Bone
+	alertLbl.TextXAlignment = Enum.TextXAlignment.Center
+	alertLbl.TextYAlignment = Enum.TextYAlignment.Center
+	alertLbl.ZIndex = 4
+	alertLbl.Parent = alert
+
+	local alertTxtCon = Instance.new("UITextSizeConstraint")
+	alertTxtCon.MinTextSize = 12
+	alertTxtCon.MaxTextSize = 16
+	alertTxtCon.Parent = alertLbl
+
+	local function syncTopSafeOffset()
+		local topInset = GuiService.TopbarInset
+		local topY = math.max(52, math.ceil(topInset.Max.Y)) + 10
+		alert.Position = UDim2.new(0.5, 0, 0, topY)
+		local tl = vf:FindFirstChild("TopLeft") :: Frame?
+		local tr = vf:FindFirstChild("TopRight") :: Frame?
+		if tl then tl.Position = UDim2.new(0, 22, 0, topY) end
+		if tr then tr.Position = UDim2.new(1, -22, 0, topY) end
+	end
+	syncTopSafeOffset()
+	GuiService:GetPropertyChangedSignal("TopbarInset"):Connect(syncTopSafeOffset)
+
+	-- ===== Spectator bar (bottom-center; Refined RZ panel matching Spectate render) =====
 	local sb = Instance.new("Frame")
 	sb.Name = "SpectateBar"
 	sb.AnchorPoint = Vector2.new(0.5, 1)
-	sb.Position = UDim2.new(0.5, 0, 1, -18)
+	sb.Position = UDim2.new(0.5, 0, 1, -22)
 	sb.Size = UDim2.fromOffset(492, 0)
 	sb.AutomaticSize = Enum.AutomaticSize.Y
 	sb.ZIndex = 2
 	sb.Parent = sg
 	UiTheme.ApplyPanel(sb, {
-		accent = P.TealBright,
-		bg = P.BgPanel,
-		transparency = 0.12,
-		withGrunge = true,
-		withScratches = true,
-		withScanlines = true,
-		strokeThickness = 1.4,
-		strokeTransparency = 0.25,
+		accentTop = true,
+		cornerRadius = 10,
+		strokeColor = P.Stroke,
+		strokeThickness = 1,
+		transparency = 0.06,
 	})
-	local sbc = Instance.new("UICorner")
-	sbc.CornerRadius = UDim.new(0, 4)
-	sbc.Parent = sb
 	local sbcon = Instance.new("UISizeConstraint")
-	sbcon.MinSize = Vector2.new(440, 110)
-	sbcon.MaxSize = Vector2.new(520, 160)
+	sbcon.MinSize = Vector2.new(410, 112)
+	sbcon.MaxSize = Vector2.new(520, 168)
 	sbcon.Parent = sb
-	local sbTopBar = Instance.new("Frame")
-	sbTopBar.Name = "TopAccent"
-	sbTopBar.Position = UDim2.fromOffset(0, 0)
-	sbTopBar.Size = UDim2.new(1, 0, 0, 2)
-	sbTopBar.BackgroundColor3 = P.TealBright
-	sbTopBar.BorderSizePixel = 0
-	sbTopBar.ZIndex = 4
-	sbTopBar.Parent = sb
 	specBar = sb
 
-	local sbContent = mkContentHost(sb, 3, 10, 10, 12, 12, 8)
+	local sbContent = mkContentHost(sb, 3, 14, 12, 14, 14, 10)
 
 	local top = Instance.new("Frame")
 	top.Name = "TargetRow"
 	top.BackgroundTransparency = 1
-	top.Size = UDim2.new(1, 0, 0, 48)
+	top.Size = UDim2.new(1, 0, 0, 52)
 	top.LayoutOrder = 1
 	top.Parent = sbContent
-	local prevBtn = mkButton(top, "Btn_Prev", "<", P.TealBright, UDim2.fromOffset(46, 46), 1)
+
+	local prevBtn = mkButton(top, "Btn_Prev", "\u{25C0}", nil, UDim2.fromOffset(46, 46), 1, { variant = "secondary" })
 	prevBtn.AnchorPoint = Vector2.new(0, 0.5)
 	prevBtn.Position = UDim2.fromScale(0, 0.5)
-	prevBtn.TextSize = 22
-	local nextBtn = mkButton(top, "Btn_Next", ">", P.TealBright, UDim2.fromOffset(46, 46), 3)
+	prevBtn.TextSize = 15
+
+	local nextBtn = mkButton(top, "Btn_Next", "\u{25B6}", nil, UDim2.fromOffset(46, 46), 3, { variant = "secondary" })
 	nextBtn.AnchorPoint = Vector2.new(1, 0.5)
 	nextBtn.Position = UDim2.fromScale(1, 0.5)
-	nextBtn.TextSize = 22
+	nextBtn.TextSize = 15
+
+	-- Recessed center target card with eye icon + "SPECTATING" + player name
 	local mid = Instance.new("Frame")
 	mid.Name = "Mid"
-	mid.BackgroundTransparency = 1
+	mid.BackgroundColor3 = P.Bg
+	mid.BackgroundTransparency = 0.14
+	mid.BorderSizePixel = 0
 	mid.AnchorPoint = Vector2.new(0.5, 0.5)
 	mid.Position = UDim2.fromScale(0.5, 0.5)
-	mid.Size = UDim2.new(1, -108, 1, 0)
+	mid.Size = UDim2.new(1, -112, 0, 50)
 	mid.Parent = top
+	local midCorner = Instance.new("UICorner")
+	midCorner.CornerRadius = UDim.new(0, 6)
+	midCorner.Parent = mid
+	local midStroke = Instance.new("UIStroke")
+	midStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	midStroke.Color = P.Stroke
+	midStroke.Thickness = 1
+	midStroke.Parent = mid
+
+	local eyeBadge = Instance.new("Frame")
+	eyeBadge.Name = "EyeBadge"
+	eyeBadge.AnchorPoint = Vector2.new(0, 0.5)
+	eyeBadge.Position = UDim2.new(0, 7, 0.5, 0)
+	eyeBadge.Size = UDim2.fromOffset(36, 36)
+	eyeBadge.BackgroundColor3 = Color3.fromRGB(18, 44, 52)
+	eyeBadge.BorderSizePixel = 0
+	eyeBadge.Parent = mid
+	local eyeCorner = Instance.new("UICorner")
+	eyeCorner.CornerRadius = UDim.new(0, 5)
+	eyeCorner.Parent = eyeBadge
+	local eyeStroke = Instance.new("UIStroke")
+	eyeStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	eyeStroke.Color = P.Teal
+	eyeStroke.Thickness = 1
+	eyeStroke.Transparency = 0.25
+	eyeStroke.Parent = eyeBadge
+	specEyeBadge = eyeBadge
+
+	local eyeIcon = Instance.new("ImageLabel")
+	eyeIcon.Name = "EyeIcon"
+	eyeIcon.AnchorPoint = Vector2.new(0.5, 0.5)
+	eyeIcon.Position = UDim2.fromScale(0.5, 0.5)
+	eyeIcon.Size = UDim2.fromOffset(24, 24)
+	eyeIcon.BackgroundTransparency = 1
+	eyeIcon.Image = UiTheme.Icons.spectate
+	eyeIcon.ScaleType = Enum.ScaleType.Fit
+	eyeIcon.Active = false
+	eyeIcon.Interactable = false
+	eyeIcon.Parent = eyeBadge
+
 	local kick = Instance.new("TextLabel")
 	kick.Name = "Kicker"
 	kick.BackgroundTransparency = 1
-	kick.Position = UDim2.fromOffset(0, 1)
-	kick.Size = UDim2.new(1, 0, 0, 16)
-	kick.Font = UiTheme.Fonts.Header
-	kick.TextSize = 13
-	kick.TextColor3 = P.TealBright
-	kick.TextStrokeColor3 = Color3.new(0, 0, 0)
-	kick.TextStrokeTransparency = 0.65
+	kick.Position = UDim2.fromOffset(52, 6)
+	kick.Size = UDim2.new(1, -60, 0, 15)
+	kick.FontFace = UiTheme.FontFaces.HeaderHeavy
+	kick.TextSize = 11
+	kick.TextColor3 = P.Teal
+	kick.TextXAlignment = Enum.TextXAlignment.Left
+	kick.TextYAlignment = Enum.TextYAlignment.Center
 	kick.Text = "SPECTATING"
 	kick.Parent = mid
 	specKicker = kick
+
 	local nm = Instance.new("TextLabel")
 	nm.Name = "TargetName"
 	nm.BackgroundTransparency = 1
-	nm.Position = UDim2.fromOffset(0, 18)
-	nm.Size = UDim2.new(1, 0, 0, 28)
-	nm.Font = UiTheme.Fonts.Title
-	nm.TextSize = 22
+	nm.Position = UDim2.fromOffset(52, 22)
+	nm.Size = UDim2.new(1, -60, 0, 22)
+	nm.FontFace = UiTheme.FontFaces.Mono
+	nm.TextSize = 17
 	nm.TextColor3 = P.Bone
-	nm.TextStrokeColor3 = Color3.new(0, 0, 0)
-	nm.TextStrokeTransparency = 0.65
+	nm.TextXAlignment = Enum.TextXAlignment.Left
+	nm.TextYAlignment = Enum.TextYAlignment.Center
 	nm.TextTruncate = Enum.TextTruncate.AtEnd
 	nm.Text = ""
 	nm.Parent = mid
@@ -507,13 +645,13 @@ local function buildGui()
 	local sbDiv = Instance.new("Frame")
 	sbDiv.Name = "Divider"
 	sbDiv.Size = UDim2.new(1, 0, 0, 1)
-	sbDiv.BackgroundColor3 = P.BorderMuted
+	sbDiv.BackgroundColor3 = P.Stroke
 	sbDiv.BackgroundTransparency = 0.45
 	sbDiv.BorderSizePixel = 0
 	sbDiv.LayoutOrder = 2
 	sbDiv.Parent = sbContent
 
-	-- Action row: 152 + 8 + 136 + 8 + 164 = 468px exact inner width; all buttons 44px tall
+	-- Action row: all buttons 44px tall
 	local bottom = Instance.new("Frame")
 	bottom.Name = "ActionRow"
 	bottom.BackgroundTransparency = 1
@@ -526,11 +664,11 @@ local function buildGui()
 	blist.SortOrder = Enum.SortOrder.LayoutOrder
 	blist.Padding = UDim.new(0, 8)
 	blist.Parent = bottom
-	miniReviveBtn = mkButton(bottom, "Btn_MiniRevive", "REVIVE", P.AmberBright, UDim2.new(0, 152, 1, 0), 1, { fillMix = 0.20 })
-	hauntBtn = mkButton(bottom, "Btn_Haunt", "HAUNT", P.Violet, UDim2.new(0, 136, 1, 0), 2, { fillMix = 0.24 })
-	local specExit = mkButton(bottom, "Btn_SpecExit", "EXIT TO LOBBY", P.CrimsonBright, UDim2.new(0, 164, 1, 0), 3, { fillMix = 0.18 })
+	miniReviveBtn = mkButton(bottom, "Btn_MiniRevive", "REVIVE", P.Amber, UDim2.new(0, 148, 1, 0), 1, { fillMix = 0.28, strokeColor = P.Amber })
+	hauntBtn = mkButton(bottom, "Btn_Haunt", "HAUNT", P.Violet, UDim2.new(0, 134, 1, 0), 2, { fillMix = 0.24, strokeColor = P.Violet })
+	local specExit = mkButton(bottom, "Btn_SpecExit", "EXIT TO LOBBY", nil, UDim2.new(0, 162, 1, 0), 3, { variant = "danger" })
 	for _, b in ipairs({ miniReviveBtn :: TextButton, hauntBtn :: TextButton, specExit }) do
-		b.TextSize = 15
+		b.TextSize = 14
 	end
 
 	sg.Parent = pg
@@ -660,6 +798,10 @@ local function applyVisibility()
 	if dim then dim.Visible = (mode == "Choice") end
 	if downPanel then downPanel.Visible = (mode == "Choice") end
 	if specBar then specBar.Visible = (mode == "Spectate") end
+	if viewfinderFrame then viewfinderFrame.Visible = (mode == "Spectate") end
+	if noTeammatesBanner and mode ~= "Spectate" then
+		noTeammatesBanner.Visible = false
+	end
 end
 
 function SpectateController.EnterSpectate()
@@ -780,8 +922,28 @@ local function refresh()
 			end
 		end
 		local idx = if currentTarget then table.find(alive, currentTarget) else nil
+		local noneLeft = (#alive == 0)
+		if noTeammatesBanner then
+			noTeammatesBanner.Visible = noneLeft
+		end
+		if specEyeBadge then
+			local st = specEyeBadge:FindFirstChildOfClass("UIStroke")
+			if noneLeft then
+				specEyeBadge.BackgroundColor3 = Color3.fromRGB(48, 16, 22)
+				if st then st.Color = P.Crimson end
+			else
+				specEyeBadge.BackgroundColor3 = Color3.fromRGB(18, 44, 52)
+				if st then st.Color = P.Teal end
+			end
+		end
 		if specKicker then
-			specKicker.Text = if idx then string.format("SPECTATING  %d / %d", idx, #alive) else "NO SQUADMATES LEFT"
+			if idx then
+				specKicker.Text = if #alive > 1 then string.format("SPECTATING  %d / %d", idx, #alive) else "SPECTATING"
+				specKicker.TextColor3 = P.Teal
+			else
+				specKicker.Text = "NO SQUADMATES LEFT"
+				specKicker.TextColor3 = P.Crimson
+			end
 		end
 		if specName then
 			specName.Text = if currentTarget then (currentTarget :: Player).DisplayName else "Signal lost"

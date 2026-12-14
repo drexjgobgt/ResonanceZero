@@ -34,6 +34,8 @@ local bottomBar: Frame? = nil
 local skipPill: Frame? = nil
 local skipFill: Frame? = nil
 local skipLabel: TextLabel? = nil
+local skipInputHost: Frame? = nil
+local touchSkipHeld = false
 local cutsceneVignette: ImageLabel? = nil
 local tempPropsFolder: Folder? = nil
 
@@ -56,6 +58,90 @@ local function cleanupTempProps()
 	tempPropsFolder = nil
 end
 
+local function refreshSkipInputMode(mode: UiTheme.InputMode)
+	if not (skipPill and skipInputHost and skipLabel) then return end
+	for _, c in ipairs(skipInputHost:GetChildren()) do
+		if c:IsA("GuiObject") then c:Destroy() end
+	end
+
+	if mode == "Touch" then
+		skipPill.Size = UDim2.fromOffset(216, 46)
+		skipInputHost.Size = UDim2.fromOffset(30, 30)
+		local badge = Instance.new("Frame")
+		badge.Name = "TouchDot"
+		badge.AnchorPoint = Vector2.new(0.5, 0.5)
+		badge.Position = UDim2.fromScale(0.5, 0.5)
+		badge.Size = UDim2.fromOffset(26, 26)
+		badge.BackgroundColor3 = UiTheme.Palette.DeepTeal
+		badge.BorderSizePixel = 0
+		badge.ZIndex = 10
+		badge.Parent = skipInputHost
+		local c = Instance.new("UICorner")
+		c.CornerRadius = UDim.new(1, 0)
+		c.Parent = badge
+		local st = Instance.new("UIStroke")
+		st.Color = UiTheme.Palette.Teal
+		st.Thickness = 1.5
+		st.Parent = badge
+		local ic = Instance.new("TextLabel")
+		ic.Size = UDim2.fromScale(1, 1)
+		ic.BackgroundTransparency = 1
+		ic.Text = ">>"
+		ic.ZIndex = 11
+		UiTheme.ApplyMono(ic, 11, UiTheme.Palette.Teal)
+		ic.Parent = badge
+	elseif mode == "Gamepad" then
+		skipPill.Size = UDim2.fromOffset(224, 42)
+		skipInputHost.Size = UDim2.fromOffset(32, 26)
+		local ok, imgId = pcall(function()
+			return UserInputService:GetImageForKeyCode(Enum.KeyCode.ButtonA)
+		end)
+		if ok and type(imgId) == "string" and #imgId > 0 then
+			local img = Instance.new("ImageLabel")
+			img.Name = "GamepadGlyph"
+			img.AnchorPoint = Vector2.new(0.5, 0.5)
+			img.Position = UDim2.fromScale(0.5, 0.5)
+			img.Size = UDim2.fromOffset(24, 24)
+			img.BackgroundTransparency = 1
+			img.Image = imgId
+			img.ScaleType = Enum.ScaleType.Fit
+			img.ZIndex = 10
+			img.Parent = skipInputHost
+		else
+			local cap = UiTheme.MakeKeycap(skipInputHost, UiTheme.GetKeyLabel(Enum.KeyCode.ButtonA))
+			cap.AnchorPoint = Vector2.new(0, 0.5)
+			cap.Position = UDim2.fromScale(0, 0.5)
+			cap.ZIndex = 10
+			local cl = cap:FindFirstChild("Label")
+			if cl and cl:IsA("TextLabel") then cl.ZIndex = 11 end
+		end
+	else
+		skipPill.Size = UDim2.fromOffset(244, 42)
+		skipInputHost.Size = UDim2.fromOffset(66, 26)
+		local cap = UiTheme.MakeKeycap(skipInputHost, UiTheme.GetKeyLabel(Enum.KeyCode.Space))
+		cap.AnchorPoint = Vector2.new(0, 0.5)
+		cap.Position = UDim2.fromScale(0, 0.5)
+		cap.ZIndex = 10
+		local cl = cap:FindFirstChild("Label")
+		if cl and cl:IsA("TextLabel") then cl.ZIndex = 11 end
+	end
+end
+
+local function resetSkipPrompt()
+	touchSkipHeld = false
+	if skipFill then skipFill.Size = UDim2.fromScale(0, 1) end
+	if skipLabel then
+		skipLabel.Text = "HOLD TO SKIP"
+		skipLabel.TextColor3 = UiTheme.Palette.Bone
+	end
+end
+
+local function isSkipInputHeld(): boolean
+	if touchSkipHeld then return true end
+	if UserInputService:GetFocusedTextBox() then return false end
+	return UserInputService:IsKeyDown(Enum.KeyCode.Space) or UserInputService:IsKeyDown(Enum.KeyCode.ButtonA)
+end
+
 local function buildCutsceneGui()
 	local pg = localPlayer:WaitForChild("PlayerGui")
 	local existing = pg:FindFirstChild("RZ_CutsceneGui")
@@ -68,23 +154,34 @@ local function buildCutsceneGui()
 	sg.DisplayOrder = 40
 	sg.IgnoreGuiInset = true
 	sg.ScreenInsets = Enum.ScreenInsets.None
+	sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	sg.ResetOnSpawn = false
 	sg.Enabled = false
 	sg.Parent = pg
 	cutsceneGui = sg
 
-	cutsceneVignette = UiTheme.AttachVignette(sg, "CutsceneVignette", 0.32, 1)
+	cutsceneVignette = UiTheme.AttachVignette(sg, "CutsceneVignette", 0.34, 1)
 
 	local tBar = Instance.new("Frame")
 	tBar.Name = "LetterboxTop"
 	tBar.Position = UDim2.fromScale(0, -0.14)
 	tBar.Size = UDim2.fromScale(1, 0.13)
-	tBar.BackgroundColor3 = Color3.fromRGB(6, 7, 9)
+	tBar.BackgroundColor3 = UiTheme.Palette.Bg
 	tBar.BorderSizePixel = 0
 	tBar.Active = false
 	tBar.Interactable = false
 	tBar.ZIndex = 4
 	tBar.Parent = sg
+	local tEdge = Instance.new("Frame")
+	tEdge.Name = "LetterboxEdge"
+	tEdge.AnchorPoint = Vector2.new(0, 1)
+	tEdge.Position = UDim2.fromScale(0, 1)
+	tEdge.Size = UDim2.new(1, 0, 0, 1)
+	tEdge.BackgroundColor3 = UiTheme.Palette.Stroke
+	tEdge.BackgroundTransparency = 0.45
+	tEdge.BorderSizePixel = 0
+	tEdge.ZIndex = 5
+	tEdge.Parent = tBar
 	topBar = tBar
 
 	local bBar = Instance.new("Frame")
@@ -92,64 +189,118 @@ local function buildCutsceneGui()
 	bBar.AnchorPoint = Vector2.new(0, 1)
 	bBar.Position = UDim2.fromScale(0, 1.14)
 	bBar.Size = UDim2.fromScale(1, 0.13)
-	bBar.BackgroundColor3 = Color3.fromRGB(6, 7, 9)
+	bBar.BackgroundColor3 = UiTheme.Palette.Bg
 	bBar.BorderSizePixel = 0
 	bBar.Active = false
 	bBar.Interactable = false
 	bBar.ZIndex = 4
 	bBar.Parent = sg
+	local bEdge = Instance.new("Frame")
+	bEdge.Name = "LetterboxEdge"
+	bEdge.Position = UDim2.fromScale(0, 0)
+	bEdge.Size = UDim2.new(1, 0, 0, 1)
+	bEdge.BackgroundColor3 = UiTheme.Palette.Stroke
+	bEdge.BackgroundTransparency = 0.45
+	bEdge.BorderSizePixel = 0
+	bEdge.ZIndex = 5
+	bEdge.Parent = bBar
 	bottomBar = bBar
 
-	-- Bottom-right Hold [SPACE] to Skip indicator (dark textured)
+	-- Bottom-right Hold to Skip prompt (Refined RZ panel + PreferredInput keycap/gamepad/touch)
 	local pill = Instance.new("Frame")
 	pill.Name = "SkipPill"
 	pill.AnchorPoint = Vector2.new(1, 1)
 	pill.Position = UDim2.new(1, -24, 1, -22)
-	pill.Size = UDim2.fromOffset(220, 36)
-	pill.Active = false
-	pill.Interactable = false
+	pill.Size = UDim2.fromOffset(244, 42)
+	pill.ClipsDescendants = true
 	pill.ZIndex = 8
 	pill.Parent = sg
 	UiTheme.ApplyPanel(pill, {
-		accent = UiTheme.Palette.Teal,
-		bg = UiTheme.Palette.BgDeep,
-		transparency = 0.12,
-		withScratches = true,
+		accentTop = true,
+		cornerRadius = 8,
+		strokeColor = UiTheme.Palette.Stroke,
+		strokeThickness = 1,
+		transparency = 0.08,
 	})
 	skipPill = pill
+
+	local contentRow = Instance.new("Frame")
+	contentRow.Name = "ContentRow"
+	contentRow.Position = UDim2.fromOffset(12, 2)
+	contentRow.Size = UDim2.new(1, -24, 1, -8)
+	contentRow.BackgroundTransparency = 1
+	contentRow.ZIndex = 9
+	contentRow.Parent = pill
+
+	local rowLay = Instance.new("UIListLayout")
+	rowLay.FillDirection = Enum.FillDirection.Horizontal
+	rowLay.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	rowLay.VerticalAlignment = Enum.VerticalAlignment.Center
+	rowLay.Padding = UDim.new(0, 10)
+	rowLay.SortOrder = Enum.SortOrder.LayoutOrder
+	rowLay.Parent = contentRow
+
+	local inHost = Instance.new("Frame")
+	inHost.Name = "SkipInputHost"
+	inHost.LayoutOrder = 1
+	inHost.Size = UDim2.fromOffset(66, 26)
+	inHost.BackgroundTransparency = 1
+	inHost.ZIndex = 10
+	inHost.Parent = contentRow
+	skipInputHost = inHost
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Name = "SkipLabel"
+	lbl.LayoutOrder = 2
+	lbl.Size = UDim2.fromOffset(0, 24)
+	lbl.AutomaticSize = Enum.AutomaticSize.X
+	lbl.BackgroundTransparency = 1
+	lbl.Text = "HOLD TO SKIP"
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.ZIndex = 10
+	UiTheme.ApplyHeader(lbl, 13, UiTheme.Palette.Bone)
+	lbl.Parent = contentRow
+	skipLabel = lbl
 
 	local track = Instance.new("Frame")
 	track.Name = "ProgressTrack"
 	track.AnchorPoint = Vector2.new(0, 1)
 	track.Position = UDim2.new(0, 0, 1, 0)
 	track.Size = UDim2.new(1, 0, 0, 4)
-	track.BackgroundColor3 = Color3.fromRGB(24, 28, 32)
+	track.BackgroundColor3 = UiTheme.Palette.Bg
 	track.BorderSizePixel = 0
+	track.ClipsDescendants = true
 	track.ZIndex = 9
 	track.Parent = pill
 
 	local fill = Instance.new("Frame")
 	fill.Name = "ProgressFill"
 	fill.Size = UDim2.fromScale(0, 1)
-	fill.BackgroundColor3 = UiTheme.Palette.TealBright
+	fill.BackgroundColor3 = UiTheme.Palette.Teal
 	fill.BorderSizePixel = 0
 	fill.ZIndex = 10
 	fill.Parent = track
 	skipFill = fill
 
-	local lbl = Instance.new("TextLabel")
-	lbl.Name = "SkipLabel"
-	lbl.Size = UDim2.new(1, -16, 1, -4)
-	lbl.Position = UDim2.fromOffset(8, 0)
-	lbl.BackgroundTransparency = 1
-	lbl.Font = UiTheme.Fonts.Header
-	lbl.Text = "HOLD [SPACE] TO SKIP"
-	lbl.TextColor3 = UiTheme.Palette.Bone
-	lbl.TextSize = 15
-	lbl.TextXAlignment = Enum.TextXAlignment.Center
-	lbl.ZIndex = 10
-	lbl.Parent = pill
-	skipLabel = lbl
+	local touchHit = Instance.new("TextButton")
+	touchHit.Name = "TouchSkipHitbox"
+	touchHit.Size = UDim2.fromScale(1, 1)
+	touchHit.BackgroundTransparency = 1
+	touchHit.Text = ""
+	touchHit.AutoButtonColor = false
+	touchHit.ZIndex = 12
+	touchHit.Parent = pill
+	touchHit.MouseButton1Down:Connect(function()
+		touchSkipHeld = true
+	end)
+	touchHit.MouseButton1Up:Connect(function()
+		touchSkipHeld = false
+	end)
+	touchHit.MouseLeave:Connect(function()
+		touchSkipHeld = false
+	end)
+
+	refreshSkipInputMode(UiTheme.GetPreferredInput())
 end
 
 local function setLetterboxVisible(shown: boolean)
@@ -311,7 +462,7 @@ local function getFadeFrame(): Frame
 	local f = Instance.new("Frame")
 	f.Name = "Fade"
 	f.Size = UDim2.fromScale(1, 1)
-	f.BackgroundColor3 = Color3.new(0, 0, 0)
+	f.BackgroundColor3 = UiTheme.Palette.Bg
 	f.BackgroundTransparency = 1
 	f.BorderSizePixel = 0
 	f.Parent = sg
@@ -352,8 +503,7 @@ function CutsceneController.Stop()
 	end
 	cleanupTempProps()
 	setLetterboxVisible(false)
-	if skipFill then skipFill.Size = UDim2.fromScale(0, 1) end
-	if skipLabel then skipLabel.Text = "HOLD [SPACE] TO SKIP" end
+	resetSkipPrompt()
 
 	restorePlayerCamera()
 	if fadeFrame and fadeFrame.BackgroundTransparency < 1 then
@@ -448,8 +598,7 @@ function CutsceneController.PlayRevealCutscene(payload: any)
 		onStateChangeCb(true)
 	end
 	setLetterboxVisible(true)
-	if skipFill then skipFill.Size = UDim2.fromScale(0, 1) end
-	if skipLabel then skipLabel.Text = "HOLD [SPACE] TO SKIP" end
+	resetSkipPrompt()
 	local total = tonumber(payload.duration) or 5
 	AudioController.DuckAmbience(total + 0.4, 0.45)
 
@@ -503,14 +652,17 @@ function CutsceneController.PlayRevealCutscene(payload: any)
 			cam.CFrame = camFrom:Lerp(camTo, s)
 		end
 
-		if not skipSent and UserInputService:IsKeyDown(Enum.KeyCode.Space) and not UserInputService:GetFocusedTextBox() then
+		if not skipSent and isSkipInputHeld() then
 			skipHoldTime = math.min(SKIP_HOLD_REQUIRED, skipHoldTime + dt)
 			if skipFill then
 				skipFill.Size = UDim2.fromScale(skipHoldTime / SKIP_HOLD_REQUIRED, 1)
 			end
 			if skipHoldTime >= SKIP_HOLD_REQUIRED then
 				skipSent = true
-				if skipLabel then skipLabel.Text = "SKIPPING..." end
+				if skipLabel then
+					skipLabel.Text = "SKIPPING..."
+					skipLabel.TextColor3 = UiTheme.Palette.Teal
+				end
 				if CutsceneRemote then
 					CutsceneRemote:FireServer("Skip")
 				end
@@ -562,8 +714,7 @@ function CutsceneController.PlaySightCutscene(actNum: number, durationSec: numbe
 	end
 	setLetterboxVisible(true)
 	spawnCutsceneStageProps(actNum, echoPos)
-	if skipFill then skipFill.Size = UDim2.fromScale(0, 1) end
-	if skipLabel then skipLabel.Text = "HOLD [SPACE] TO SKIP" end
+	resetSkipPrompt()
 
 	AudioController.DuckAmbience(dur + 0.5, 0.28)
 
@@ -624,15 +775,18 @@ function CutsceneController.PlaySightCutscene(actNum: number, durationSec: numbe
 			cam.CFrame = cf
 		end
 
-		-- Hold Space for 1.0s to skip
-		if not skipSent and UserInputService:IsKeyDown(Enum.KeyCode.Space) and not UserInputService:GetFocusedTextBox() then
+		-- Hold Space / Gamepad A / Touch pill for 1.0s to skip
+		if not skipSent and isSkipInputHeld() then
 			skipHoldTime = math.min(SKIP_HOLD_REQUIRED, skipHoldTime + dt)
 			if skipFill then
 				skipFill.Size = UDim2.fromScale(skipHoldTime / SKIP_HOLD_REQUIRED, 1)
 			end
 			if skipHoldTime >= SKIP_HOLD_REQUIRED then
 				skipSent = true
-				if skipLabel then skipLabel.Text = "SKIPPING..." end
+				if skipLabel then
+					skipLabel.Text = "SKIPPING..."
+					skipLabel.TextColor3 = UiTheme.Palette.Teal
+				end
 				if CutsceneRemote then
 					CutsceneRemote:FireServer("Skip")
 				end
@@ -656,6 +810,7 @@ end
 
 function CutsceneController.Init()
 	buildCutsceneGui()
+	UiTheme.OnPreferredInputChanged(refreshSkipInputMode, true)
 	if not CutsceneRemote then
 		CutsceneRemote = Remotes:WaitForChild("CutsceneEvent", 10) :: RemoteEvent?
 	end

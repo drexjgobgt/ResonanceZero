@@ -1,12 +1,11 @@
 --!strict
 -- StarterPlayerScripts.RZ_Client.MenuController
--- Static MenuScene camera (zero breathing sway), slanted torn-tape brush-wipe tweens, persisted Settings & Archive via DataService
+-- Static MenuScene camera (zero breathing sway), Refined RZ v2 panels/buttons, PreferredInput gamepad focus, persisted Settings & Archive via DataService
 
 local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
-local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("RZ_Shared")
@@ -29,12 +28,6 @@ local active = true
 local openModalName: string? = nil
 local activeSettingsTab = "CONTROLS"
 local camConn: RBXScriptConnection? = nil
-
-local MOTION = {
-	HoverIn = TweenInfo.new(0.14, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
-	HoverOut = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
-	ModalIn = TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
-}
 
 local settingsState = Config.GetDefaultSettings()
 local cameraShakeEnabled = (localPlayer:GetAttribute("CameraShake") == true)
@@ -121,11 +114,11 @@ function MenuController.RefreshArchive()
 		if dataStatus == "loading" then
 			statusLbl.Visible = true
 			statusLbl.Text = "SYNCING FIELD ARCHIVE FROM DATASTORE..."
-			statusLbl.TextColor3 = Config.Colors.CyanZero
+			statusLbl.TextColor3 = UiTheme.Palette.Teal
 		elseif dataStatus == "failed" or dataStatus == "locked" or dataStatus == "newer" then
 			statusLbl.Visible = true
 			statusLbl.Text = "ARCHIVE OFFLINE (SESSION ONLY): DATASTORE ACCESS UNAVAILABLE"
-			statusLbl.TextColor3 = Config.Colors.WarnAmber
+			statusLbl.TextColor3 = UiTheme.Palette.Amber
 		else
 			statusLbl.Visible = false
 		end
@@ -146,64 +139,47 @@ function MenuController.RefreshArchive()
 			unlockedCount += 1
 			local card = Instance.new("Frame")
 			card.Size = UDim2.new(1, -12, 0, 128)
-			card.BackgroundColor3 = Config.Colors.InkDark
-			card.BackgroundTransparency = 0.1
-			card.BorderSizePixel = 0
 			card.ClipsDescendants = true
 			card.ZIndex = 14
 			card.Parent = list
-
-			local cardBg = Instance.new("ImageLabel")
-			cardBg.Name = "CardGrungeBg"
-			cardBg.Size = UDim2.fromScale(1, 1)
-			cardBg.BackgroundTransparency = 1
-			cardBg.Image = Config.ImageAssets.DocAudioLogCard
-			cardBg.ImageTransparency = 0.14
-			cardBg.ScaleType = Enum.ScaleType.Crop
-			cardBg.ZIndex = 14
-			cardBg.Parent = card
-
-			local st = Instance.new("UIStroke")
-			st.Color = Config.Colors.CyanZero
-			st.Transparency = 0.55
-			st.Parent = card
+			UiTheme.ApplyPanel(card, {
+				cornerRadius = 8,
+				strokeColor = UiTheme.Palette.Stroke,
+				transparency = 0.06,
+				accentTop = false,
+			})
 
 			local pad = Instance.new("UIPadding")
-			pad.PaddingLeft = UDim.new(0, 12)
-			pad.PaddingRight = UDim.new(0, 12)
-			pad.PaddingTop = UDim.new(0, 8)
-			pad.PaddingBottom = UDim.new(0, 8)
+			pad.PaddingLeft = UDim.new(0, 14)
+			pad.PaddingRight = UDim.new(0, 14)
+			pad.PaddingTop = UDim.new(0, 10)
+			pad.PaddingBottom = UDim.new(0, 10)
 			pad.Parent = card
 
 			local ttl = Instance.new("TextLabel")
-			ttl.Size = UDim2.new(0.72, 0, 0, 26)
+			ttl.Size = UDim2.new(1, -138, 0, 26)
 			ttl.BackgroundTransparency = 1
-			ttl.Font = Enum.Font.Oswald
 			ttl.Text = entry.title
-			ttl.TextColor3 = Config.Colors.CyanZero
-			ttl.TextSize = 18
 			ttl.TextXAlignment = Enum.TextXAlignment.Left
+			ttl.TextTruncate = Enum.TextTruncate.AtEnd
 			ttl.ZIndex = 15
 			ttl.Parent = card
+			UiTheme.ApplyHeader(ttl, 16, UiTheme.Palette.Teal)
 
 			local playBtn = Instance.new("TextButton")
 			playBtn.Name = "Btn_ReplayTape"
 			playBtn.AnchorPoint = Vector2.new(1, 0)
-			playBtn.Position = UDim2.new(1, 0, 0, 0)
-			playBtn.Size = UDim2.new(0, 118, 0, 32)
-			playBtn.BackgroundColor3 = Config.Colors.InkDark
-			playBtn.BorderSizePixel = 0
-			playBtn.Font = Enum.Font.Oswald
+			playBtn.Position = UDim2.new(1, 0, 0, -2)
+			playBtn.Size = UDim2.new(0, 126, 0, 34)
 			playBtn.Text = "PLAY TAPE"
-			playBtn.TextColor3 = Config.Colors.BoneWhite
-			playBtn.TextSize = 15
+			playBtn.TextSize = 14
 			playBtn.ZIndex = 16
 			playBtn.Parent = card
-
-			local btnStroke = Instance.new("UIStroke")
-			btnStroke.Color = Config.Colors.CyanZero
-			btnStroke.Transparency = 0.45
-			btnStroke.Parent = playBtn
+			UiTheme.ApplyButton(playBtn, nil, {
+				variant = "primary",
+				cornerRadius = 6,
+				fontFace = UiTheme.FontFaces.Button,
+			})
 
 			playBtn.Activated:Connect(function()
 				AudioController.PlayOneShot("StaticBurst", 1.0, 0.55)
@@ -213,18 +189,16 @@ function MenuController.RefreshArchive()
 			end)
 
 			local txt = Instance.new("TextLabel")
-			txt.Position = UDim2.new(0, 0, 0, 34)
-			txt.Size = UDim2.new(1, 0, 1, -34)
+			txt.Position = UDim2.new(0, 0, 0, 36)
+			txt.Size = UDim2.new(1, 0, 1, -36)
 			txt.BackgroundTransparency = 1
-			txt.Font = Enum.Font.SpecialElite
 			txt.Text = entry.transcript
-			txt.TextColor3 = Config.Colors.BoneWhite
-			txt.TextSize = 15
 			txt.TextWrapped = true
 			txt.TextXAlignment = Enum.TextXAlignment.Left
 			txt.TextYAlignment = Enum.TextYAlignment.Top
 			txt.ZIndex = 15
 			txt.Parent = card
+			UiTheme.ApplyBody(txt, 14, UiTheme.Palette.Bone)
 		end
 	end
 
@@ -256,6 +230,33 @@ local function applySettings(pushToServer: boolean)
 	end
 end
 
+local function syncGamepadSelection(mode: UiTheme.InputMode?)
+	if not menuGui or not active then return end
+	local inputMode = mode or UiTheme.GetPreferredInput()
+	if inputMode ~= "Gamepad" then
+		local sel = GuiService.SelectedObject
+		if sel and sel:IsDescendantOf(menuGui) then
+			pcall(function() GuiService.SelectedObject = nil end)
+		end
+		return
+	end
+
+	if openModalName then
+		local modalRoot = menuGui:FindFirstChild("ModalRoot")
+		local target = if modalRoot then modalRoot:FindFirstChild(openModalName) else nil
+		local closeBtn = if target then target:FindFirstChild("Btn_Close") else nil
+		if closeBtn and closeBtn:IsA("GuiObject") then
+			pcall(function() GuiService.SelectedObject = closeBtn end)
+		end
+	else
+		local list = menuGui:FindFirstChild("MenuList")
+		local playBtn = if list then list:FindFirstChild("Btn_Play", true) else nil
+		if playBtn and playBtn:IsA("GuiObject") then
+			pcall(function() GuiService.SelectedObject = playBtn end)
+		end
+	end
+end
+
 local function closeAllModals()
 	openModalName = nil
 	if not menuGui then return end
@@ -266,15 +267,7 @@ local function closeAllModals()
 			if c:IsA("Frame") then c.Visible = false end
 		end
 	end
-	local list = menuGui:FindFirstChild("MenuList")
-	local playBtn = if list then list:FindFirstChild("Btn_Play", true) else nil
-	if playBtn and playBtn:IsA("GuiObject") and active then
-		if string.find(UserInputService:GetLastInputType().Name, "Gamepad") then
-			pcall(function() GuiService.SelectedObject = playBtn end)
-		else
-			pcall(function() GuiService.SelectedObject = nil end)
-		end
-	end
+	syncGamepadSelection()
 end
 
 local function openModal(modalName: string)
@@ -294,13 +287,7 @@ local function openModal(modalName: string)
 	end
 	openModalName = modalName
 
-	local target = modalRoot:FindFirstChild(modalName)
-	local closeBtn = if target then target:FindFirstChild("Btn_Close") else nil
-	if closeBtn and closeBtn:IsA("GuiObject") then
-		if string.find(UserInputService:GetLastInputType().Name, "Gamepad") then
-			pcall(function() GuiService.SelectedObject = closeBtn end)
-		end
-	end
+	syncGamepadSelection()
 end
 
 local function buildSettingsTab(tabName: string)
@@ -319,19 +306,18 @@ local function buildSettingsTab(tabName: string)
 	for _, tb in ipairs(leftTabs:GetChildren()) do
 		if tb:IsA("TextButton") then
 			local isSelected = (tb.Name == "Tab_" .. tabName)
-			local accent = if isSelected then UiTheme.Palette.TealBright else UiTheme.Palette.BorderMuted
-			UiTheme.ApplyButton(tb, accent, {
-				fillMix = if isSelected then 0.28 else 0.08,
-				textColor = if isSelected then UiTheme.Palette.Bone else UiTheme.Palette.BoneMuted,
-				strokeThickness = if isSelected then 1.8 else 1.2,
+			UiTheme.ApplyButton(tb, nil, {
+				variant = if isSelected then "primary" else "secondary",
+				cornerRadius = 6,
 			})
 			local ic = tb:FindFirstChild("Icon")
 			if ic and ic:IsA("ImageLabel") then
-				ic.ImageColor3 = if isSelected then UiTheme.Palette.TealBright else UiTheme.Palette.BoneMuted
+				ic.ImageColor3 = if isSelected then UiTheme.Palette.Bg else UiTheme.Palette.Muted
 			end
 			local lbl = tb:FindFirstChild("Label")
 			if lbl and lbl:IsA("TextLabel") then
-				lbl.TextColor3 = if isSelected then UiTheme.Palette.Bone else UiTheme.Palette.BoneMuted
+				lbl.FontFace = UiTheme.FontFaces.Button
+				lbl.TextColor3 = if isSelected then UiTheme.Palette.Bg else UiTheme.Palette.Bone
 			end
 		end
 	end
@@ -342,68 +328,71 @@ local function buildSettingsTab(tabName: string)
 
 	local function addStepperRow(label: string, desc: string, getValueText: () -> string, onDelta: (number) -> ())
 		local row = Instance.new("Frame")
-		row.Size = UDim2.new(1, -8, 0, 48)
+		row.Size = UDim2.new(1, -8, 0, 52)
 		row.ZIndex = 14
 		row.Parent = rightRows
 		UiTheme.ApplyPanel(row, {
-			accent = UiTheme.Palette.BorderMuted,
-			bg = UiTheme.Palette.BgPanel,
-			transparency = 0.10,
-			withScratches = true,
-			strokeThickness = 1.0,
+			cornerRadius = 6,
+			transparency = 0.08,
+			strokeThickness = 1,
 		})
 
 		local lbl = Instance.new("TextLabel")
-		lbl.Position = UDim2.new(0, 12, 0, 0)
-		lbl.Size = UDim2.new(0.48, -12, 1, 0)
+		lbl.Position = UDim2.new(0, 14, 0, 0)
+		lbl.Size = UDim2.new(0.48, -14, 1, 0)
 		lbl.BackgroundTransparency = 1
-		lbl.Font = Enum.Font.Arimo
 		lbl.Text = label
-		lbl.TextColor3 = UiTheme.Palette.Bone
-		lbl.TextSize = 18
 		lbl.TextXAlignment = Enum.TextXAlignment.Left
+		lbl.TextTruncate = Enum.TextTruncate.AtEnd
 		lbl.ZIndex = 15
 		lbl.Parent = row
+		UiTheme.ApplyBody(lbl, 15, UiTheme.Palette.Bone)
+		lbl.FontFace = UiTheme.FontFaces.BodyBold
 
 		local btnMinus = Instance.new("TextButton")
 		btnMinus.AnchorPoint = Vector2.new(1, 0.5)
 		btnMinus.Position = UDim2.new(0.72, 0, 0.5, 0)
 		btnMinus.Size = UDim2.new(0, 44, 0, 40)
-		btnMinus.Font = Enum.Font.Oswald
 		btnMinus.Text = "<"
-		btnMinus.TextSize = 22
+		btnMinus.TextSize = 18
 		btnMinus.ZIndex = 15
 		btnMinus.Parent = row
-		UiTheme.ApplyButton(btnMinus, UiTheme.Palette.Teal, { fillMix = 0.14, textColor = UiTheme.Palette.TealBright })
+		UiTheme.ApplyButton(btnMinus, nil, {
+			variant = "secondary",
+			cornerRadius = 6,
+			fontFace = UiTheme.FontFaces.Button,
+		})
 
 		local valLbl = Instance.new("TextLabel")
 		valLbl.AnchorPoint = Vector2.new(0.5, 0.5)
 		valLbl.Position = UDim2.new(0.83, 0, 0.5, 0)
 		valLbl.Size = UDim2.new(0.18, 0, 1, 0)
 		valLbl.BackgroundTransparency = 1
-		valLbl.Font = Enum.Font.SpecialElite
 		valLbl.Text = getValueText()
-		valLbl.TextColor3 = UiTheme.Palette.Bone
-		valLbl.TextSize = 18
 		valLbl.ZIndex = 15
 		valLbl.Parent = row
+		UiTheme.ApplyMono(valLbl, 15, UiTheme.Palette.Teal)
 
 		local btnPlus = Instance.new("TextButton")
 		btnPlus.AnchorPoint = Vector2.new(1, 0.5)
 		btnPlus.Position = UDim2.new(1, -6, 0.5, 0)
 		btnPlus.Size = UDim2.new(0, 44, 0, 40)
-		btnPlus.Font = Enum.Font.Oswald
 		btnPlus.Text = ">"
-		btnPlus.TextSize = 22
+		btnPlus.TextSize = 18
 		btnPlus.ZIndex = 15
 		btnPlus.Parent = row
-		UiTheme.ApplyButton(btnPlus, UiTheme.Palette.Teal, { fillMix = 0.14, textColor = UiTheme.Palette.TealBright })
+		UiTheme.ApplyButton(btnPlus, nil, {
+			variant = "secondary",
+			cornerRadius = 6,
+			fontFace = UiTheme.FontFaces.Button,
+		})
 
 		local function step(dir: number)
 			AudioController.PlayUiClick(1.1)
 			onDelta(dir)
 			applySettings(true)
 			valLbl.Text = getValueText()
+			UiTheme.Pop(valLbl, 1.08, 0.14)
 			if descBar then descBar.Text = desc end
 		end
 
@@ -531,55 +520,28 @@ function MenuController.Init()
 	menuGui = playerGui:WaitForChild("MainMenuGui", 10) :: ScreenGui?
 	if not menuGui then return end
 
-	-- Wire slanted torn-tape menu buttons (works whether direct children or inside Row_* containers)
+	-- Wire Refined RZ menu buttons (works whether direct children or inside Row_* containers)
 	local menuList = menuGui:FindFirstChild("MenuList")
 	if menuList then
 		for _, desc in ipairs(menuList:GetDescendants()) do
 			if desc:IsA("TextButton") and string.sub(desc.Name, 1, 4) == "Btn_" then
 				local btn = desc
-				local brush = btn:FindFirstChild("BrushFill") :: Frame?
-				local lbl = btn:FindFirstChild("Label") :: TextLabel?
-				local icon = btn:FindFirstChild("Icon") :: ImageLabel?
-				local sc = btn:FindFirstChild("HoverScale") :: UIScale?
-				local torn = btn:FindFirstChild("TornEdgeRight")
-
-				if brush then
-					brush.BackgroundColor3 = UiTheme.DarkTint(UiTheme.Palette.Crimson, 0.35)
+				local isPrimary = (btn.Name == "Btn_Play")
+				UiTheme.ApplyButton(btn, nil, {
+					variant = if isPrimary then "primary" else "secondary",
+					cornerRadius = if isPrimary then 7 else 6,
+				})
+				local icon = btn:FindFirstChild("Icon")
+				if icon and icon:IsA("ImageLabel") then
+					icon.ImageColor3 = Color3.new(1, 1, 1)
 				end
 
-				local function setHover(hovered: boolean)
-					if hovered then
-						AudioController.PlayUiHover()
-					end
-					if brush then
-						TweenService:Create(brush, if hovered then MOTION.HoverIn else MOTION.HoverOut, {
-							Size = if hovered then UDim2.fromScale(1, 1) else UDim2.fromScale(0, 1),
-						}):Play()
-					end
-					if torn then
-						for _, tooth in ipairs(torn:GetChildren()) do
-							if tooth:IsA("Frame") then
-								tooth.BackgroundColor3 = if hovered then UiTheme.DarkTint(UiTheme.Palette.Crimson, 0.35) else UiTheme.Palette.BgDeep
-							end
-						end
-					end
-					if lbl then
-						lbl.TextColor3 = if hovered then UiTheme.Palette.Bone else UiTheme.Palette.Bone
-					end
-					if icon then
-						icon.ImageColor3 = if hovered then UiTheme.Palette.CrimsonBright else UiTheme.Palette.TealBright
-					end
-					if sc then
-						TweenService:Create(sc, if hovered then MOTION.HoverIn else MOTION.HoverOut, {
-							Scale = if hovered then 1.03 else 1.0,
-						}):Play()
-					end
-				end
-
-				btn.MouseEnter:Connect(function() setHover(true) end)
-				btn.MouseLeave:Connect(function() setHover(false) end)
-				btn.SelectionGained:Connect(function() setHover(true) end)
-				btn.SelectionLost:Connect(function() setHover(false) end)
+				btn.MouseEnter:Connect(function()
+					AudioController.PlayUiHover()
+				end)
+				btn.SelectionGained:Connect(function()
+					AudioController.PlayUiHover()
+				end)
 
 				btn.Activated:Connect(function()
 					AudioController.PlayUiClick(0.95)
@@ -608,8 +570,18 @@ function MenuController.Init()
 	if modalRoot then
 		for _, modal in ipairs(modalRoot:GetChildren()) do
 			if modal:IsA("Frame") then
+				UiTheme.ApplyPanel(modal, {
+					accentTop = false,
+					cornerRadius = 8,
+					transparency = 0.03,
+				})
 				local closeBtn = modal:FindFirstChild("Btn_Close")
 				if closeBtn and closeBtn:IsA("TextButton") then
+					UiTheme.ApplyButton(closeBtn, nil, {
+						variant = "danger",
+						cornerRadius = 6,
+						fontFace = UiTheme.FontFaces.Button,
+					})
 					closeBtn.Activated:Connect(function()
 						AudioController.PlayUiClick(0.9)
 						closeAllModals()
@@ -625,12 +597,14 @@ function MenuController.Init()
 			local diffBtn = squadBody:FindFirstChild("Btn_Difficulty") :: TextButton?
 			local enterBtn = squadBody:FindFirstChild("Btn_EnterLobbyFromSquad") :: TextButton?
 			if visBtn then
+				UiTheme.ApplyButton(visBtn, nil, { variant = "secondary", cornerRadius = 6, fontFace = UiTheme.FontFaces.Button })
 				visBtn.Activated:Connect(function()
 					AudioController.PlayUiClick(1.05)
 					MenuActionRemote:FireServer("SetSquadSettings", not squadInfo.isPublic, squadInfo.difficulty)
 				end)
 			end
 			if diffBtn then
+				UiTheme.ApplyButton(diffBtn, nil, { variant = "secondary", cornerRadius = 6, fontFace = UiTheme.FontFaces.Button })
 				diffBtn.Activated:Connect(function()
 					AudioController.PlayUiClick(1.05)
 					local nextDiff = if squadInfo.difficulty == "Standard" then "Hardcore" else "Standard"
@@ -638,6 +612,7 @@ function MenuController.Init()
 				end)
 			end
 			if enterBtn then
+				UiTheme.ApplyButton(enterBtn, nil, { variant = "primary", cornerRadius = 6, fontFace = UiTheme.FontFaces.Button })
 				enterBtn.Activated:Connect(function()
 					AudioController.PlayUiClick(0.95)
 					closeAllModals()
@@ -667,12 +642,14 @@ function MenuController.Init()
 				local btnBack = bottomBar:FindFirstChild("Btn_Back") :: TextButton?
 				local btnReset = bottomBar:FindFirstChild("Btn_Reset") :: TextButton?
 				if btnBack then
+					UiTheme.ApplyButton(btnBack, nil, { variant = "secondary", cornerRadius = 6, fontFace = UiTheme.FontFaces.Button })
 					btnBack.Activated:Connect(function()
 						AudioController.PlayUiClick(0.9)
 						closeAllModals()
 					end)
 				end
 				if btnReset then
+					UiTheme.ApplyButton(btnReset, nil, { variant = "danger", cornerRadius = 6, fontFace = UiTheme.FontFaces.Button })
 					btnReset.Activated:Connect(function()
 						AudioController.PlayUiClick(0.85)
 						local def = Config.GetDefaultSettings()
@@ -731,6 +708,10 @@ function MenuController.Init()
 			MenuController.RefreshArchive()
 		end
 	end)
+
+	UiTheme.OnPreferredInputChanged(function(mode)
+		syncGamepadSelection(mode)
+	end, false)
 
 	UserInputService.InputBegan:Connect(function(input, gp)
 		if gp then return end

@@ -179,7 +179,7 @@ local function triggerScareFeedback(optInShakeRad: number, optInShakeSec: number
 			local staticHost = js:FindFirstChild("StaticNoiseLayer") :: Frame?
 			local flash = impactFlash
 			js.Visible = true
-			js.BackgroundColor3 = Config.Colors.InkDark
+			js.BackgroundColor3 = UiTheme.Palette.Bg
 			js.BackgroundTransparency = 0.72
 			if staticHost then staticHost.Visible = true end
 			for _, bar in ipairs(staticBars) do
@@ -189,7 +189,7 @@ local function triggerScareFeedback(optInShakeRad: number, optInShakeSec: number
 			end
 			if flash then
 				flash.Visible = true
-				flash.BackgroundColor3 = Config.Colors.DangerRed
+				flash.BackgroundColor3 = UiTheme.Palette.Crimson
 				flash.BackgroundTransparency = 0.68
 			end
 			local tok = stillSequenceToken
@@ -229,15 +229,23 @@ local function ensureDistortionLayers()
 			img.Parent = js
 			return img
 		end
-		chromCyan = ensureChrom("ChromaticCyan", Config.Colors.CyanZero, 4)
-		chromRed = ensureChrom("ChromaticRed", Config.Colors.DangerRed, 4)
+		chromCyan = ensureChrom("ChromaticCyan", UiTheme.Palette.Teal, 4)
+		chromRed = ensureChrom("ChromaticRed", UiTheme.Palette.Crimson, 4)
+
+		local sTxt = js:FindFirstChild("ScareText") :: TextLabel?
+		if sTxt and sTxt:IsA("TextLabel") then
+			sTxt.FontFace = UiTheme.FontFaces.HeaderHeavy
+			sTxt.TextColor3 = UiTheme.Palette.Bone
+			sTxt.TextStrokeColor3 = UiTheme.Palette.Bg
+			sTxt.TextStrokeTransparency = 0.25
+		end
 
 		local flash = js:FindFirstChild("ImpactFlashFrame") :: Frame?
 		if not flash then
 			flash = Instance.new("Frame")
 			flash.Name = "ImpactFlashFrame"
 			flash.Size = UDim2.fromScale(1, 1)
-			flash.BackgroundColor3 = Config.Colors.DangerRed
+			flash.BackgroundColor3 = UiTheme.Palette.Crimson
 			flash.BackgroundTransparency = 1
 			flash.BorderSizePixel = 0
 			flash.Visible = false
@@ -288,7 +296,7 @@ local function ensureDistortionLayers()
 				bar.Name = "StaticBar_" .. i
 				bar.Size = UDim2.new(1, 0, 0, math.random(2, 7))
 				bar.Position = UDim2.fromScale(0, (i - 0.5) / 10)
-				bar.BackgroundColor3 = if i % 3 == 0 then Config.Colors.BoneWhite else Config.Colors.InkDark
+				bar.BackgroundColor3 = if i % 3 == 0 then UiTheme.Palette.Bone else UiTheme.Palette.Bg
 				bar.BackgroundTransparency = 0.45
 				bar.BorderSizePixel = 0
 				bar.ZIndex = 8
@@ -318,7 +326,7 @@ local function ensureDistortionLayers()
 				eye.AnchorPoint = Vector2.new(0.5, 0.5)
 				eye.Position = UDim2.fromScale(xPos, 0.5)
 				eye.Size = UDim2.fromOffset(26, 8)
-				eye.BackgroundColor3 = Color3.fromRGB(220, 245, 255)
+				eye.BackgroundColor3 = UiTheme.Palette.Teal:Lerp(UiTheme.Palette.Bone, 0.55)
 				eye.BackgroundTransparency = 1
 				eye.BorderSizePixel = 0
 				eye.ZIndex = 13
@@ -440,7 +448,7 @@ local function playFlipbookScare(entityKey: "Echo" | "Mimic", text: string): boo
 	if txt then txt.Text = text end
 
 	js.Visible = true
-	js.BackgroundColor3 = Color3.fromRGB(8, 8, 10)
+	js.BackgroundColor3 = UiTheme.Palette.Bg
 	js.BackgroundTransparency = 0.15
 
 	flipbookImg.Visible = true
@@ -454,11 +462,11 @@ local function playFlipbookScare(entityKey: "Echo" | "Mimic", text: string): boo
 	-- Quick red/white impact flash on frame 1 unless ReduceFlashing is ON
 	if impactFlash and not reduced then
 		impactFlash.Visible = true
-		impactFlash.BackgroundColor3 = Color3.fromRGB(220, 48, 56)
+		impactFlash.BackgroundColor3 = UiTheme.Palette.Crimson
 		impactFlash.BackgroundTransparency = 0.42
 		task.delay(0.08, function()
 			if flipbookToken ~= tok or not impactFlash then return end
-			impactFlash.BackgroundColor3 = Color3.fromRGB(240, 236, 228)
+			impactFlash.BackgroundColor3 = UiTheme.Palette.Bone
 			impactFlash.BackgroundTransparency = 0.65
 			task.delay(0.06, function()
 				if flipbookToken == tok and impactFlash then
@@ -526,7 +534,7 @@ local function playScareStillSequence(frames: { string }, text: string, stepSec:
 	local tok = stillSequenceToken
 
 	js.Visible = true
-	js.BackgroundColor3 = Config.Colors.InkDark
+	js.BackgroundColor3 = UiTheme.Palette.Bg
 
 	if isReduced() then
 		-- Reduce Flashing variant: single calm fade-in still, no strobe, no chromatic split, no flash
@@ -602,11 +610,11 @@ local function playScareStillSequence(frames: { string }, text: string, stepSec:
 				-- Brief crimson/ink impact frame accent
 				if impactFlash then
 					impactFlash.Visible = true
-					impactFlash.BackgroundColor3 = if (i % 2 == 1) then Config.Colors.DangerRed else Config.Colors.InkDark
+					impactFlash.BackgroundColor3 = if (i % 2 == 1) then UiTheme.Palette.Crimson else UiTheme.Palette.Bg
 					impactFlash.BackgroundTransparency = if (i == 1) then 0.45 else 0.78
 				end
 
-				js.BackgroundColor3 = if (i % 2 == 0) then Config.Colors.DangerRed else Config.Colors.InkDark
+				js.BackgroundColor3 = if (i % 2 == 0) then UiTheme.Palette.Crimson else UiTheme.Palette.Bg
 				js.BackgroundTransparency = if (i % 2 == 0) then 0.52 else 0.26
 				task.wait(stepSec)
 			end
@@ -619,7 +627,7 @@ local function playScareStillSequence(frames: { string }, text: string, stepSec:
 				ImageTransparency = 1,
 			}):Play()
 		end
-		js.BackgroundColor3 = Config.Colors.InkDark
+		js.BackgroundColor3 = UiTheme.Palette.Bg
 		local tw = TweenService:Create(js, TweenInfo.new(0.36, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
 			BackgroundTransparency = 1,
 		})

@@ -12,6 +12,7 @@ local TweenService = game:GetService("TweenService")
 
 local Shared = ReplicatedStorage:WaitForChild("RZ_Shared")
 local Config = require(Shared:WaitForChild("Config"))
+local UiTheme = require(Shared:WaitForChild("UiTheme"))
 local Remotes = ReplicatedStorage:WaitForChild("RZ_Remotes")
 local ObjectiveStateRemote = Remotes:WaitForChild("ObjectiveState") :: RemoteEvent
 local AudioLogCollectedRemote = Remotes:WaitForChild("AudioLogCollected") :: RemoteEvent
@@ -729,76 +730,128 @@ local function updateRouterScreenGui(model: Model?, headerText: string, pattern:
 	sg.LightInfluence = 0.05
 	sg.ZOffset = 1
 	sg.AlwaysOnTop = false
+	sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	sg.Parent = screen
+
+	local P = UiTheme.Palette
+	local isWarnBanner = (not unlocked) and (statusText ~= nil) and (not pattern or #pattern == 0)
 
 	local bg = Instance.new("Frame")
 	bg.Name = "Root"
 	bg.Size = UDim2.fromScale(1, 1)
-	bg.BackgroundColor3 = Color3.fromRGB(8, 12, 16)
 	bg.BorderSizePixel = 0
 	bg.Parent = sg
+	UiTheme.ApplyPanel(bg, {
+		accentTop = if isWarnBanner then P.Amber else P.Teal,
+		cornerRadius = 6,
+		strokeColor = if unlocked then P.Teal elseif isWarnBanner then P.Amber else P.Stroke,
+		strokeThickness = 2,
+		transparency = 0,
+	})
 
 	local pad = Instance.new("UIPadding")
-	pad.PaddingLeft = UDim.new(0, 8)
-	pad.PaddingRight = UDim.new(0, 8)
-	pad.PaddingTop = UDim.new(0, 6)
-	pad.PaddingBottom = UDim.new(0, 6)
+	pad.PaddingLeft = UDim.new(0, 10)
+	pad.PaddingRight = UDim.new(0, 10)
+	pad.PaddingTop = UDim.new(0, 8)
+	pad.PaddingBottom = UDim.new(0, 8)
 	pad.Parent = bg
 
 	local hdr = Instance.new("TextLabel")
 	hdr.Name = "Header"
-	hdr.Size = UDim2.new(1, 0, 0.28, 0)
+	hdr.Size = UDim2.new(1, 0, 0.26, 0)
 	hdr.BackgroundTransparency = 1
-	hdr.Font = Enum.Font.Oswald
+	hdr.FontFace = UiTheme.FontFaces.HeaderHeavy
 	hdr.Text = headerText
-	hdr.TextColor3 = if unlocked then Color3.fromRGB(90, 220, 110) else Config.Colors.CyanZero
+	hdr.TextColor3 = if unlocked then P.Teal else P.Bone
 	hdr.TextScaled = true
 	hdr.TextXAlignment = Enum.TextXAlignment.Center
+	hdr.ZIndex = 3
 	hdr.Parent = bg
+
+	local divider = Instance.new("Frame")
+	divider.Name = "HeaderDivider"
+	divider.Position = UDim2.fromScale(0, 0.285)
+	divider.Size = UDim2.new(1, 0, 0, 2)
+	divider.BackgroundColor3 = if unlocked then P.Teal else P.Stroke
+	divider.BackgroundTransparency = if unlocked then 0.35 else 0.1
+	divider.BorderSizePixel = 0
+	divider.ZIndex = 3
+	divider.Parent = bg
 
 	if unlocked then
 		local okLbl = Instance.new("TextLabel")
 		okLbl.Name = "UnlockedLabel"
-		okLbl.Position = UDim2.fromScale(0, 0.34)
+		okLbl.Position = UDim2.fromScale(0, 0.35)
 		okLbl.Size = UDim2.fromScale(1, 0.60)
-		okLbl.BackgroundColor3 = Color3.fromRGB(22, 62, 40)
+		okLbl.BackgroundColor3 = Color3.fromRGB(18, 44, 50)
 		okLbl.BorderSizePixel = 0
-		okLbl.Font = Enum.Font.Oswald
+		okLbl.FontFace = UiTheme.FontFaces.Mono
 		okLbl.Text = statusText or "SIGNAL ROUTED"
-		okLbl.TextColor3 = Color3.fromRGB(90, 220, 110)
+		okLbl.TextColor3 = P.Teal
 		okLbl.TextScaled = true
+		okLbl.ZIndex = 3
 		okLbl.Parent = bg
+		local okCorner = Instance.new("UICorner")
+		okCorner.CornerRadius = UDim.new(0, 6)
+		okCorner.Parent = okLbl
+		local okStroke = Instance.new("UIStroke")
+		okStroke.Color = P.Teal
+		okStroke.Thickness = 2
+		okStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		okStroke.Parent = okLbl
+		local okPad = Instance.new("UIPadding")
+		okPad.PaddingLeft = UDim.new(0, 10)
+		okPad.PaddingRight = UDim.new(0, 10)
+		okPad.PaddingTop = UDim.new(0, 6)
+		okPad.PaddingBottom = UDim.new(0, 6)
+		okPad.Parent = okLbl
 		return
 	end
 
 	if statusText and (not pattern or #pattern == 0) then
 		local stLbl = Instance.new("TextLabel")
 		stLbl.Name = "StatusLabel"
-		stLbl.Position = UDim2.fromScale(0, 0.34)
+		stLbl.Position = UDim2.fromScale(0, 0.35)
 		stLbl.Size = UDim2.fromScale(1, 0.60)
-		stLbl.BackgroundColor3 = Color3.fromRGB(36, 22, 18)
+		stLbl.BackgroundColor3 = UiTheme.DarkTint(P.Amber, 0.24)
 		stLbl.BorderSizePixel = 0
-		stLbl.Font = Enum.Font.Oswald
+		stLbl.FontFace = UiTheme.FontFaces.HeaderHeavy
 		stLbl.Text = statusText
-		stLbl.TextColor3 = Config.Colors.WarnAmber
+		stLbl.TextColor3 = P.Amber
 		stLbl.TextScaled = true
 		stLbl.TextWrapped = true
+		stLbl.ZIndex = 3
 		stLbl.Parent = bg
+		local stCorner = Instance.new("UICorner")
+		stCorner.CornerRadius = UDim.new(0, 6)
+		stCorner.Parent = stLbl
+		local stStroke = Instance.new("UIStroke")
+		stStroke.Color = P.Amber
+		stStroke.Thickness = 2
+		stStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		stStroke.Parent = stLbl
+		local stPad = Instance.new("UIPadding")
+		stPad.PaddingLeft = UDim.new(0, 10)
+		stPad.PaddingRight = UDim.new(0, 10)
+		stPad.PaddingTop = UDim.new(0, 6)
+		stPad.PaddingBottom = UDim.new(0, 6)
+		stPad.Parent = stLbl
 		return
 	end
 
 	local row = Instance.new("Frame")
 	row.Name = "ChipsRow"
-	row.Position = UDim2.fromScale(0, 0.34)
-	row.Size = UDim2.fromScale(1, 0.62)
+	row.Position = UDim2.fromScale(0, 0.35)
+	row.Size = UDim2.fromScale(1, 0.61)
 	row.BackgroundTransparency = 1
+	row.ZIndex = 3
 	row.Parent = bg
 
 	local layout = Instance.new("UIListLayout")
 	layout.FillDirection = Enum.FillDirection.Horizontal
 	layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
 	layout.VerticalAlignment = Enum.VerticalAlignment.Center
-	layout.Padding = UDim.new(0, 4)
+	layout.Padding = UDim.new(0, 5)
 	layout.SortOrder = Enum.SortOrder.LayoutOrder
 	layout.Parent = row
 
@@ -807,37 +860,62 @@ local function updateRouterScreenGui(model: Model?, headerText: string, pattern:
 
 	if pattern and #pattern > 0 then
 		for i, tone in ipairs(pattern) do
+			local toneCol = getToneColor(tone)
 			local chip = Instance.new("TextLabel")
 			chip.Name = "Chip_" .. tostring(i)
 			chip.LayoutOrder = i
-			chip.Size = UDim2.new(frac, -4, 1, 0)
-			chip.BackgroundColor3 = getToneColor(tone)
+			chip.Size = UDim2.new(frac, -5, 1, 0)
+			chip.BackgroundColor3 = UiTheme.DarkTint(toneCol, 0.30)
 			chip.BorderSizePixel = 0
-			chip.Font = Enum.Font.Oswald
+			chip.FontFace = UiTheme.FontFaces.Mono
 			chip.Text = string.format("%d\n%s", i, tone)
-			chip.TextColor3 = Config.Colors.InkDark
+			chip.TextColor3 = toneCol:Lerp(P.Bone, 0.22)
 			chip.TextScaled = true
+			chip.ZIndex = 4
 			chip.Parent = row
 			local corner = Instance.new("UICorner")
-			corner.CornerRadius = UDim.new(0, 4)
+			corner.CornerRadius = UDim.new(0, 6)
 			corner.Parent = chip
+			local st = Instance.new("UIStroke")
+			st.Color = toneCol
+			st.Thickness = 2.4
+			st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+			st.Parent = chip
+			local cPad = Instance.new("UIPadding")
+			cPad.PaddingLeft = UDim.new(0, 4)
+			cPad.PaddingRight = UDim.new(0, 4)
+			cPad.PaddingTop = UDim.new(0, 4)
+			cPad.PaddingBottom = UDim.new(0, 4)
+			cPad.Parent = chip
 		end
 	else
 		for i = 1, count do
 			local slot = Instance.new("TextLabel")
 			slot.Name = "Slot_" .. tostring(i)
 			slot.LayoutOrder = i
-			slot.Size = UDim2.new(frac, -4, 1, 0)
-			slot.BackgroundColor3 = Color3.fromRGB(22, 26, 32)
+			slot.Size = UDim2.new(frac, -5, 1, 0)
+			slot.BackgroundColor3 = P.Bg
 			slot.BorderSizePixel = 0
-			slot.Font = Enum.Font.Oswald
+			slot.FontFace = UiTheme.FontFaces.Mono
 			slot.Text = string.format("%d\n---", i)
-			slot.TextColor3 = Config.Colors.BoneMuted
+			slot.TextColor3 = P.Muted
 			slot.TextScaled = true
+			slot.ZIndex = 4
 			slot.Parent = row
 			local corner = Instance.new("UICorner")
-			corner.CornerRadius = UDim.new(0, 4)
+			corner.CornerRadius = UDim.new(0, 6)
 			corner.Parent = slot
+			local st = Instance.new("UIStroke")
+			st.Color = P.Stroke
+			st.Thickness = 1.6
+			st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+			st.Parent = slot
+			local sPad = Instance.new("UIPadding")
+			sPad.PaddingLeft = UDim.new(0, 4)
+			sPad.PaddingRight = UDim.new(0, 4)
+			sPad.PaddingTop = UDim.new(0, 4)
+			sPad.PaddingBottom = UDim.new(0, 4)
+			sPad.Parent = slot
 		end
 	end
 end
@@ -1448,30 +1526,82 @@ local function updateClueTerminalScreenGui(model: Model?, stepIdx: number, targe
 	sg.PixelsPerStud = 120
 	sg.LightInfluence = 0.05
 	sg.ZOffset = 1
+	sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	sg.Parent = screen
 
+	local P = UiTheme.Palette
 	local bg = Instance.new("Frame")
+	bg.Name = "Root"
 	bg.Size = UDim2.fromScale(1, 1)
-	bg.BackgroundColor3 = Color3.fromRGB(10, 14, 18)
 	bg.BorderSizePixel = 0
 	bg.Parent = sg
+	UiTheme.ApplyPanel(bg, {
+		accentTop = P.Teal,
+		cornerRadius = 6,
+		strokeColor = if inspected then P.Teal else P.Stroke,
+		strokeThickness = 2,
+		transparency = 0,
+	})
+
+	local pad = Instance.new("UIPadding")
+	pad.PaddingLeft = UDim.new(0, 12)
+	pad.PaddingRight = UDim.new(0, 12)
+	pad.PaddingTop = UDim.new(0, 10)
+	pad.PaddingBottom = UDim.new(0, 10)
+	pad.Parent = bg
+
+	local tagLbl = Instance.new("TextLabel")
+	tagLbl.Name = "StepTag"
+	tagLbl.Size = UDim2.fromScale(1, 0.24)
+	tagLbl.BackgroundTransparency = 1
+	tagLbl.FontFace = UiTheme.FontFaces.Mono
+	tagLbl.Text = if inspected then string.format("SEQUENCE STEP #%d", stepIdx) else string.format("SEQUENCE LOG #%d", stepIdx)
+	tagLbl.TextColor3 = if inspected then P.Teal else P.Muted
+	tagLbl.TextScaled = true
+	tagLbl.ZIndex = 3
+	tagLbl.Parent = bg
 
 	local lbl = Instance.new("TextLabel")
-	lbl.Size = UDim2.new(1, -12, 1, -12)
-	lbl.Position = UDim2.fromOffset(6, 6)
+	lbl.Name = "StationLabel"
+	lbl.Position = UDim2.fromScale(0, 0.27)
+	lbl.Size = UDim2.fromScale(1, 0.42)
 	lbl.BackgroundTransparency = 1
-	lbl.Font = Enum.Font.Oswald
+	lbl.FontFace = UiTheme.FontFaces.HeaderHeavy
 	lbl.TextScaled = true
 	lbl.TextWrapped = true
 	local stationName = Config.PhaseStationLabels[targetStationId] or targetStationId
-	if inspected then
-		lbl.Text = string.format("SEQUENCE STEP #%d\n%s\n[LOGGED]", stepIdx, stationName)
-		lbl.TextColor3 = Color3.fromRGB(90, 220, 110)
-	else
-		lbl.Text = string.format("SEQUENCE LOG #%d\n%s", stepIdx, stationName)
-		lbl.TextColor3 = Config.Colors.CyanZero
-	end
+	lbl.Text = stationName
+	lbl.TextColor3 = if inspected then P.Teal else P.Bone
+	lbl.ZIndex = 3
 	lbl.Parent = bg
+
+	local statusPill = Instance.new("TextLabel")
+	statusPill.Name = "StatusChip"
+	statusPill.AnchorPoint = Vector2.new(0.5, 1)
+	statusPill.Position = UDim2.fromScale(0.5, 1)
+	statusPill.Size = UDim2.fromScale(0.76, 0.24)
+	statusPill.BackgroundColor3 = if inspected then Color3.fromRGB(18, 44, 50) else P.Bg
+	statusPill.BorderSizePixel = 0
+	statusPill.FontFace = UiTheme.FontFaces.Mono
+	statusPill.Text = if inspected then "[LOGGED]" else "INSPECT TO LOG"
+	statusPill.TextColor3 = if inspected then P.Teal else P.Muted
+	statusPill.TextScaled = true
+	statusPill.ZIndex = 3
+	statusPill.Parent = bg
+	local sCorner = Instance.new("UICorner")
+	sCorner.CornerRadius = UDim.new(0, 5)
+	sCorner.Parent = statusPill
+	local sStroke = Instance.new("UIStroke")
+	sStroke.Color = if inspected then P.Teal else P.Stroke
+	sStroke.Thickness = 1.8
+	sStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	sStroke.Parent = statusPill
+	local sPad = Instance.new("UIPadding")
+	sPad.PaddingLeft = UDim.new(0, 8)
+	sPad.PaddingRight = UDim.new(0, 8)
+	sPad.PaddingTop = UDim.new(0, 3)
+	sPad.PaddingBottom = UDim.new(0, 3)
+	sPad.Parent = statusPill
 end
 
 local function buildAct3RuntimeTactical(mapFolder: Instance)
