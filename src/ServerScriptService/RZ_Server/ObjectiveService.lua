@@ -734,7 +734,9 @@ local function updateRouterScreenGui(model: Model?, headerText: string, pattern:
 	sg.Parent = screen
 
 	local P = UiTheme.Palette
-	local isWarnBanner = (not unlocked) and (statusText ~= nil) and (not pattern or #pattern == 0)
+	local cleanHeader = string.gsub(headerText, "\226\128\148", ":")
+	local cleanStatus = if statusText ~= nil then string.gsub(statusText, "\226\128\148", ":") else nil
+	local isAlertStatus = (not unlocked) and cleanStatus ~= nil and (string.find(cleanStatus, "ROTATED") ~= nil or string.find(cleanStatus, "LOCKED") ~= nil)
 
 	local bg = Instance.new("Frame")
 	bg.Name = "Root"
@@ -742,10 +744,10 @@ local function updateRouterScreenGui(model: Model?, headerText: string, pattern:
 	bg.BorderSizePixel = 0
 	bg.Parent = sg
 	UiTheme.ApplyPanel(bg, {
-		accentTop = if isWarnBanner then P.Amber else P.Teal,
-		cornerRadius = 6,
-		strokeColor = if unlocked then P.Teal elseif isWarnBanner then P.Amber else P.Stroke,
-		strokeThickness = 2,
+		bg = P.Bg,
+		cornerRadius = 0,
+		strokeColor = if unlocked then P.Signal elseif isAlertStatus then P.Danger else P.Stroke,
+		strokeThickness = 1,
 		transparency = 0,
 	})
 
@@ -758,22 +760,28 @@ local function updateRouterScreenGui(model: Model?, headerText: string, pattern:
 
 	local hdr = Instance.new("TextLabel")
 	hdr.Name = "Header"
-	hdr.Size = UDim2.new(1, 0, 0.26, 0)
+	hdr.Size = UDim2.new(1, 0, 0.25, 0)
 	hdr.BackgroundTransparency = 1
-	hdr.FontFace = UiTheme.FontFaces.HeaderHeavy
-	hdr.Text = headerText
-	hdr.TextColor3 = if unlocked then P.Teal else P.Bone
+	hdr.FontFace = UiTheme.FontFaces.Mono
+	hdr.Text = string.upper(cleanHeader)
+	hdr.TextColor3 = if unlocked then P.Signal else P.Bone
 	hdr.TextScaled = true
+	hdr.TextTruncate = Enum.TextTruncate.AtEnd
 	hdr.TextXAlignment = Enum.TextXAlignment.Center
+	hdr.TextYAlignment = Enum.TextYAlignment.Center
 	hdr.ZIndex = 3
 	hdr.Parent = bg
+	local hdrLimit = Instance.new("UITextSizeConstraint")
+	hdrLimit.MinTextSize = 14
+	hdrLimit.MaxTextSize = 42
+	hdrLimit.Parent = hdr
 
 	local divider = Instance.new("Frame")
 	divider.Name = "HeaderDivider"
-	divider.Position = UDim2.fromScale(0, 0.285)
-	divider.Size = UDim2.new(1, 0, 0, 2)
-	divider.BackgroundColor3 = if unlocked then P.Teal else P.Stroke
-	divider.BackgroundTransparency = if unlocked then 0.35 else 0.1
+	divider.Position = UDim2.fromScale(0, 0.28)
+	divider.Size = UDim2.new(1, 0, 0, 1)
+	divider.BackgroundColor3 = if unlocked then P.Signal elseif isAlertStatus then P.Danger else P.Stroke
+	divider.BackgroundTransparency = 0
 	divider.BorderSizePixel = 0
 	divider.ZIndex = 3
 	divider.Parent = bg
@@ -781,22 +789,23 @@ local function updateRouterScreenGui(model: Model?, headerText: string, pattern:
 	if unlocked then
 		local okLbl = Instance.new("TextLabel")
 		okLbl.Name = "UnlockedLabel"
-		okLbl.Position = UDim2.fromScale(0, 0.35)
-		okLbl.Size = UDim2.fromScale(1, 0.60)
-		okLbl.BackgroundColor3 = Color3.fromRGB(18, 44, 50)
+		okLbl.Position = UDim2.fromScale(0, 0.34)
+		okLbl.Size = UDim2.fromScale(1, 0.62)
+		okLbl.BackgroundColor3 = P.Panel
 		okLbl.BorderSizePixel = 0
 		okLbl.FontFace = UiTheme.FontFaces.Mono
-		okLbl.Text = statusText or "SIGNAL ROUTED"
-		okLbl.TextColor3 = P.Teal
+		okLbl.Text = string.upper(cleanStatus or "SIGNAL ROUTED")
+		okLbl.TextColor3 = P.Signal
 		okLbl.TextScaled = true
+		okLbl.TextWrapped = true
 		okLbl.ZIndex = 3
 		okLbl.Parent = bg
 		local okCorner = Instance.new("UICorner")
-		okCorner.CornerRadius = UDim.new(0, 6)
+		okCorner.CornerRadius = UDim.new(0, 2)
 		okCorner.Parent = okLbl
 		local okStroke = Instance.new("UIStroke")
-		okStroke.Color = P.Teal
-		okStroke.Thickness = 2
+		okStroke.Color = P.Signal
+		okStroke.Thickness = 1
 		okStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 		okStroke.Parent = okLbl
 		local okPad = Instance.new("UIPadding")
@@ -805,29 +814,33 @@ local function updateRouterScreenGui(model: Model?, headerText: string, pattern:
 		okPad.PaddingTop = UDim.new(0, 6)
 		okPad.PaddingBottom = UDim.new(0, 6)
 		okPad.Parent = okLbl
+		local okLimit = Instance.new("UITextSizeConstraint")
+		okLimit.MinTextSize = 16
+		okLimit.MaxTextSize = 48
+		okLimit.Parent = okLbl
 		return
 	end
 
-	if statusText and (not pattern or #pattern == 0) then
+	if cleanStatus and (not pattern or #pattern == 0) then
 		local stLbl = Instance.new("TextLabel")
 		stLbl.Name = "StatusLabel"
-		stLbl.Position = UDim2.fromScale(0, 0.35)
-		stLbl.Size = UDim2.fromScale(1, 0.60)
-		stLbl.BackgroundColor3 = UiTheme.DarkTint(P.Amber, 0.24)
+		stLbl.Position = UDim2.fromScale(0, 0.34)
+		stLbl.Size = UDim2.fromScale(1, 0.62)
+		stLbl.BackgroundColor3 = P.Panel
 		stLbl.BorderSizePixel = 0
-		stLbl.FontFace = UiTheme.FontFaces.HeaderHeavy
-		stLbl.Text = statusText
-		stLbl.TextColor3 = P.Amber
+		stLbl.FontFace = UiTheme.FontFaces.Mono
+		stLbl.Text = string.upper(cleanStatus)
+		stLbl.TextColor3 = if isAlertStatus then P.DangerText else P.Bone
 		stLbl.TextScaled = true
 		stLbl.TextWrapped = true
 		stLbl.ZIndex = 3
 		stLbl.Parent = bg
 		local stCorner = Instance.new("UICorner")
-		stCorner.CornerRadius = UDim.new(0, 6)
+		stCorner.CornerRadius = UDim.new(0, 2)
 		stCorner.Parent = stLbl
 		local stStroke = Instance.new("UIStroke")
-		stStroke.Color = P.Amber
-		stStroke.Thickness = 2
+		stStroke.Color = if isAlertStatus then P.Danger else P.Stroke
+		stStroke.Thickness = 1
 		stStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 		stStroke.Parent = stLbl
 		local stPad = Instance.new("UIPadding")
@@ -836,13 +849,17 @@ local function updateRouterScreenGui(model: Model?, headerText: string, pattern:
 		stPad.PaddingTop = UDim.new(0, 6)
 		stPad.PaddingBottom = UDim.new(0, 6)
 		stPad.Parent = stLbl
+		local stLimit = Instance.new("UITextSizeConstraint")
+		stLimit.MinTextSize = 14
+		stLimit.MaxTextSize = 40
+		stLimit.Parent = stLbl
 		return
 	end
 
 	local row = Instance.new("Frame")
 	row.Name = "ChipsRow"
-	row.Position = UDim2.fromScale(0, 0.35)
-	row.Size = UDim2.fromScale(1, 0.61)
+	row.Position = UDim2.fromScale(0, 0.34)
+	row.Size = UDim2.fromScale(1, 0.62)
 	row.BackgroundTransparency = 1
 	row.ZIndex = 3
 	row.Parent = bg
@@ -865,20 +882,20 @@ local function updateRouterScreenGui(model: Model?, headerText: string, pattern:
 			chip.Name = "Chip_" .. tostring(i)
 			chip.LayoutOrder = i
 			chip.Size = UDim2.new(frac, -5, 1, 0)
-			chip.BackgroundColor3 = UiTheme.DarkTint(toneCol, 0.30)
+			chip.BackgroundColor3 = P.Panel
 			chip.BorderSizePixel = 0
 			chip.FontFace = UiTheme.FontFaces.Mono
 			chip.Text = string.format("%d\n%s", i, tone)
-			chip.TextColor3 = toneCol:Lerp(P.Bone, 0.22)
+			chip.TextColor3 = toneCol
 			chip.TextScaled = true
 			chip.ZIndex = 4
 			chip.Parent = row
 			local corner = Instance.new("UICorner")
-			corner.CornerRadius = UDim.new(0, 6)
+			corner.CornerRadius = UDim.new(0, 2)
 			corner.Parent = chip
 			local st = Instance.new("UIStroke")
 			st.Color = toneCol
-			st.Thickness = 2.4
+			st.Thickness = 1
 			st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 			st.Parent = chip
 			local cPad = Instance.new("UIPadding")
@@ -887,6 +904,10 @@ local function updateRouterScreenGui(model: Model?, headerText: string, pattern:
 			cPad.PaddingTop = UDim.new(0, 4)
 			cPad.PaddingBottom = UDim.new(0, 4)
 			cPad.Parent = chip
+			local cLimit = Instance.new("UITextSizeConstraint")
+			cLimit.MinTextSize = 14
+			cLimit.MaxTextSize = 36
+			cLimit.Parent = chip
 		end
 	else
 		for i = 1, count do
@@ -903,11 +924,11 @@ local function updateRouterScreenGui(model: Model?, headerText: string, pattern:
 			slot.ZIndex = 4
 			slot.Parent = row
 			local corner = Instance.new("UICorner")
-			corner.CornerRadius = UDim.new(0, 6)
+			corner.CornerRadius = UDim.new(0, 2)
 			corner.Parent = slot
 			local st = Instance.new("UIStroke")
 			st.Color = P.Stroke
-			st.Thickness = 1.6
+			st.Thickness = 1
 			st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 			st.Parent = slot
 			local sPad = Instance.new("UIPadding")
@@ -916,6 +937,10 @@ local function updateRouterScreenGui(model: Model?, headerText: string, pattern:
 			sPad.PaddingTop = UDim.new(0, 4)
 			sPad.PaddingBottom = UDim.new(0, 4)
 			sPad.Parent = slot
+			local sLimit = Instance.new("UITextSizeConstraint")
+			sLimit.MinTextSize = 14
+			sLimit.MaxTextSize = 34
+			sLimit.Parent = slot
 		end
 	end
 end
@@ -1536,10 +1561,10 @@ local function updateClueTerminalScreenGui(model: Model?, stepIdx: number, targe
 	bg.BorderSizePixel = 0
 	bg.Parent = sg
 	UiTheme.ApplyPanel(bg, {
-		accentTop = P.Teal,
-		cornerRadius = 6,
-		strokeColor = if inspected then P.Teal else P.Stroke,
-		strokeThickness = 2,
+		bg = P.Bg,
+		cornerRadius = 0,
+		strokeColor = if inspected then P.Signal else P.Stroke,
+		strokeThickness = 1,
 		transparency = 0,
 	})
 
@@ -1552,48 +1577,66 @@ local function updateClueTerminalScreenGui(model: Model?, stepIdx: number, targe
 
 	local tagLbl = Instance.new("TextLabel")
 	tagLbl.Name = "StepTag"
-	tagLbl.Size = UDim2.fromScale(1, 0.24)
+	tagLbl.Size = UDim2.fromScale(1, 0.22)
 	tagLbl.BackgroundTransparency = 1
 	tagLbl.FontFace = UiTheme.FontFaces.Mono
 	tagLbl.Text = if inspected then string.format("SEQUENCE STEP #%d", stepIdx) else string.format("SEQUENCE LOG #%d", stepIdx)
-	tagLbl.TextColor3 = if inspected then P.Teal else P.Muted
+	tagLbl.TextColor3 = if inspected then P.Signal else P.Muted
 	tagLbl.TextScaled = true
+	tagLbl.TextTruncate = Enum.TextTruncate.AtEnd
 	tagLbl.ZIndex = 3
 	tagLbl.Parent = bg
+	local tagLimit = Instance.new("UITextSizeConstraint")
+	tagLimit.MinTextSize = 14
+	tagLimit.MaxTextSize = 32
+	tagLimit.Parent = tagLbl
+
+	local divider = Instance.new("Frame")
+	divider.Name = "Divider"
+	divider.Position = UDim2.fromScale(0, 0.25)
+	divider.Size = UDim2.new(1, 0, 0, 1)
+	divider.BackgroundColor3 = if inspected then P.Signal else P.Stroke
+	divider.BorderSizePixel = 0
+	divider.ZIndex = 3
+	divider.Parent = bg
 
 	local lbl = Instance.new("TextLabel")
 	lbl.Name = "StationLabel"
-	lbl.Position = UDim2.fromScale(0, 0.27)
-	lbl.Size = UDim2.fromScale(1, 0.42)
+	lbl.Position = UDim2.fromScale(0, 0.29)
+	lbl.Size = UDim2.fromScale(1, 0.41)
 	lbl.BackgroundTransparency = 1
-	lbl.FontFace = UiTheme.FontFaces.HeaderHeavy
+	lbl.FontFace = UiTheme.FontFaces.Mono
 	lbl.TextScaled = true
 	lbl.TextWrapped = true
-	local stationName = Config.PhaseStationLabels[targetStationId] or targetStationId
-	lbl.Text = stationName
-	lbl.TextColor3 = if inspected then P.Teal else P.Bone
+	local stationName = string.gsub(Config.PhaseStationLabels[targetStationId] or targetStationId, "\226\128\148", ":")
+	lbl.Text = string.upper(stationName)
+	lbl.TextColor3 = if inspected then P.Signal else P.Bone
 	lbl.ZIndex = 3
 	lbl.Parent = bg
+	local lblLimit = Instance.new("UITextSizeConstraint")
+	lblLimit.MinTextSize = 18
+	lblLimit.MaxTextSize = 48
+	lblLimit.Parent = lbl
 
 	local statusPill = Instance.new("TextLabel")
 	statusPill.Name = "StatusChip"
 	statusPill.AnchorPoint = Vector2.new(0.5, 1)
 	statusPill.Position = UDim2.fromScale(0.5, 1)
 	statusPill.Size = UDim2.fromScale(0.76, 0.24)
-	statusPill.BackgroundColor3 = if inspected then Color3.fromRGB(18, 44, 50) else P.Bg
+	statusPill.BackgroundColor3 = P.Panel
 	statusPill.BorderSizePixel = 0
 	statusPill.FontFace = UiTheme.FontFaces.Mono
-	statusPill.Text = if inspected then "[LOGGED]" else "INSPECT TO LOG"
-	statusPill.TextColor3 = if inspected then P.Teal else P.Muted
+	statusPill.Text = if inspected then "LOGGED" else "INSPECT TO LOG"
+	statusPill.TextColor3 = if inspected then P.Signal else P.Muted
 	statusPill.TextScaled = true
 	statusPill.ZIndex = 3
 	statusPill.Parent = bg
 	local sCorner = Instance.new("UICorner")
-	sCorner.CornerRadius = UDim.new(0, 5)
+	sCorner.CornerRadius = UDim.new(0, 2)
 	sCorner.Parent = statusPill
 	local sStroke = Instance.new("UIStroke")
-	sStroke.Color = if inspected then P.Teal else P.Stroke
-	sStroke.Thickness = 1.8
+	sStroke.Color = if inspected then P.Signal else P.Stroke
+	sStroke.Thickness = 1
 	sStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	sStroke.Parent = statusPill
 	local sPad = Instance.new("UIPadding")
@@ -1602,6 +1645,10 @@ local function updateClueTerminalScreenGui(model: Model?, stepIdx: number, targe
 	sPad.PaddingTop = UDim.new(0, 3)
 	sPad.PaddingBottom = UDim.new(0, 3)
 	sPad.Parent = statusPill
+	local sLimit = Instance.new("UITextSizeConstraint")
+	sLimit.MinTextSize = 14
+	sLimit.MaxTextSize = 28
+	sLimit.Parent = statusPill
 end
 
 local function buildAct3RuntimeTactical(mapFolder: Instance)

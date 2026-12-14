@@ -24,15 +24,16 @@ local localPlayer = Players.LocalPlayer
 local camViewportConn: RBXScriptConnection? = nil
 
 local MANAGED_GUIS: { [string]: ScaleSpec } = {
-	MainMenuGui = { baseW = 1280, baseH = 720, minScale = 0.58, maxScale = 1.15, touchMinScale = 0.64 },
-	LobbyGui = { baseW = 1280, baseH = 720, minScale = 0.56, maxScale = 1.12 },
+	MainMenuGui = { baseW = 1280, baseH = 720, minScale = 0.64, maxScale = 1.15, touchMinScale = 0.64 },
+	LobbyGui = { baseW = 1280, baseH = 720, minScale = 0.60, maxScale = 1.12, touchMinScale = 0.64 },
 	GameplayHudGui = { baseW = 1280, baseH = 720, minScale = 0.56, maxScale = 1.12 },
-	StoreGui = { baseW = 1280, baseH = 720, minScale = 0.58, maxScale = 1.10, touchMinScale = 0.64 },
+	StoreGui = { baseW = 1280, baseH = 720, minScale = 0.64, maxScale = 1.10, touchMinScale = 0.64 },
 	EndScreenGui = { baseW = 1280, baseH = 720, minScale = 0.58, maxScale = 1.12 },
 	ChallengeGui = { baseW = 1280, baseH = 720, minScale = 0.58, maxScale = 1.12 },
 	RZ_SpectateGui = { baseW = 1280, baseH = 720, minScale = 0.56, maxScale = 1.12 },
 	RZ_SubtitleGui = { baseW = 1280, baseH = 720, minScale = 0.56, maxScale = 1.12 },
-	RZ_QueueGui = { baseW = 1280, baseH = 720, minScale = 0.56, maxScale = 1.12 },
+	RZ_QueueGui = { baseW = 1280, baseH = 720, minScale = 0.60, maxScale = 1.12, touchMinScale = 0.64 },
+	RZ_LiftOverlayGui = { baseW = 1280, baseH = 720, minScale = 0.60, maxScale = 1.12, touchMinScale = 0.64 },
 }
 
 local function ensureGuiScale(gui: ScreenGui, spec: ScaleSpec, vp: Vector2, isTouch: boolean)

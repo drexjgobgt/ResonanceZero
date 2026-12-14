@@ -37,11 +37,10 @@ local function isReduced(): boolean
 	return reduceFlashing or GuiService.ReducedMotionEnabled
 end
 
--- In-cab descent screen overlay refs (Refined RZ telemetry bar, visible only during active lift descent)
+-- In-cab descent screen overlay refs (Facility Terminal v3 telemetry bar, visible only during active lift descent)
 local liftOverlayGui: ScreenGui? = nil
 local liftOverlayScale: UIScale? = nil
-local liftOverlayTopAccent: Frame? = nil
-local liftOverlaySideBar: Frame? = nil
+local liftOverlayBar: Frame? = nil
 local liftOverlayStroke: UIStroke? = nil
 local liftOverlayPhaseLbl: TextLabel? = nil
 local liftOverlayFloorChip: Frame? = nil
@@ -56,7 +55,9 @@ local function updateLiftOverlayScale()
 	local cam = workspace.CurrentCamera
 	local vp = if cam then cam.ViewportSize else Vector2.new(1280, 720)
 	if vp.X <= 1 or vp.Y <= 1 then return end
-	liftOverlayScale.Scale = math.clamp(math.min(vp.X / 1280, vp.Y / 720), 0.56, 1.12)
+	local isTouch = (UiTheme.GetPreferredInput() == "Touch")
+	local minScale = if isTouch then 0.64 else 0.60
+	liftOverlayScale.Scale = math.clamp(math.min(vp.X / 1280, vp.Y / 720), minScale, 1.12)
 end
 
 local function ensureLiftOverlayGui(): ScreenGui?
@@ -91,42 +92,26 @@ local function ensureLiftOverlayGui(): ScreenGui?
 	bar.Name = "LiftTelemetryBar"
 	bar.AnchorPoint = Vector2.new(0.5, 0)
 	bar.Position = UDim2.new(0.5, 0, 0, 12)
-	bar.Size = UDim2.new(0, 0, 0, 56)
+	bar.Size = UDim2.new(0, 0, 0, 44)
 	bar.AutomaticSize = Enum.AutomaticSize.X
 	bar.ClipsDescendants = true
 	bar.ZIndex = 10
 	bar.Parent = sg
 	UiTheme.ApplyPanel(bar, {
-		bg = UiTheme.Palette.Steel,
-		transparency = 0.06,
-		cornerRadius = 8,
+		bg = UiTheme.Palette.Panel,
+		transparency = 0.12,
+		cornerRadius = 2,
 		strokeColor = UiTheme.Palette.Stroke,
 		strokeThickness = 1,
 		strokeTransparency = 0,
-		accentTop = UiTheme.Palette.Teal,
 	})
+	liftOverlayBar = bar
 	liftOverlayStroke = bar:FindFirstChildOfClass("UIStroke")
-	local topAcc = bar:FindFirstChild("RZ_ThemeAccentTop")
-	liftOverlayTopAccent = if topAcc and topAcc:IsA("Frame") then topAcc else nil
 
 	local barSizeCon = Instance.new("UISizeConstraint")
-	barSizeCon.MinSize = Vector2.new(340, 56)
-	barSizeCon.MaxSize = Vector2.new(640, 62)
+	barSizeCon.MinSize = Vector2.new(300, 44)
+	barSizeCon.MaxSize = Vector2.new(600, 48)
 	barSizeCon.Parent = bar
-
-	local sideBar = Instance.new("Frame")
-	sideBar.Name = "AccentBar"
-	sideBar.AnchorPoint = Vector2.new(0, 0.5)
-	sideBar.Position = UDim2.new(0, 5, 0.5, 0)
-	sideBar.Size = UDim2.new(0, 4, 1, -14)
-	sideBar.BackgroundColor3 = UiTheme.Palette.Teal
-	sideBar.BorderSizePixel = 0
-	sideBar.ZIndex = 12
-	sideBar.Parent = bar
-	local sbCorner = Instance.new("UICorner")
-	sbCorner.CornerRadius = UDim.new(0, 2)
-	sbCorner.Parent = sideBar
-	liftOverlaySideBar = sideBar
 
 	local row = Instance.new("Frame")
 	row.Name = "Row"
@@ -137,53 +122,22 @@ local function ensureLiftOverlayGui(): ScreenGui?
 	row.Parent = bar
 
 	local rowPad = Instance.new("UIPadding")
-	rowPad.PaddingLeft = UDim.new(0, 18)
-	rowPad.PaddingRight = UDim.new(0, 14)
+	rowPad.PaddingLeft = UDim.new(0, 14)
+	rowPad.PaddingRight = UDim.new(0, 12)
 	rowPad.Parent = row
 
 	local rowLayout = Instance.new("UIListLayout")
 	rowLayout.FillDirection = Enum.FillDirection.Horizontal
 	rowLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
 	rowLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-	rowLayout.Padding = UDim.new(0, 14)
+	rowLayout.Padding = UDim.new(0, 12)
 	rowLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	rowLayout.Parent = row
 
-	local titleCol = Instance.new("Frame")
-	titleCol.Name = "TitleColumn"
-	titleCol.LayoutOrder = 1
-	titleCol.Size = UDim2.new(0, 0, 0, 38)
-	titleCol.AutomaticSize = Enum.AutomaticSize.X
-	titleCol.BackgroundTransparency = 1
-	titleCol.ZIndex = 12
-	titleCol.Parent = row
-
-	local colLayout = Instance.new("UIListLayout")
-	colLayout.FillDirection = Enum.FillDirection.Vertical
-	colLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
-	colLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-	colLayout.Padding = UDim.new(0, 2)
-	colLayout.SortOrder = Enum.SortOrder.LayoutOrder
-	colLayout.Parent = titleCol
-
-	local eyebrow = Instance.new("TextLabel")
-	eyebrow.Name = "Eyebrow"
-	eyebrow.LayoutOrder = 1
-	eyebrow.Size = UDim2.new(0, 0, 0, 15)
-	eyebrow.AutomaticSize = Enum.AutomaticSize.X
-	eyebrow.BackgroundTransparency = 1
-	eyebrow.FontFace = UiTheme.FontFaces.Header
-	eyebrow.Text = "ELEVATOR CAB // DESCENT"
-	eyebrow.TextColor3 = UiTheme.Palette.Muted
-	eyebrow.TextSize = 11
-	eyebrow.TextXAlignment = Enum.TextXAlignment.Left
-	eyebrow.ZIndex = 13
-	eyebrow.Parent = titleCol
-
 	local phaseLbl = Instance.new("TextLabel")
 	phaseLbl.Name = "PhaseStatus"
-	phaseLbl.LayoutOrder = 2
-	phaseLbl.Size = UDim2.new(0, 0, 0, 18)
+	phaseLbl.LayoutOrder = 1
+	phaseLbl.Size = UDim2.new(0, 0, 1, 0)
 	phaseLbl.AutomaticSize = Enum.AutomaticSize.X
 	phaseLbl.BackgroundTransparency = 1
 	phaseLbl.FontFace = UiTheme.FontFaces.Mono
@@ -191,20 +145,22 @@ local function ensureLiftOverlayGui(): ScreenGui?
 	phaseLbl.TextColor3 = UiTheme.Palette.Bone
 	phaseLbl.TextSize = 13
 	phaseLbl.TextXAlignment = Enum.TextXAlignment.Left
+	phaseLbl.TextYAlignment = Enum.TextYAlignment.Center
 	phaseLbl.ZIndex = 13
-	phaseLbl.Parent = titleCol
+	phaseLbl.Parent = row
 	liftOverlayPhaseLbl = phaseLbl
 
-	local floorChip, _ = UiTheme.MakeChip(row, "B1", "active")
+	local floorChip, _ = UiTheme.MakeChip(row, "B1", "empty")
 	floorChip.Name = "FloorChip"
 	floorChip.LayoutOrder = 2
-	floorChip.Size = UDim2.fromOffset(60, 32)
+	floorChip.Size = UDim2.fromOffset(56, 26)
 	floorChip.ZIndex = 13
 	liftOverlayFloorChip = floorChip
 	liftOverlayFloorStroke = floorChip:FindFirstChildOfClass("UIStroke")
 	local flLbl = floorChip:FindFirstChild("Label")
 	if flLbl and flLbl:IsA("TextLabel") then
-		flLbl.TextSize = 16
+		flLbl.TextSize = 13
+		flLbl.TextColor3 = UiTheme.Palette.Bone
 		flLbl.ZIndex = 14
 		liftOverlayFloorLbl = flLbl
 	end
@@ -212,13 +168,13 @@ local function ensureLiftOverlayGui(): ScreenGui?
 	local signalChip, _ = UiTheme.MakeChip(row, "LINK OK", "done")
 	signalChip.Name = "SignalChip"
 	signalChip.LayoutOrder = 3
-	signalChip.Size = UDim2.fromOffset(88, 32)
+	signalChip.Size = UDim2.fromOffset(84, 26)
 	signalChip.ZIndex = 13
 	liftOverlaySignalChip = signalChip
 	liftOverlaySignalStroke = signalChip:FindFirstChildOfClass("UIStroke")
 	local sigLbl = signalChip:FindFirstChild("Label")
 	if sigLbl and sigLbl:IsA("TextLabel") then
-		sigLbl.TextSize = 13
+		sigLbl.TextSize = 12
 		sigLbl.ZIndex = 14
 		liftOverlaySignalLbl = sigLbl
 	end
@@ -235,15 +191,9 @@ local function setLiftOverlayVisible(visible: boolean)
 	sg.Enabled = visible
 end
 
-local function setLiftOverlayAccent(color: Color3, isDanger: boolean)
-	if liftOverlayTopAccent then
-		liftOverlayTopAccent.BackgroundColor3 = color
-	end
-	if liftOverlaySideBar then
-		liftOverlaySideBar.BackgroundColor3 = color
-	end
+local function setLiftOverlayAccent(isDanger: boolean)
 	if liftOverlayStroke then
-		liftOverlayStroke.Color = if isDanger then UiTheme.Palette.Crimson else UiTheme.Palette.Stroke
+		liftOverlayStroke.Color = if isDanger then UiTheme.Palette.Danger else UiTheme.Palette.Stroke
 	end
 end
 
@@ -254,16 +204,23 @@ local function setLiftOverlayPhase(text: string, color: Color3?)
 	end
 end
 
-local function setLiftOverlayFloor(floorLabel: string)
+local function setLiftOverlayFloor(floorLabel: string, isDanger: boolean?)
 	if not liftOverlayFloorChip or not liftOverlayFloorLbl or not liftOverlayFloorStroke then return end
 	local isZero = (floorLabel == "SUB-LEVEL ZERO")
-	local col = if isZero then UiTheme.Palette.Teal else UiTheme.Palette.Crimson
+	local textCol = if isDanger
+		then UiTheme.Palette.DangerText
+		elseif isZero then UiTheme.Palette.Signal
+		else UiTheme.Palette.Bone
+	local strokeCol = if isDanger
+		then UiTheme.Palette.Danger
+		elseif isZero then UiTheme.Palette.Signal
+		else UiTheme.Palette.Stroke
 	liftOverlayFloorLbl.Text = floorLabel
-	liftOverlayFloorLbl.TextColor3 = col
-	liftOverlayFloorChip.BackgroundColor3 = UiTheme.DarkTint(col, 0.28)
-	liftOverlayFloorStroke.Color = col
+	liftOverlayFloorLbl.TextColor3 = textCol
+	liftOverlayFloorChip.BackgroundColor3 = UiTheme.Palette.Bg
+	liftOverlayFloorStroke.Color = strokeCol
 	if not isReduced() then
-		UiTheme.Pop(liftOverlayFloorChip, 1.09, 0.16)
+		UiTheme.Pop(liftOverlayFloorChip, 1.06, 0.14)
 	end
 end
 
@@ -271,14 +228,14 @@ local function setLiftOverlaySignal(isLost: boolean)
 	if not liftOverlaySignalChip or not liftOverlaySignalLbl or not liftOverlaySignalStroke then return end
 	if isLost then
 		liftOverlaySignalLbl.Text = "0.0 Hz LOCK"
-		liftOverlaySignalLbl.TextColor3 = UiTheme.Palette.Crimson
-		liftOverlaySignalChip.BackgroundColor3 = UiTheme.DarkTint(UiTheme.Palette.Crimson, 0.32)
-		liftOverlaySignalStroke.Color = UiTheme.Palette.Crimson
+		liftOverlaySignalLbl.TextColor3 = UiTheme.Palette.DangerText
+		liftOverlaySignalChip.BackgroundColor3 = UiTheme.Palette.Bg
+		liftOverlaySignalStroke.Color = UiTheme.Palette.Danger
 	else
 		liftOverlaySignalLbl.Text = "LINK OK"
-		liftOverlaySignalLbl.TextColor3 = UiTheme.Palette.Teal
-		liftOverlaySignalChip.BackgroundColor3 = UiTheme.DarkTint(UiTheme.Palette.Teal, 0.28)
-		liftOverlaySignalStroke.Color = UiTheme.Palette.Teal
+		liftOverlaySignalLbl.TextColor3 = UiTheme.Palette.Signal
+		liftOverlaySignalChip.BackgroundColor3 = UiTheme.Palette.Bg
+		liftOverlaySignalStroke.Color = UiTheme.Palette.Signal
 	end
 end
 
@@ -341,13 +298,12 @@ local function ensureFloorSurface(cab: Model?): (TextLabel?, Frame?)
 	bg.ClipsDescendants = true
 	bg.Parent = sg
 	UiTheme.ApplyPanel(bg, {
-		bg = UiTheme.Palette.Steel,
+		bg = UiTheme.Palette.Panel,
 		transparency = 0,
-		cornerRadius = 6,
-		strokeColor = UiTheme.Palette.Crimson,
-		strokeThickness = 3,
-		strokeTransparency = 0.15,
-		accentTop = UiTheme.Palette.Crimson,
+		cornerRadius = 2,
+		strokeColor = UiTheme.Palette.Stroke,
+		strokeThickness = 2,
+		strokeTransparency = 0,
 	})
 
 	local deckLbl = Instance.new("TextLabel")
@@ -371,7 +327,7 @@ local function ensureFloorSurface(cab: Model?): (TextLabel?, Frame?)
 	lbl.BackgroundTransparency = 1
 	lbl.FontFace = UiTheme.FontFaces.Mono
 	lbl.Text = "B1"
-	lbl.TextColor3 = UiTheme.Palette.Crimson
+	lbl.TextColor3 = UiTheme.Palette.Bone
 	lbl.TextScaled = true
 	lbl.ZIndex = 2
 	lbl.Parent = bg
@@ -406,13 +362,12 @@ local function ensureWallMonitor(cab: Model?): (Frame?, Frame?, { Frame }, Frame
 		root.ClipsDescendants = true
 		root.Parent = sg
 		UiTheme.ApplyPanel(root, {
-			bg = UiTheme.Palette.Steel,
+			bg = UiTheme.Palette.Panel,
 			transparency = 0,
-			cornerRadius = 8,
+			cornerRadius = 2,
 			strokeColor = UiTheme.Palette.Stroke,
-			strokeThickness = 3,
+			strokeThickness = 2,
 			strokeTransparency = 0,
-			accentTop = UiTheme.Palette.Teal,
 		})
 
 		-- Page 1: Sector 0 Facility Schematic Map
@@ -440,16 +395,16 @@ local function ensureWallMonitor(cab: Model?): (Frame?, Frame?, { Frame }, Frame
 		linkChip.AnchorPoint = Vector2.new(1, 0)
 		linkChip.Position = UDim2.fromScale(0.96, 0.055)
 		linkChip.Size = UDim2.fromScale(0.22, 0.11)
-		linkChip.BackgroundColor3 = UiTheme.DarkTint(UiTheme.Palette.Teal, 0.28)
+		linkChip.BackgroundColor3 = UiTheme.Palette.Bg
 		linkChip.BorderSizePixel = 0
 		linkChip.ZIndex = 3
 		linkChip.Parent = mapPage
 		local lcCorner = Instance.new("UICorner")
-		lcCorner.CornerRadius = UDim.new(0, 4)
+		lcCorner.CornerRadius = UDim.new(0, 2)
 		lcCorner.Parent = linkChip
 		local lcStroke = Instance.new("UIStroke")
 		lcStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-		lcStroke.Color = UiTheme.Palette.Teal
+		lcStroke.Color = UiTheme.Palette.Signal
 		lcStroke.Thickness = 1.5
 		lcStroke.Parent = linkChip
 		local lcLbl = Instance.new("TextLabel")
@@ -459,7 +414,7 @@ local function ensureWallMonitor(cab: Model?): (Frame?, Frame?, { Frame }, Frame
 		lcLbl.BackgroundTransparency = 1
 		lcLbl.FontFace = UiTheme.FontFaces.Mono
 		lcLbl.Text = "LINK OK"
-		lcLbl.TextColor3 = UiTheme.Palette.Teal
+		lcLbl.TextColor3 = UiTheme.Palette.Signal
 		lcLbl.TextScaled = true
 		lcLbl.ZIndex = 4
 		lcLbl.Parent = linkChip
@@ -469,7 +424,7 @@ local function ensureWallMonitor(cab: Model?): (Frame?, Frame?, { Frame }, Frame
 		vSpine.Name = "SpineV"
 		vSpine.AnchorPoint = Vector2.new(0.5, 0)
 		vSpine.Position = UDim2.fromScale(0.50, 0.30)
-		vSpine.Size = UDim2.new(0, 3, 0.59, 0)
+		vSpine.Size = UDim2.new(0, 2, 0.59, 0)
 		vSpine.BackgroundColor3 = UiTheme.Palette.Stroke
 		vSpine.BorderSizePixel = 0
 		vSpine.ZIndex = 2
@@ -479,7 +434,7 @@ local function ensureWallMonitor(cab: Model?): (Frame?, Frame?, { Frame }, Frame
 		hSpine.Name = "SpineH"
 		hSpine.AnchorPoint = Vector2.new(0.5, 0.5)
 		hSpine.Position = UDim2.fromScale(0.50, 0.50)
-		hSpine.Size = UDim2.new(0.60, 0, 0, 3)
+		hSpine.Size = UDim2.new(0.60, 0, 0, 2)
 		hSpine.BackgroundColor3 = UiTheme.Palette.Stroke
 		hSpine.BorderSizePixel = 0
 		hSpine.ZIndex = 2
@@ -500,21 +455,21 @@ local function ensureWallMonitor(cab: Model?): (Frame?, Frame?, { Frame }, Frame
 			box.AnchorPoint = Vector2.new(0.5, 0.5)
 			box.Position = UDim2.fromScale(n.x, n.y)
 			box.Size = UDim2.fromScale(n.w, n.h)
-			box.BackgroundColor3 = if isCore then UiTheme.DarkTint(UiTheme.Palette.Crimson, 0.34) else UiTheme.Palette.SteelHi
+			box.BackgroundColor3 = UiTheme.Palette.PanelHi
 			box.BorderSizePixel = 0
 			box.FontFace = UiTheme.FontFaces.Mono
 			box.Text = n.lbl
-			box.TextColor3 = if isCore then UiTheme.Palette.Crimson else UiTheme.Palette.Bone
+			box.TextColor3 = if isCore then UiTheme.Palette.DangerText else UiTheme.Palette.Bone
 			box.TextScaled = true
 			box.ZIndex = 4
 			box.Parent = mapPage
 			local corner = Instance.new("UICorner")
-			corner.CornerRadius = UDim.new(0, 5)
+			corner.CornerRadius = UDim.new(0, 2)
 			corner.Parent = box
 			local st = Instance.new("UIStroke")
 			st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-			st.Color = if isCore then UiTheme.Palette.Crimson else UiTheme.Palette.Teal
-			st.Thickness = 2
+			st.Color = if isCore then UiTheme.Palette.Danger else UiTheme.Palette.Stroke
+			st.Thickness = 1.5
 			st.Parent = box
 		end
 
@@ -533,7 +488,7 @@ local function ensureWallMonitor(cab: Model?): (Frame?, Frame?, { Frame }, Frame
 		wHdr.BackgroundTransparency = 1
 		wHdr.FontFace = UiTheme.FontFaces.Mono
 		wHdr.Text = "0.0 Hz // CARRIER LOCK"
-		wHdr.TextColor3 = UiTheme.Palette.Crimson
+		wHdr.TextColor3 = UiTheme.Palette.DangerText
 		wHdr.TextScaled = true
 		wHdr.TextXAlignment = Enum.TextXAlignment.Left
 		wHdr.ZIndex = 3
@@ -544,16 +499,16 @@ local function ensureWallMonitor(cab: Model?): (Frame?, Frame?, { Frame }, Frame
 		lostChip.AnchorPoint = Vector2.new(1, 0)
 		lostChip.Position = UDim2.fromScale(0.96, 0.08)
 		lostChip.Size = UDim2.fromScale(0.26, 0.13)
-		lostChip.BackgroundColor3 = UiTheme.DarkTint(UiTheme.Palette.Crimson, 0.35)
+		lostChip.BackgroundColor3 = UiTheme.Palette.Bg
 		lostChip.BorderSizePixel = 0
 		lostChip.ZIndex = 3
 		lostChip.Parent = wavePage
 		local lostCorner = Instance.new("UICorner")
-		lostCorner.CornerRadius = UDim.new(0, 4)
+		lostCorner.CornerRadius = UDim.new(0, 2)
 		lostCorner.Parent = lostChip
 		local lostStroke = Instance.new("UIStroke")
 		lostStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-		lostStroke.Color = UiTheme.Palette.Crimson
+		lostStroke.Color = UiTheme.Palette.Danger
 		lostStroke.Thickness = 1.5
 		lostStroke.Parent = lostChip
 		local lostLbl = Instance.new("TextLabel")
@@ -563,7 +518,7 @@ local function ensureWallMonitor(cab: Model?): (Frame?, Frame?, { Frame }, Frame
 		lostLbl.BackgroundTransparency = 1
 		lostLbl.FontFace = UiTheme.FontFaces.Mono
 		lostLbl.Text = "SIGNAL LOST"
-		lostLbl.TextColor3 = UiTheme.Palette.Crimson
+		lostLbl.TextColor3 = UiTheme.Palette.DangerText
 		lostLbl.TextScaled = true
 		lostLbl.ZIndex = 4
 		lostLbl.Parent = lostChip
@@ -589,19 +544,19 @@ local function ensureWallMonitor(cab: Model?): (Frame?, Frame?, { Frame }, Frame
 		waveBox.ZIndex = 3
 		waveBox.Parent = wavePage
 		local wbCorner = Instance.new("UICorner")
-		wbCorner.CornerRadius = UDim.new(0, 6)
+		wbCorner.CornerRadius = UDim.new(0, 2)
 		wbCorner.Parent = waveBox
 		local wbStroke = Instance.new("UIStroke")
 		wbStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 		wbStroke.Color = UiTheme.Palette.Stroke
-		wbStroke.Thickness = 2
+		wbStroke.Thickness = 1.5
 		wbStroke.Parent = waveBox
 
 		local baseLine = Instance.new("Frame")
 		baseLine.Size = UDim2.new(1, 0, 0, 2)
 		baseLine.Position = UDim2.fromScale(0, 0.5)
 		baseLine.AnchorPoint = Vector2.new(0, 0.5)
-		baseLine.BackgroundColor3 = UiTheme.Palette.Teal
+		baseLine.BackgroundColor3 = UiTheme.Palette.Signal
 		baseLine.BackgroundTransparency = 0.45
 		baseLine.BorderSizePixel = 0
 		baseLine.ZIndex = 4
@@ -613,13 +568,10 @@ local function ensureWallMonitor(cab: Model?): (Frame?, Frame?, { Frame }, Frame
 			b.AnchorPoint = Vector2.new(0.5, 0.5)
 			b.Position = UDim2.fromScale((i - 0.5) / 20, 0.5)
 			b.Size = UDim2.fromScale(0.032, 0.08)
-			b.BackgroundColor3 = UiTheme.Palette.Teal
+			b.BackgroundColor3 = UiTheme.Palette.Signal
 			b.BorderSizePixel = 0
 			b.ZIndex = 5
 			b.Parent = waveBox
-			local bCorner = Instance.new("UICorner")
-			bCorner.CornerRadius = UDim.new(0, 2)
-			bCorner.Parent = b
 		end
 	end
 
@@ -762,7 +714,7 @@ local function startMonitorWaveform(bars: { Frame })
 			local jitter = if reduced then 0.06 else (0.08 + math.abs(math.sin(t * 14 + i * 0.8)) * 0.42)
 			local spike = if (not reduced and math.sin(t * 4.5 + i * 0.4) > 0.85) then 0.28 else 0
 			b.Size = UDim2.fromScale(0.032, math.clamp(0.06 + jitter + spike, 0.06, 0.92))
-			b.BackgroundColor3 = if spike > 0 then UiTheme.Palette.Crimson else UiTheme.Palette.Teal
+			b.BackgroundColor3 = if spike > 0 then UiTheme.Palette.Danger else UiTheme.Palette.Signal
 		end
 	end)
 end
@@ -805,45 +757,43 @@ local function startCorridorYellowFlicker()
 	end)
 end
 
-local function setFloorLabelAllCabs(label: string)
+local function setFloorLabelAllCabs(label: string, isDanger: boolean?)
 	local isZero = (label == "SUB-LEVEL ZERO")
-	local accentCol = if isZero then UiTheme.Palette.Teal else UiTheme.Palette.Crimson
+	local textCol = if isDanger
+		then UiTheme.Palette.DangerText
+		elseif isZero then UiTheme.Palette.Signal
+		else UiTheme.Palette.Bone
+	local strokeCol = if isDanger
+		then UiTheme.Palette.Danger
+		elseif isZero then UiTheme.Palette.Signal
+		else UiTheme.Palette.Stroke
 	for _, cab in ipairs({ getLobbyCab(), getMapCab() }) do
 		local lbl, bg = ensureFloorSurface(cab)
 		if lbl then
 			lbl.Text = label
-			lbl.TextColor3 = accentCol
+			lbl.TextColor3 = textCol
 			if not isReduced() then
-				UiTheme.Pop(lbl, 1.08, 0.14)
+				UiTheme.Pop(lbl, 1.06, 0.14)
 			end
 		end
 		if bg then
 			local st = bg:FindFirstChildOfClass("UIStroke")
-			if st then st.Color = accentCol end
-			local topAcc = bg:FindFirstChild("RZ_ThemeAccentTop")
-			if topAcc and topAcc:IsA("Frame") then
-				topAcc.BackgroundColor3 = accentCol
-			end
+			if st then st.Color = strokeCol end
 		end
 	end
-	setLiftOverlayFloor(label)
+	setLiftOverlayFloor(label, isDanger)
 end
 
 local function setMonitorFlatlineAllCabs(isFlatline: boolean)
 	local animBars: { Frame } = {}
-	local topCol = if isFlatline then UiTheme.Palette.Crimson else UiTheme.Palette.Teal
 	for _, cab in ipairs({ getLobbyCab(), getMapCab() }) do
 		local mapPage, wavePage, bars, root = ensureWallMonitor(cab)
 		if mapPage then mapPage.Visible = not isFlatline end
 		if wavePage then wavePage.Visible = isFlatline end
 		if root then
-			local topAcc = root:FindFirstChild("RZ_ThemeAccentTop")
-			if topAcc and topAcc:IsA("Frame") then
-				topAcc.BackgroundColor3 = topCol
-			end
 			local st = root:FindFirstChildOfClass("UIStroke")
 			if st then
-				st.Color = if isFlatline then UiTheme.Palette.Crimson else UiTheme.Palette.Stroke
+				st.Color = if isFlatline then UiTheme.Palette.Danger else UiTheme.Palette.Stroke
 			end
 		end
 		for _, b in ipairs(bars) do
@@ -898,9 +848,9 @@ local function handleLiftPayload(payload: any)
 		seqToken += 1
 		stopActiveRadio()
 		setLiftOverlayVisible(true)
-		setLiftOverlayAccent(UiTheme.Palette.Teal, false)
+		setLiftOverlayAccent(false)
 		setLiftOverlayPhase("DOORS SEALED", UiTheme.Palette.Bone)
-		setFloorLabelAllCabs("B1")
+		setFloorLabelAllCabs("B1", false)
 		setMonitorFlatlineAllCabs(false)
 		setEmergencyLights(getLobbyCab(), true, 1.4, false)
 		AudioController.PlayKey("LiftDoorClank", 1.0, 0.95)
@@ -909,14 +859,14 @@ local function handleLiftPayload(payload: any)
 		end)
 	elseif phase == "FloorUpdate" then
 		local fl = tostring(payload.floorLabel or "B1")
-		setFloorLabelAllCabs(fl)
+		setFloorLabelAllCabs(fl, false)
 		if fl == "SUB-LEVEL ZERO" then
-			setLiftOverlayAccent(UiTheme.Palette.Teal, false)
-			setLiftOverlayPhase("SUB-LEVEL ZERO REACHED", UiTheme.Palette.Teal)
+			setLiftOverlayAccent(false)
+			setLiftOverlayPhase("SUB-LEVEL ZERO REACHED", UiTheme.Palette.Signal)
 		end
 		AudioController.PlayOneShot("CountdownBeep", if fl == "SUB-LEVEL ZERO" then 0.78 else 0.96, 0.45)
 	elseif phase == "BriefingLine" then
-		setLiftOverlayPhase("RADIO BRIEFING", UiTheme.Palette.Teal)
+		setLiftOverlayPhase("RADIO BRIEFING", UiTheme.Palette.Signal)
 		local sub = tostring(payload.subtitle or "")
 		local dur = tonumber(payload.duration) or 4.2
 		if payload.playAudio == true then
@@ -934,8 +884,11 @@ local function handleLiftPayload(payload: any)
 		end
 	elseif phase == "RadioCut" then
 		stopActiveRadio()
-		setLiftOverlayAccent(UiTheme.Palette.Crimson, true)
-		setLiftOverlayPhase("CARRIER OVERRIDE", UiTheme.Palette.Crimson)
+		setLiftOverlayAccent(true)
+		setLiftOverlayPhase("CARRIER OVERRIDE", UiTheme.Palette.DangerText)
+		if liftOverlayBar then
+			UiTheme.PlayGlitch(liftOverlayBar, 0.25)
+		end
 		local lobbyFx = getLiftFxFolder(getLobbyCab())
 		local speaker = if lobbyFx then lobbyFx:FindFirstChild("Speaker") else nil
 		if speaker and speaker:IsA("BasePart") then
@@ -948,8 +901,8 @@ local function handleLiftPayload(payload: any)
 			onSubtitleCb(payload.subtitle, tonumber(payload.duration) or 2.8)
 		end
 	elseif phase == "Jolt" then
-		setLiftOverlayAccent(UiTheme.Palette.Crimson, true)
-		setLiftOverlayPhase("IMPACT DETECTED", UiTheme.Palette.Crimson)
+		setLiftOverlayAccent(true)
+		setLiftOverlayPhase("IMPACT DETECTED", UiTheme.Palette.DangerText)
 		AudioController.SetKeyLoopActive("LiftWinchLoop", false)
 		AudioController.PlayKey("LiftJolt", 1.0, 1.0)
 		triggerJoltShake()
@@ -972,10 +925,10 @@ local function handleLiftPayload(payload: any)
 	elseif phase == "EmergencyRestore" then
 		setBlackoutVeil(false, 0.65)
 		setLiftOverlayVisible(true)
-		setLiftOverlayAccent(UiTheme.Palette.Crimson, true)
-		setLiftOverlayPhase("EMERGENCY POWER", UiTheme.Palette.Amber)
+		setLiftOverlayAccent(true)
+		setLiftOverlayPhase("EMERGENCY POWER", UiTheme.Palette.DangerText)
 		setEmergencyLights(getMapCab(), true, 0.9, false)
-		setFloorLabelAllCabs("SUB-LEVEL ZERO")
+		setFloorLabelAllCabs("SUB-LEVEL ZERO", true)
 		setMonitorFlatlineAllCabs(true)
 		-- Ensure thin eerie corridor fog is active for arrival reveal
 		local atmo = Lighting:FindFirstChildOfClass("Atmosphere")
@@ -986,8 +939,8 @@ local function handleLiftPayload(payload: any)
 		end
 	elseif phase == "DoorsOpen" then
 		local tok = seqToken
-		setLiftOverlayAccent(UiTheme.Palette.Teal, false)
-		setLiftOverlayPhase("BREACH DOORS UNSEALED", UiTheme.Palette.Teal)
+		setLiftOverlayAccent(false)
+		setLiftOverlayPhase("BREACH DOORS UNSEALED", UiTheme.Palette.Signal)
 		task.delay(3.2, function()
 			if seqToken == tok then
 				setLiftOverlayVisible(false)

@@ -37,6 +37,8 @@ local skipLabel: TextLabel? = nil
 local skipInputHost: Frame? = nil
 local touchSkipHeld = false
 local cutsceneVignette: ImageLabel? = nil
+local startCutsceneRec: (() -> ())? = nil
+local stopCutsceneRec: (() -> ())? = nil
 local tempPropsFolder: Folder? = nil
 
 local onStateChangeCb: ((boolean) -> ())? = nil
@@ -66,29 +68,30 @@ local function refreshSkipInputMode(mode: UiTheme.InputMode)
 
 	if mode == "Touch" then
 		skipPill.Size = UDim2.fromOffset(216, 46)
-		skipInputHost.Size = UDim2.fromOffset(30, 30)
+		skipInputHost.Size = UDim2.fromOffset(30, 26)
 		local badge = Instance.new("Frame")
-		badge.Name = "TouchDot"
+		badge.Name = "TouchCap"
 		badge.AnchorPoint = Vector2.new(0.5, 0.5)
 		badge.Position = UDim2.fromScale(0.5, 0.5)
-		badge.Size = UDim2.fromOffset(26, 26)
-		badge.BackgroundColor3 = UiTheme.Palette.DeepTeal
+		badge.Size = UDim2.fromOffset(28, 24)
+		badge.BackgroundColor3 = UiTheme.Palette.PanelHi
 		badge.BorderSizePixel = 0
 		badge.ZIndex = 10
 		badge.Parent = skipInputHost
 		local c = Instance.new("UICorner")
-		c.CornerRadius = UDim.new(1, 0)
+		c.CornerRadius = UDim.new(0, 2)
 		c.Parent = badge
 		local st = Instance.new("UIStroke")
-		st.Color = UiTheme.Palette.Teal
-		st.Thickness = 1.5
+		st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		st.Color = UiTheme.Palette.Signal
+		st.Thickness = 1
 		st.Parent = badge
 		local ic = Instance.new("TextLabel")
 		ic.Size = UDim2.fromScale(1, 1)
 		ic.BackgroundTransparency = 1
 		ic.Text = ">>"
 		ic.ZIndex = 11
-		UiTheme.ApplyMono(ic, 11, UiTheme.Palette.Teal)
+		UiTheme.ApplyMono(ic, 12, UiTheme.Palette.Signal)
 		ic.Parent = badge
 	elseif mode == "Gamepad" then
 		skipPill.Size = UDim2.fromOffset(224, 42)
@@ -162,6 +165,22 @@ local function buildCutsceneGui()
 
 	cutsceneVignette = UiTheme.AttachVignette(sg, "CutsceneVignette", 0.34, 1)
 
+	-- Analog layer: faint scanlines on cutscene overlay only (never on panels)
+	local scan = Instance.new("ImageLabel")
+	scan.Name = "CutsceneScanlines"
+	scan.Size = UDim2.fromScale(1, 1)
+	scan.BackgroundTransparency = 1
+	scan.BorderSizePixel = 0
+	scan.Image = UiTheme.Textures.Scanlines
+	scan.ImageColor3 = UiTheme.Palette.Bone
+	scan.ImageTransparency = 0.92
+	scan.ScaleType = Enum.ScaleType.Tile
+	scan.TileSize = UDim2.fromOffset(64, 64)
+	scan.Active = false
+	scan.Interactable = false
+	scan.ZIndex = 2
+	scan.Parent = sg
+
 	local tBar = Instance.new("Frame")
 	tBar.Name = "LetterboxTop"
 	tBar.Position = UDim2.fromScale(0, -0.14)
@@ -178,7 +197,7 @@ local function buildCutsceneGui()
 	tEdge.Position = UDim2.fromScale(0, 1)
 	tEdge.Size = UDim2.new(1, 0, 0, 1)
 	tEdge.BackgroundColor3 = UiTheme.Palette.Stroke
-	tEdge.BackgroundTransparency = 0.45
+	tEdge.BackgroundTransparency = 0.4
 	tEdge.BorderSizePixel = 0
 	tEdge.ZIndex = 5
 	tEdge.Parent = tBar
@@ -200,34 +219,42 @@ local function buildCutsceneGui()
 	bEdge.Position = UDim2.fromScale(0, 0)
 	bEdge.Size = UDim2.new(1, 0, 0, 1)
 	bEdge.BackgroundColor3 = UiTheme.Palette.Stroke
-	bEdge.BackgroundTransparency = 0.45
+	bEdge.BackgroundTransparency = 0.4
 	bEdge.BorderSizePixel = 0
 	bEdge.ZIndex = 5
 	bEdge.Parent = bBar
 	bottomBar = bBar
 
-	-- Bottom-right Hold to Skip prompt (Refined RZ panel + PreferredInput keycap/gamepad/touch)
+	-- Analog layer: bottom-left REC + mono timecode inside letterbox bar
+	local recBadge, startRec, stopRec = UiTheme.MakeRecBadge(sg)
+	recBadge.Name = "CutsceneTimecode"
+	recBadge.AnchorPoint = Vector2.new(0, 1)
+	recBadge.Position = UDim2.new(0, 24, 1, -24)
+	recBadge.ZIndex = 9
+	startCutsceneRec = startRec
+	stopCutsceneRec = stopRec
+
+	-- Bottom-right Hold to Skip hairline keycap box (flat facility terminal)
 	local pill = Instance.new("Frame")
 	pill.Name = "SkipPill"
 	pill.AnchorPoint = Vector2.new(1, 1)
-	pill.Position = UDim2.new(1, -24, 1, -22)
-	pill.Size = UDim2.fromOffset(244, 42)
+	pill.Position = UDim2.new(1, -24, 1, -20)
+	pill.Size = UDim2.fromOffset(232, 38)
 	pill.ClipsDescendants = true
 	pill.ZIndex = 8
 	pill.Parent = sg
 	UiTheme.ApplyPanel(pill, {
-		accentTop = true,
-		cornerRadius = 8,
+		cornerRadius = 2,
 		strokeColor = UiTheme.Palette.Stroke,
 		strokeThickness = 1,
-		transparency = 0.08,
+		transparency = 0.12,
 	})
 	skipPill = pill
 
 	local contentRow = Instance.new("Frame")
 	contentRow.Name = "ContentRow"
-	contentRow.Position = UDim2.fromOffset(12, 2)
-	contentRow.Size = UDim2.new(1, -24, 1, -8)
+	contentRow.Position = UDim2.fromOffset(10, 2)
+	contentRow.Size = UDim2.new(1, -20, 1, -6)
 	contentRow.BackgroundTransparency = 1
 	contentRow.ZIndex = 9
 	contentRow.Parent = pill
@@ -236,7 +263,7 @@ local function buildCutsceneGui()
 	rowLay.FillDirection = Enum.FillDirection.Horizontal
 	rowLay.HorizontalAlignment = Enum.HorizontalAlignment.Center
 	rowLay.VerticalAlignment = Enum.VerticalAlignment.Center
-	rowLay.Padding = UDim.new(0, 10)
+	rowLay.Padding = UDim.new(0, 8)
 	rowLay.SortOrder = Enum.SortOrder.LayoutOrder
 	rowLay.Parent = contentRow
 
@@ -258,7 +285,7 @@ local function buildCutsceneGui()
 	lbl.Text = "HOLD TO SKIP"
 	lbl.TextXAlignment = Enum.TextXAlignment.Left
 	lbl.ZIndex = 10
-	UiTheme.ApplyHeader(lbl, 13, UiTheme.Palette.Bone)
+	UiTheme.ApplyMono(lbl, 12, UiTheme.Palette.Bone)
 	lbl.Parent = contentRow
 	skipLabel = lbl
 
@@ -266,7 +293,7 @@ local function buildCutsceneGui()
 	track.Name = "ProgressTrack"
 	track.AnchorPoint = Vector2.new(0, 1)
 	track.Position = UDim2.new(0, 0, 1, 0)
-	track.Size = UDim2.new(1, 0, 0, 4)
+	track.Size = UDim2.new(1, 0, 0, 2)
 	track.BackgroundColor3 = UiTheme.Palette.Bg
 	track.BorderSizePixel = 0
 	track.ClipsDescendants = true
@@ -276,7 +303,7 @@ local function buildCutsceneGui()
 	local fill = Instance.new("Frame")
 	fill.Name = "ProgressFill"
 	fill.Size = UDim2.fromScale(0, 1)
-	fill.BackgroundColor3 = UiTheme.Palette.Teal
+	fill.BackgroundColor3 = UiTheme.Palette.Signal
 	fill.BorderSizePixel = 0
 	fill.ZIndex = 10
 	fill.Parent = track
@@ -300,6 +327,7 @@ local function buildCutsceneGui()
 		touchSkipHeld = false
 	end)
 
+	UiTheme.ApplySelectionStyle(sg)
 	refreshSkipInputMode(UiTheme.GetPreferredInput())
 end
 
@@ -308,6 +336,7 @@ local function setLetterboxVisible(shown: boolean)
 	local ti = TweenInfo.new(0.45, Enum.EasingStyle.Sine, Enum.EasingDirection.Out)
 	if shown then
 		cutsceneGui.Enabled = true
+		if startCutsceneRec then startCutsceneRec() end
 		if topBar then
 			topBar.Position = UDim2.fromScale(0, -0.14)
 			TweenService:Create(topBar, ti, { Position = UDim2.fromScale(0, 0) }):Play()
@@ -317,6 +346,7 @@ local function setLetterboxVisible(shown: boolean)
 			TweenService:Create(bottomBar, ti, { Position = UDim2.fromScale(0, 1) }):Play()
 		end
 	else
+		if stopCutsceneRec then stopCutsceneRec() end
 		if topBar then
 			TweenService:Create(topBar, ti, { Position = UDim2.fromScale(0, -0.14) }):Play()
 		end
@@ -661,7 +691,7 @@ function CutsceneController.PlayRevealCutscene(payload: any)
 				skipSent = true
 				if skipLabel then
 					skipLabel.Text = "SKIPPING..."
-					skipLabel.TextColor3 = UiTheme.Palette.Teal
+					skipLabel.TextColor3 = UiTheme.Palette.Signal
 				end
 				if CutsceneRemote then
 					CutsceneRemote:FireServer("Skip")
@@ -734,7 +764,7 @@ function CutsceneController.PlaySightCutscene(actNum: number, durationSec: numbe
 			AudioController.PlayKey("NarratorEchoCanSee", 1.0, 0.95)
 			if onSubtitleCb then
 				onSubtitleCb(
-					"[OPERATOR] ...the resonance is rewiring it. It's adapting — it can SEE now. Stay out of its line of sight.",
+					"[OPERATOR] ...the resonance is rewiring it. It's adapting: it can SEE now. Stay out of its line of sight.",
 					6.2
 				)
 			end
@@ -785,7 +815,7 @@ function CutsceneController.PlaySightCutscene(actNum: number, durationSec: numbe
 				skipSent = true
 				if skipLabel then
 					skipLabel.Text = "SKIPPING..."
-					skipLabel.TextColor3 = UiTheme.Palette.Teal
+					skipLabel.TextColor3 = UiTheme.Palette.Signal
 				end
 				if CutsceneRemote then
 					CutsceneRemote:FireServer("Skip")

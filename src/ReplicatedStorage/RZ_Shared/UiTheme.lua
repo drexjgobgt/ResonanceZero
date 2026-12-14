@@ -1,8 +1,32 @@
 --!strict
 -- ReplicatedStorage.RZ_Shared.UiTheme
--- Resonance Zero UI Theme v2 ("Refined RZ"): palette, typography, Refined panels/buttons,
--- reusable HUD/menu components, uploaded icon registry, input mode detection, and tween helpers.
+-- Resonance Zero UI Theme v3 ("Damaged Facility Terminal" + Analog + Paper Archive layers).
+-- Supersedes v2 ("Refined RZ") visuals while keeping the full v2 public API backward compatible.
+--
+-- Verified Studio Font Families (via TextService:GetTextBoundsAsync in Edit mode):
+--   Oswald (Regular/SemiBold/Bold)    : rbxasset://fonts/families/Oswald.json        (OK)
+--   RobotoMono (Medium)               : rbxasset://fonts/families/RobotoMono.json    (OK)
+--   BuilderSans (Regular/Bold)        : rbxasset://fonts/families/BuilderSans.json   (OK)
+--   SpecialElite (Regular)            : rbxasset://fonts/families/SpecialElite.json  (OK)
+--
+-- v3 New Helpers API:
+--   UiTheme.ApplyPaper(frame, opts?)
+--     Styles a paper-layer reading card (Paper #CFC6B2 fill, Ink #24211C text on text descendants,
+--     corner radius <= 2, optional opts.stamp string rendered as a rotated Stamp #9C1F24 hairline box).
+--   UiTheme.MakeRecBadge(parent?) -> (badge: Frame, startRec: () -> (), stopRec: () -> ())
+--     Analog-layer camcorder REC dot + mono timecode (HH:MM:SS). Updates once per second via a single
+--     task.spawn loop (never RenderStepped); dot stays static under ReducedMotion / ReduceFlashing.
+--   UiTheme.PlayGlitch(guiObject, durationSec?)
+--     Plays one short (default 0.25s) tracking-line and horizontal offset glitch on a GuiObject.
+--     Strict no-op when GuiService.ReducedMotionEnabled or LocalPlayer:GetAttribute("ReduceFlashing") is true.
+--     Zero camera effects.
+--   UiTheme.ApplySelectionStyle(target: GuiObject | ScreenGui)
+--     Assigns a shared 1 px Bone hairline SelectionImageObject so gamepad focus is always visible.
+--     If passed a ScreenGui/container, applies to existing selectable descendants and future DescendantAdded.
 
+local GuiService = game:GetService("GuiService")
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 
@@ -42,34 +66,71 @@ export type ButtonOpts = {
 	fontFace: Font?,
 }
 
--- Palette v2 (v1 keys preserved as aliases mapped to v2 values so existing call sites restyle automatically)
+export type PaperOpts = {
+	stamp: string?,
+	cornerRadius: number?,
+	transparency: number?,
+	strokeColor: Color3?,
+	styleDescendants: boolean?,
+	keepFonts: boolean?,
+}
+
+-- Core v3 tokens from design/ui/DESIGN.md
+local COLOR_BG = Color3.fromRGB(10, 11, 12)       -- #0A0B0C backdrops, recessed tracks
+local COLOR_PANEL = Color3.fromRGB(17, 19, 21)    -- #111315 every panel and button body (0.12 trans)
+local COLOR_PANEL_HI = Color3.fromRGB(26, 29, 32) -- #1A1D20 hover / selected fill
+local COLOR_STROKE = Color3.fromRGB(43, 48, 53)   -- #2B3035 hairlines
+local COLOR_BONE = Color3.fromRGB(216, 211, 200)  -- #D8D3C8 primary text, icons
+local COLOR_MUTED = Color3.fromRGB(133, 139, 145) -- #858B91 secondary text (>= 4.5:1 on Panel)
+local COLOR_SIGNAL = Color3.fromRGB(140, 207, 210)-- #8CCFD2 0.0 Hz identity accent (sparse)
+local COLOR_DANGER = Color3.fromRGB(184, 34, 47)  -- #B8222F lives lost, Echo near, fail, abort, close
+local COLOR_DANGER_TEXT = Color3.fromRGB(224, 82, 94) -- #E0525E danger TEXT (4.65:1 on Panel, AA); #B8222F is strokes/fills only
+local COLOR_PAPER = Color3.fromRGB(207, 198, 178) -- #CFC6B2 paper layer only
+local COLOR_INK = Color3.fromRGB(36, 33, 28)      -- #24211C paper layer text
+local COLOR_STAMP = Color3.fromRGB(156, 31, 36)   -- #9C1F24 paper layer stamp
+
+-- Darkened family tokens for legacy aliases
+local COLOR_DEEP_SIGNAL = COLOR_SIGNAL:Lerp(COLOR_PANEL, 0.55)
+local COLOR_DEEP_DANGER = COLOR_DANGER:Lerp(COLOR_PANEL, 0.45)
+
+-- Palette v3 (all v1/v2 keys preserved as aliases mapped to closest v3 tokens)
 UiTheme.Palette = {
-	-- v2 canonical tokens
-	Bg = Color3.fromRGB(11, 13, 16),          -- #0B0D10 screen backdrop
-	Steel = Color3.fromRGB(21, 25, 31),       -- #15191F panel fill bottom
-	SteelHi = Color3.fromRGB(32, 39, 52),     -- #202734 panel fill top / raised
-	Stroke = Color3.fromRGB(46, 58, 70),      -- #2E3A46 panel + button outlines
-	Teal = Color3.fromRGB(95, 212, 220),      -- #5FD4DC active, primary, progress, glow
-	DeepTeal = Color3.fromRGB(31, 110, 120),  -- #1F6E78 primary button bottom, active bg
-	Crimson = Color3.fromRGB(200, 40, 58),    -- #C8283A danger, noise high, lives, close
-	DeepCrimson = Color3.fromRGB(130, 22, 36),-- #821624 danger button bottom
-	Bone = Color3.fromRGB(231, 228, 223),     -- #E7E4DF main text
-	Muted = Color3.fromRGB(138, 148, 158),    -- #8A949E secondary text, labels
-	Amber = Color3.fromRGB(214, 154, 58),     -- #D69A3A warnings only
-	Outline = Color3.fromRGB(11, 13, 16),     -- #0B0D10 icon outlines
+	-- v3 canonical tokens
+	Bg = COLOR_BG,
+	Panel = COLOR_PANEL,
+	PanelHi = COLOR_PANEL_HI,
+	Stroke = COLOR_STROKE,
+	Bone = COLOR_BONE,
+	Muted = COLOR_MUTED,
+	Signal = COLOR_SIGNAL,
+	Danger = COLOR_DANGER,
+	DangerText = COLOR_DANGER_TEXT,
+	Paper = COLOR_PAPER,
+	Ink = COLOR_INK,
+	Stamp = COLOR_STAMP,
+
+	-- v2 backward-compatible aliases
+	Steel = COLOR_PANEL,
+	SteelHi = COLOR_PANEL_HI,
+	Teal = COLOR_SIGNAL,
+	DeepTeal = COLOR_DEEP_SIGNAL,
+	Crimson = COLOR_DANGER_TEXT, -- legacy callers mostly colour text with this
+	DeepCrimson = COLOR_DEEP_DANGER,
+	Amber = COLOR_SIGNAL,
+	Outline = COLOR_BG,
 
 	-- v1 backward-compatible aliases
-	BgDeep = Color3.fromRGB(11, 13, 16),
-	BgPanel = Color3.fromRGB(21, 25, 31),
-	BgElevated = Color3.fromRGB(32, 39, 52),
-	BorderMuted = Color3.fromRGB(46, 58, 70),
-	TealBright = Color3.fromRGB(95, 212, 220),
-	CrimsonBright = Color3.fromRGB(200, 40, 58),
-	BoneMuted = Color3.fromRGB(138, 148, 158),
-	AmberBright = Color3.fromRGB(235, 178, 82),
-	Violet = Color3.fromRGB(108, 66, 132),
-	Moss = Color3.fromRGB(46, 138, 86),
-	MossBright = Color3.fromRGB(82, 200, 126),
+	BgDeep = COLOR_BG,
+	BgPanel = COLOR_PANEL,
+	BgElevated = COLOR_PANEL_HI,
+	BorderMuted = COLOR_STROKE,
+	TealBright = COLOR_SIGNAL,
+	CrimsonBright = COLOR_DANGER_TEXT,
+	BoneMuted = COLOR_MUTED,
+	AmberBright = COLOR_SIGNAL,
+	Violet = COLOR_MUTED,
+	Moss = COLOR_SIGNAL,
+	MossBright = COLOR_SIGNAL,
 }
 
 UiTheme.Textures = {
@@ -80,31 +141,32 @@ UiTheme.Textures = {
 	Vignette = "rbxassetid://129551346413845",
 }
 
--- Uploaded Refined RZ 256x256 transparent icons (design/ui/icons/assets.json)
+-- Uploaded v3 flat single-colour white line icons (128x128 transparent PNG, tinted via ImageColor3).
+-- See design/ui/icons_v3/assets.json.
 UiTheme.Icons = {
-	heartFull = "rbxassetid://108953783598863",
-	heartEmpty = "rbxassetid://73959452094495",
-	flashlight = "rbxassetid://109722024784212",
-	flashlightStandard = "rbxassetid://109722024784212",
-	flashlightVintage = "rbxassetid://119814617029704",
-	flashlightMilitary = "rbxassetid://134571773054030",
-	flashlightEcho = "rbxassetid://123809526210214",
-	tuner = "rbxassetid://105786623619197",
-	keycard = "rbxassetid://75898928847857",
-	crouch = "rbxassetid://87901356161122",
-	play = "rbxassetid://122392881527643",
-	shop = "rbxassetid://123484491386423",
-	inventory = "rbxassetid://119717864388846",
-	squad = "rbxassetid://110243830960938",
-	archive = "rbxassetid://95497934001399",
-	fieldManual = "rbxassetid://104801847483434",
-	settings = "rbxassetid://82151129074044",
-	spectate = "rbxassetid://120758717854654",
-	reticle = "rbxassetid://129029882907184",
-	timer = "rbxassetid://94517508364294",
-	credit = "rbxassetid://113480373386785",
-	rare = "rbxassetid://111676432969351",
-	close = "rbxassetid://88773353113920",
+	heartFull = "rbxassetid://132782831998717",
+	heartEmpty = "rbxassetid://107667550750638",
+	flashlight = "rbxassetid://126645187832462",
+	flashlightStandard = "rbxassetid://126645187832462",
+	flashlightVintage = "rbxassetid://133707006595763",
+	flashlightMilitary = "rbxassetid://89741527521011",
+	flashlightEcho = "rbxassetid://91138179484429",
+	tuner = "rbxassetid://81234311099617",
+	keycard = "rbxassetid://126736897784761",
+	crouch = "rbxassetid://110770093028476",
+	play = "rbxassetid://75530951362522",
+	shop = "rbxassetid://73562767677831",
+	inventory = "rbxassetid://104002359041229",
+	squad = "rbxassetid://93848421469609",
+	archive = "rbxassetid://87011954944559",
+	fieldManual = "rbxassetid://85708432526705",
+	settings = "rbxassetid://72760395020487",
+	spectate = "rbxassetid://137206558507151",
+	reticle = "rbxassetid://109277724881199",
+	timer = "rbxassetid://97652516338723",
+	credit = "rbxassetid://70471702754892",
+	rare = "rbxassetid://84341089005127",
+	close = "rbxassetid://137727362150935",
 }
 
 local function makeFontFace(familyName: string, weight: Enum.FontWeight, fallbackEnum: Enum.Font): Font
@@ -117,35 +179,82 @@ local function makeFontFace(familyName: string, weight: Enum.FontWeight, fallbac
 	return Font.fromEnum(fallbackEnum)
 end
 
--- Legacy Enum.Font table (safe for direct `.Font = UiTheme.Fonts.*` assignments in existing code)
+-- Legacy Enum.Font table (safe for direct `.Font = UiTheme.Fonts.*` assignments)
 UiTheme.Fonts = {
-	Title = Enum.Font.Merriweather,
-	Header = Enum.Font.GothamBold,
+	Title = Enum.Font.Oswald,
+	Header = Enum.Font.Oswald,
 	Body = Enum.Font.BuilderSans,
 	BodyBold = Enum.Font.BuilderSansBold,
 	Mono = Enum.Font.RobotoMono,
+	Typewriter = Enum.Font.SpecialElite,
 }
 
--- v2 FontFace objects for `.FontFace = UiTheme.FontFaces.*` (used by ApplyTitle/Header/Body/Mono & Make*)
+-- v3 FontFace objects for `.FontFace = UiTheme.FontFaces.*`
 UiTheme.FontFaces = {
-	Title = makeFontFace("Merriweather", Enum.FontWeight.Bold, Enum.Font.SpecialElite),
-	Header = makeFontFace("Montserrat", Enum.FontWeight.Bold, Enum.Font.GothamBold),
-	HeaderHeavy = makeFontFace("Montserrat", Enum.FontWeight.ExtraBold, Enum.Font.GothamBlack),
-	Button = makeFontFace("Montserrat", Enum.FontWeight.ExtraBold, Enum.Font.GothamBold),
+	Title = makeFontFace("Oswald", Enum.FontWeight.Bold, Enum.Font.Oswald),
+	Heading = makeFontFace("Oswald", Enum.FontWeight.SemiBold, Enum.Font.Oswald),
+	Header = makeFontFace("Oswald", Enum.FontWeight.SemiBold, Enum.Font.Oswald),
+	HeaderHeavy = makeFontFace("Oswald", Enum.FontWeight.Bold, Enum.Font.Oswald),
+	Button = makeFontFace("Oswald", Enum.FontWeight.SemiBold, Enum.Font.Oswald),
 	Body = makeFontFace("BuilderSans", Enum.FontWeight.Regular, Enum.Font.BuilderSans),
 	BodyBold = makeFontFace("BuilderSans", Enum.FontWeight.Bold, Enum.Font.BuilderSansBold),
-	Mono = makeFontFace("RobotoMono", Enum.FontWeight.Bold, Enum.Font.RobotoMono),
+	Mono = makeFontFace("RobotoMono", Enum.FontWeight.Medium, Enum.Font.RobotoMono),
+	Typewriter = makeFontFace("SpecialElite", Enum.FontWeight.Regular, Enum.Font.SpecialElite),
 }
 
--- Gradient multiplier from SteelHi (#202734) down to Steel (#15191F)
-local STEEL_GRADIENT_BOTTOM = Color3.new(21 / 32, 25 / 39, 31 / 52)
-local SECONDARY_BTN_TOP = Color3.fromRGB(40, 49, 66)
-local SECONDARY_GRADIENT_BOTTOM = Color3.new(21 / 40, 25 / 49, 31 / 66)
-local PRIMARY_GRADIENT_BOTTOM = Color3.new(31 / 95, 110 / 212, 120 / 220)
-local DANGER_GRADIENT_BOTTOM = Color3.new(130 / 200, 22 / 40, 36 / 58)
-local LEGACY_GRADIENT_BOTTOM = Color3.new(0.64, 0.64, 0.68)
+local PANEL_DEFAULT_TRANS = 0.12
+local selectionTemplate: Frame? = nil
+local glitchTokens: { [GuiObject]: number } = setmetatable({}, { __mode = "k" }) :: any
+local glitchOrigPos: { [GuiObject]: UDim2 } = setmetatable({}, { __mode = "k" }) :: any
 
-local WHITE = Color3.new(1, 1, 1)
+local function isReducedMotion(): boolean
+	local okRm, rm = pcall(function()
+		return GuiService.ReducedMotionEnabled
+	end)
+	if okRm and rm == true then
+		return true
+	end
+	local okLp, lp = pcall(function()
+		return Players.LocalPlayer
+	end)
+	if okLp and lp ~= nil then
+		local attr = lp:GetAttribute("ReduceFlashing")
+		if attr == true then
+			return true
+		end
+	end
+	return false
+end
+
+local function getSelectionBox(): Frame
+	if selectionTemplate ~= nil and selectionTemplate.Parent == nil then
+		-- Valid detached template instance reusable across SelectionImageObject assignments
+		return selectionTemplate
+	end
+	local box = Instance.new("Frame")
+	box.Name = "RZ_SelectionBox"
+	box.BackgroundTransparency = 1
+	box.BorderSizePixel = 0
+	box.Size = UDim2.fromScale(1, 1)
+	box.Active = false
+	box.Interactable = false
+
+	local corner = Instance.new("UICorner")
+	corner.Name = "RZ_ThemeCorner"
+	corner.CornerRadius = UDim.new(0, 2)
+	corner.Parent = box
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Name = "RZ_ThemeStroke"
+	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	stroke.Color = UiTheme.Palette.Bone
+	stroke.Thickness = 1
+	stroke.Transparency = 0
+	stroke.Parent = box
+
+	selectionTemplate = box
+	return box
+end
 
 local function hasDirectLayout(obj: Instance?): boolean
 	if not obj then
@@ -205,64 +314,36 @@ local function ensureStroke(parent: GuiObject, color: Color3, thickness: number,
 	return stroke
 end
 
-local function ensureVerticalGradient(parent: GuiObject, bottomMultiplier: Color3): UIGradient
-	local existing = parent:FindFirstChild("RZ_ThemeGradient")
-	local grad: UIGradient
-	if existing and existing:IsA("UIGradient") then
-		grad = existing
-	else
-		grad = Instance.new("UIGradient")
-		grad.Name = "RZ_ThemeGradient"
-		grad.Parent = parent
+local function stripLegacyChrome(parent: GuiObject)
+	for _, name in ipairs({
+		"RZ_ThemeGradient",
+		"RZ_ThemeSpecular",
+		"RZ_ThemeShadow",
+		"RZ_ThemeAccentTop",
+		"RZ_ThemeGrunge",
+		"RZ_ThemeScratches",
+		"RZ_ThemeFrame9",
+		"RZ_ThemeScanlines",
+	}) do
+		local child = parent:FindFirstChild(name)
+		if child then
+			child:Destroy()
+		end
 	end
-	grad.Rotation = 90
-	grad.Color = ColorSequence.new({
-		ColorSequenceKeypoint.new(0, WHITE),
-		ColorSequenceKeypoint.new(1, bottomMultiplier),
-	})
-	return grad
+	for _, child in ipairs(parent:GetChildren()) do
+		if child:IsA("UIGradient") then
+			child:Destroy()
+		end
+	end
+	local legacyGrunge = parent:FindFirstChild("GrungeBg")
+	if legacyGrunge and legacyGrunge:IsA("GuiObject") then
+		legacyGrunge.Visible = false
+	end
 end
 
-local function ensureTextureLayer(
-	parent: GuiObject,
-	name: string,
-	imageId: string,
-	scaleType: Enum.ScaleType,
-	transparency: number,
-	zIndex: number,
-	tileSize: UDim2?,
-	colorTint: Color3?
-): ImageLabel
-	local existing = parent:FindFirstChild(name)
-	local img: ImageLabel
-	if existing and existing:IsA("ImageLabel") then
-		img = existing
-	else
-		img = Instance.new("ImageLabel")
-		img.Name = name
-		img.Parent = parent
-	end
-	img.AnchorPoint = Vector2.new(0, 0)
-	img.Position = UDim2.fromScale(0, 0)
-	img.Size = UDim2.fromScale(1, 1)
-	img.BackgroundTransparency = 1
-	img.BorderSizePixel = 0
-	img.Image = imageId
-	img.ImageColor3 = colorTint or Color3.fromRGB(200, 206, 214)
-	img.ImageTransparency = transparency
-	img.ScaleType = scaleType
-	if tileSize then
-		img.TileSize = tileSize
-	end
-	img.Active = false
-	img.Interactable = false
-	img.ZIndex = zIndex
-	return img
-end
-
--- Darkens a vivid gameplay identity color onto dark steel (25% blend by default)
+-- Darkens a gameplay color onto Panel (#111315) (25% blend by default)
 function UiTheme.DarkTint(accent: Color3, mix: number?): Color3
-	return UiTheme.Palette.Steel:Lerp(accent, math.clamp(mix or 0.25, 0, 0.45))
+	return UiTheme.Palette.Panel:Lerp(accent, math.clamp(mix or 0.25, 0, 0.45))
 end
 
 -- Small TweenService helper (default 0.14s Quad Out)
@@ -283,8 +364,11 @@ function UiTheme.Tween(
 	return tween
 end
 
--- Quick tactile scale-pop for state changes (idempotent UIScale reuse, zero per-frame loops)
+-- Subtle tactile scale-pop for state changes (idempotent UIScale reuse, respects ReducedMotion)
 function UiTheme.Pop(obj: GuiObject, scalePeak: number?, duration: number?)
+	if isReducedMotion() then
+		return
+	end
 	local existing = obj:FindFirstChild("RZ_ThemePopScale")
 	local uiScale: UIScale
 	if existing and existing:IsA("UIScale") then
@@ -296,15 +380,15 @@ function UiTheme.Pop(obj: GuiObject, scalePeak: number?, duration: number?)
 		uiScale.Parent = obj
 	end
 
-	local peak = scalePeak or 1.07
-	local total = duration or 0.16
-	local upTime = total * 0.38
-	local downTime = total * 0.62
+	local peak = math.min(scalePeak or 1.04, 1.08)
+	local total = duration or 0.14
+	local upTime = total * 0.4
+	local downTime = total * 0.6
 
 	local upTween = UiTheme.Tween(uiScale, { Scale = peak }, upTime, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 	upTween.Completed:Once(function(state: Enum.PlaybackState)
 		if state == Enum.PlaybackState.Completed and uiScale.Parent ~= nil then
-			UiTheme.Tween(uiScale, { Scale = 1 }, downTime, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+			UiTheme.Tween(uiScale, { Scale = 1 }, downTime, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 		end
 	end)
 end
@@ -341,7 +425,7 @@ function UiTheme.OnPreferredInputChanged(fn: (mode: InputMode) -> (), fireImmedi
 	return nil
 end
 
--- Helper to get a human-readable key label via UserInputService:GetStringForKeyCode()
+-- Human-readable key label via UserInputService:GetStringForKeyCode()
 function UiTheme.GetKeyLabel(keyCode: Enum.KeyCode): string
 	-- Named keys first: GetStringForKeyCode returns whitespace for Space and odd glyphs for modifiers
 	if keyCode == Enum.KeyCode.Space then
@@ -369,14 +453,35 @@ function UiTheme.GetKeyLabel(keyCode: Enum.KeyCode): string
 		return "ALT"
 	elseif keyCode == Enum.KeyCode.LeftControl or keyCode == Enum.KeyCode.RightControl then
 		return "CTRL"
-	elseif keyCode == Enum.KeyCode.Space then
-		return "SPACE"
-	elseif keyCode == Enum.KeyCode.Escape then
-		return "ESC"
 	elseif keyCode == Enum.KeyCode.Tab then
 		return "TAB"
 	end
 	return string.upper(keyCode.Name)
+end
+
+-- Sets a 1 px Bone hairline SelectionImageObject so gamepad focus is visible.
+-- Accepts either a single GuiObject or a ScreenGui/container.
+function UiTheme.ApplySelectionStyle(target: Instance)
+	local box = getSelectionBox()
+	if target:IsA("GuiButton") or target:IsA("TextBox") then
+		target.SelectionImageObject = box
+		return
+	end
+	if target:IsA("GuiObject") then
+		target.SelectionImageObject = box
+	end
+	local function applyToDescendant(inst: Instance)
+		if inst:IsA("GuiButton") or inst:IsA("TextBox") or (inst:IsA("GuiObject") and inst.Selectable) then
+			(inst :: GuiObject).SelectionImageObject = box
+		end
+	end
+	for _, desc in ipairs(target:GetDescendants()) do
+		applyToDescendant(desc)
+	end
+	if target:GetAttribute("RZ_SelectionStyleBound") ~= true then
+		target:SetAttribute("RZ_SelectionStyleBound", true)
+		target.DescendantAdded:Connect(applyToDescendant)
+	end
 end
 
 -- Typography helpers (set FontFace, color, and size; return the object for chaining)
@@ -404,7 +509,7 @@ end
 
 function UiTheme.ApplyMono(label: TextLabel | TextButton | TextBox, size: number?, color: Color3?): GuiObject
 	label.FontFace = UiTheme.FontFaces.Mono
-	label.TextColor3 = color or UiTheme.Palette.Teal
+	label.TextColor3 = color or UiTheme.Palette.Signal
 	if size ~= nil then
 		label.TextSize = size
 	elseif not label.TextScaled then
@@ -424,36 +529,20 @@ function UiTheme.ApplyBody(label: TextLabel | TextButton | TextBox, size: number
 	return label
 end
 
--- Refined RZ panel: vertical dark steel gradient (#202734 -> #15191F), UICorner 8, UIStroke #2E3A46 1px,
--- optional thin top accent bar (`opts.accentTop`), subtle grunge only when explicitly enabled. Idempotent.
+-- Facility terminal panel: flat Panel (#111315) fill at 0.12 transparency, sharp UICorner (0 or 2),
+-- 1 px hairline UIStroke (#2B3035), zero gradients, zero grunge/scratches/scanlines, no coloured top bar.
 function UiTheme.ApplyPanel(frame: GuiObject, opts: PanelOpts?)
 	local o = opts or ({} :: PanelOpts)
-	local bgTrans = if o.transparency ~= nil then o.transparency else 0.06
-	local radius = if o.cornerRadius ~= nil then o.cornerRadius else 8
+	local bgCol = o.bg or UiTheme.Palette.Panel
+	local bgTrans = if o.transparency ~= nil then o.transparency else PANEL_DEFAULT_TRANS
+	local radius = if o.cornerRadius == 0 then 0 else 2
 
-	-- Preserve exact #202734 -> #15191F vertical steel gradient while staying resilient to post-call BackgroundColor3 edits
-	local topBg: Color3
-	local gradBottom: Color3
-	if o.bgTop ~= nil then
-		topBg = o.bgTop
-		gradBottom = STEEL_GRADIENT_BOTTOM
-	elseif o.bg == nil or o.bg == UiTheme.Palette.Steel then
-		topBg = UiTheme.Palette.SteelHi
-		gradBottom = STEEL_GRADIENT_BOTTOM
-	elseif o.bg == UiTheme.Palette.Bg then
-		topBg = Color3.fromRGB(20, 24, 32)
-		gradBottom = Color3.new(11 / 20, 13 / 24, 16 / 32)
-	else
-		topBg = o.bg:Lerp(WHITE, 0.06)
-		gradBottom = LEGACY_GRADIENT_BOTTOM
-	end
-
-	frame.BackgroundColor3 = topBg
+	frame.BackgroundColor3 = bgCol
 	frame.BackgroundTransparency = bgTrans
 	frame.BorderSizePixel = 0
 
+	stripLegacyChrome(frame)
 	ensureCorner(frame, radius)
-	ensureVerticalGradient(frame, gradBottom)
 
 	local strokeColor: Color3
 	local strokeTrans: number
@@ -462,169 +551,212 @@ function UiTheme.ApplyPanel(frame: GuiObject, opts: PanelOpts?)
 		strokeTrans = if o.strokeTransparency ~= nil then o.strokeTransparency else 0
 	elseif o.accent ~= nil then
 		strokeColor = o.accent
-		strokeTrans = if o.strokeTransparency ~= nil
-			then o.strokeTransparency
-			else (if o.accent == UiTheme.Palette.Stroke then 0 else 0.35)
+		strokeTrans = if o.strokeTransparency ~= nil then o.strokeTransparency else 0
 	else
 		strokeColor = UiTheme.Palette.Stroke
 		strokeTrans = if o.strokeTransparency ~= nil then o.strokeTransparency else 0
 	end
 	ensureStroke(frame, strokeColor, o.strokeThickness or 1, strokeTrans)
+end
 
-	-- Clean up or mute legacy heavy grunge/scratches layers if present
-	local legacyGrunge = frame:FindFirstChild("GrungeBg")
-	if legacyGrunge and legacyGrunge:IsA("ImageLabel") then
-		legacyGrunge.ImageTransparency = 0.94
-		legacyGrunge.BackgroundTransparency = 1
-		legacyGrunge.Active = false
-		legacyGrunge.Interactable = false
-	end
+-- Paper-layer archive card (for reading surfaces: notes, archive, field manual, tutorial, post-match report).
+-- Paper (#CFC6B2) fill, Ink (#24211C) text on descendants, corner radius <= 2,
+-- optional opts.stamp string rendered as a rotated Stamp (#9C1F24) hairline box.
+function UiTheme.ApplyPaper(frame: GuiObject, opts: PaperOpts?)
+	local o = opts or ({} :: PaperOpts)
+	local radius = if o.cornerRadius ~= nil then math.clamp(o.cornerRadius, 0, 2) else 2
+	local bgTrans = if o.transparency ~= nil then o.transparency else 0
 
-	local oldScratches = frame:FindFirstChild("RZ_ThemeScratches")
-	if oldScratches and oldScratches:IsA("ImageLabel") then
-		oldScratches.Visible = (o.withScratches == true)
-		oldScratches.ImageTransparency = 0.94
-	end
+	frame.BackgroundColor3 = UiTheme.Palette.Paper
+	frame.BackgroundTransparency = bgTrans
+	frame.BorderSizePixel = 0
 
-	local oldFrame9 = frame:FindFirstChild("RZ_ThemeFrame9")
-	if oldFrame9 and oldFrame9:IsA("ImageLabel") then
-		oldFrame9.Visible = false
-	end
+	stripLegacyChrome(frame)
+	ensureCorner(frame, radius)
+	ensureStroke(frame, o.strokeColor or UiTheme.Palette.Ink, 1, 0.55)
 
-	if hasDirectLayout(frame) then
-		return
-	end
-
-	local baseZ = frame.ZIndex
-	for _, child in ipairs(frame:GetChildren()) do
-		if child:IsA("GuiObject") and string.sub(child.Name, 1, 8) ~= "RZ_Theme" and child.Name ~= "GrungeBg" then
-			if child.ZIndex <= baseZ then
-				child.ZIndex = baseZ + 1
+	if o.styleDescendants ~= false then
+		for _, desc in ipairs(frame:GetDescendants()) do
+			if desc.Name ~= "RZ_PaperStamp" and not desc:FindFirstAncestor("RZ_PaperStamp") then
+				if desc:IsA("TextLabel") then
+					desc.TextColor3 = UiTheme.Palette.Ink
+					if o.keepFonts ~= true then
+						desc.FontFace = UiTheme.FontFaces.Typewriter
+					end
+				elseif desc:IsA("TextButton") or desc:IsA("TextBox") then
+					desc.TextColor3 = UiTheme.Palette.Ink
+				end
 			end
 		end
 	end
 
-	-- Optional thin top accent line (default Teal)
-	local existingAccentTop = frame:FindFirstChild("RZ_ThemeAccentTop")
-	if o.accentTop then
-		local bar: Frame
-		if existingAccentTop and existingAccentTop:IsA("Frame") then
-			bar = existingAccentTop
+	local existingStamp = frame:FindFirstChild("RZ_PaperStamp")
+	if o.stamp ~= nil and o.stamp ~= "" then
+		local stampBox: Frame
+		if existingStamp and existingStamp:IsA("Frame") then
+			stampBox = existingStamp
 		else
-			bar = Instance.new("Frame")
-			bar.Name = "RZ_ThemeAccentTop"
-			bar.Parent = frame
+			stampBox = Instance.new("Frame")
+			stampBox.Name = "RZ_PaperStamp"
+			stampBox.Parent = frame
 		end
-		bar.AnchorPoint = Vector2.new(0.5, 0)
-		bar.Position = UDim2.new(0.5, 0, 0, 0)
-		bar.Size = UDim2.new(1, -math.max(12, radius * 2), 0, 2)
-		bar.BorderSizePixel = 0
-		bar.BackgroundColor3 = if typeof(o.accentTop) == "Color3" then o.accentTop else UiTheme.Palette.Teal
-		bar.BackgroundTransparency = 0.15
-		bar.Active = false
-		bar.Interactable = false
-		bar.ZIndex = baseZ + 2
-	elseif existingAccentTop then
-		existingAccentTop:Destroy()
-	end
+		stampBox.AnchorPoint = Vector2.new(1, 0)
+		stampBox.Position = UDim2.new(1, -14, 0, 12)
+		stampBox.Size = UDim2.fromOffset(0, 0)
+		stampBox.AutomaticSize = Enum.AutomaticSize.XY
+		stampBox.BackgroundTransparency = 1
+		stampBox.BorderSizePixel = 0
+		stampBox.Rotation = -7
+		stampBox.LayoutOrder = -100
+		stampBox.Active = false
+		stampBox.Interactable = false
+		stampBox.ZIndex = frame.ZIndex + 4
 
-	-- Optional ultra-subtle grunge (>= 0.92 transparency) only if explicitly requested
-	local existingGrunge = frame:FindFirstChild("RZ_ThemeGrunge")
-	if o.withGrunge == true then
-		local g = ensureTextureLayer(
-			frame,
-			"RZ_ThemeGrunge",
-			UiTheme.Textures.GrungePanel,
-			Enum.ScaleType.Tile,
-			0.92,
-			baseZ,
-			UDim2.fromOffset(256, 256),
-			Color3.fromRGB(180, 190, 200)
-		)
-		g.Visible = true
-	elseif existingGrunge and existingGrunge:IsA("ImageLabel") then
-		existingGrunge.Visible = false
-	end
+		ensureCorner(stampBox, 2)
+		ensureStroke(stampBox, UiTheme.Palette.Stamp, 1, 0)
 
-	local existingScan = frame:FindFirstChild("RZ_ThemeScanlines")
-	if o.withScanlines == true then
-		local s = ensureTextureLayer(
-			frame,
-			"RZ_ThemeScanlines",
-			UiTheme.Textures.Scanlines,
-			Enum.ScaleType.Tile,
-			0.92,
-			baseZ,
-			UDim2.fromOffset(128, 128),
-			Color3.fromRGB(175, 195, 205)
-		)
-		s.Visible = true
-	elseif existingScan and existingScan:IsA("ImageLabel") then
-		existingScan.Visible = false
+		local pad = stampBox:FindFirstChild("RZ_StampPad") :: UIPadding?
+		if not pad then
+			pad = Instance.new("UIPadding")
+			pad.Name = "RZ_StampPad"
+			pad.Parent = stampBox
+		end
+		pad.PaddingLeft = UDim.new(0, 8)
+		pad.PaddingRight = UDim.new(0, 8)
+		pad.PaddingTop = UDim.new(0, 3)
+		pad.PaddingBottom = UDim.new(0, 3)
+
+		local lbl = stampBox:FindFirstChild("Label") :: TextLabel?
+		if not lbl then
+			lbl = Instance.new("TextLabel")
+			lbl.Name = "Label"
+			lbl.Parent = stampBox
+		end
+		lbl.BackgroundTransparency = 1
+		lbl.BorderSizePixel = 0
+		lbl.Size = UDim2.fromOffset(0, 0)
+		lbl.AutomaticSize = Enum.AutomaticSize.XY
+		lbl.FontFace = UiTheme.FontFaces.Mono
+		lbl.TextSize = 12
+		lbl.TextColor3 = UiTheme.Palette.Stamp
+		lbl.Text = string.upper(o.stamp)
+		lbl.TextXAlignment = Enum.TextXAlignment.Center
+		lbl.TextYAlignment = Enum.TextYAlignment.Center
+		lbl.Active = false
+		lbl.Interactable = false
+		lbl.ZIndex = stampBox.ZIndex + 1
+	elseif existingStamp then
+		existingStamp:Destroy()
 	end
 end
 
--- Refined raised button: vertical gradient body, 1px border stroke, top 2px specular highlight,
--- 3px bottom housing shadow, UICorner 6, hover +8% brighten (0.08s), press shift down 2px (0.08s).
--- Backward compatible with `(btn, accent, opts)` and supports `opts.variant` ("primary"|"secondary"|"danger"|"ghost").
+local function isButtonDisabled(btn: GuiButton): boolean
+	if not btn.Active then
+		return true
+	end
+	local ok, inter = pcall(function()
+		return btn.Interactable
+	end)
+	if ok and inter == false then
+		return true
+	end
+	return false
+end
+
+local function applyButtonVisualState(btn: GuiButton)
+	local baseR = tonumber(btn:GetAttribute("RZ_BaseBgR")) or UiTheme.Palette.Panel.R
+	local baseG = tonumber(btn:GetAttribute("RZ_BaseBgG")) or UiTheme.Palette.Panel.G
+	local baseB = tonumber(btn:GetAttribute("RZ_BaseBgB")) or UiTheme.Palette.Panel.B
+	local baseCol = Color3.new(baseR, baseG, baseB)
+	local baseTrans = tonumber(btn:GetAttribute("RZ_BaseTrans")) or PANEL_DEFAULT_TRANS
+
+	local textR = tonumber(btn:GetAttribute("RZ_TextR")) or UiTheme.Palette.Bone.R
+	local textG = tonumber(btn:GetAttribute("RZ_TextG")) or UiTheme.Palette.Bone.G
+	local textB = tonumber(btn:GetAttribute("RZ_TextB")) or UiTheme.Palette.Bone.B
+	local enabledTextCol = Color3.new(textR, textG, textB)
+
+	local strokeTrans = tonumber(btn:GetAttribute("RZ_StrokeTrans")) or 0
+	local isGhost = btn:GetAttribute("RZ_IsGhost") == true
+	local disabled = isButtonDisabled(btn)
+
+	local targetTextCol = if disabled then UiTheme.Palette.Muted else enabledTextCol
+	local targetStrokeTrans = if isGhost then 1 elseif disabled then 0.5 else strokeTrans
+
+	if disabled then
+		btn.BackgroundColor3 = baseCol
+		btn.BackgroundTransparency = baseTrans
+	end
+
+	if btn:IsA("TextButton") then
+		btn.TextColor3 = targetTextCol
+	end
+	local innerLabel = btn:FindFirstChild("Label")
+	if innerLabel and innerLabel:IsA("TextLabel") then
+		innerLabel.TextColor3 = targetTextCol
+	end
+	local innerIcon = btn:FindFirstChild("Icon")
+	if innerIcon and innerIcon:IsA("ImageLabel") then
+		innerIcon.ImageColor3 = targetTextCol
+	end
+	local stroke = btn:FindFirstChild("RZ_ThemeStroke") or btn:FindFirstChildOfClass("UIStroke")
+	if stroke and stroke:IsA("UIStroke") then
+		stroke.Transparency = targetStrokeTrans
+	end
+end
+
+-- Facility terminal button: flat Panel fill, 1 px hairline stroke, UICorner 2, zero gradients/shadows/specular.
+-- Variants: primary (Bone stroke + Bone text), danger (Danger stroke + Danger text),
+-- secondary (Muted stroke + Bone text), ghost (no stroke + Bone text).
+-- Hover = PanelHi fill; Press = darken to Bg (no position shift); Disabled = Muted text + 0.5 stroke transparency.
 function UiTheme.ApplyButton(btn: GuiButton, accent: Color3?, opts: ButtonOpts?)
 	local o = opts or ({} :: ButtonOpts)
 	local variant = o.variant
-	local radius = if o.cornerRadius ~= nil then o.cornerRadius else 6
+	local radius = if o.cornerRadius == 0 then 0 else 2
 
-	local topBg: Color3
-	local gradBottom: Color3
-	local bgTrans = 0
-	local hoverTrans = 0
+	local baseBg = UiTheme.Palette.Panel
+	local bgTrans = PANEL_DEFAULT_TRANS
+	local hoverBg = UiTheme.Palette.PanelHi
+	local hoverTrans = 0.04
+	local pressBg = UiTheme.Palette.Bg
+	local pressTrans = 0.02
 	local strokeCol: Color3
 	local strokeTrans = 0
 	local textCol: Color3
-	local showSpecular = true
-	local showShadow = true
+	local isGhost = false
 
 	if variant == "primary" then
-		topBg = UiTheme.Palette.Teal
-		gradBottom = PRIMARY_GRADIENT_BOTTOM
-		strokeCol = o.strokeColor or Color3.fromRGB(135, 232, 238)
-		strokeTrans = 0.25
-		textCol = o.textColor or UiTheme.Palette.Bg
-	elseif variant == "secondary" then
-		topBg = SECONDARY_BTN_TOP
-		gradBottom = SECONDARY_GRADIENT_BOTTOM
-		strokeCol = o.strokeColor or UiTheme.Palette.Stroke
+		strokeCol = o.strokeColor or UiTheme.Palette.Bone
 		strokeTrans = 0
 		textCol = o.textColor or UiTheme.Palette.Bone
 	elseif variant == "danger" then
-		topBg = UiTheme.Palette.Crimson
-		gradBottom = DANGER_GRADIENT_BOTTOM
-		strokeCol = o.strokeColor or Color3.fromRGB(232, 96, 110)
-		strokeTrans = 0.25
+		strokeCol = o.strokeColor or UiTheme.Palette.Danger
+		strokeTrans = 0
+		textCol = o.textColor or UiTheme.Palette.DangerText
+	elseif variant == "secondary" then
+		strokeCol = o.strokeColor or UiTheme.Palette.Muted
+		strokeTrans = 0.2
 		textCol = o.textColor or UiTheme.Palette.Bone
 	elseif variant == "ghost" then
-		topBg = UiTheme.Palette.SteelHi
-		gradBottom = STEEL_GRADIENT_BOTTOM
-		bgTrans = 0.86
-		hoverTrans = 0.64
+		isGhost = true
+		bgTrans = 1
+		hoverTrans = 0.25
+		pressTrans = 0.12
 		strokeCol = o.strokeColor or UiTheme.Palette.Stroke
-		strokeTrans = 0.42
+		strokeTrans = 1
 		textCol = o.textColor or UiTheme.Palette.Bone
-		showSpecular = false
-		showShadow = false
 	else
-		-- Backward-compatible legacy `(btn, accent, opts)` mode restyled as Refined raised steel
-		local col = accent or UiTheme.Palette.Teal
-		local fillMix = if o.fillMix ~= nil then o.fillMix else 0.18
-		topBg = UiTheme.DarkTint(col, fillMix):Lerp(WHITE, 0.06)
-		gradBottom = LEGACY_GRADIENT_BOTTOM
+		-- Backward-compatible legacy `(btn, accent, opts)` mode styled as flat terminal button
+		local col = accent or UiTheme.Palette.Stroke
 		strokeCol = o.strokeColor or col
-		strokeTrans = if col == UiTheme.Palette.Stroke then 0 else 0.2
+		strokeTrans = 0
 		textCol = o.textColor or UiTheme.Palette.Bone
 	end
 
-	btn.BackgroundColor3 = topBg
+	btn.BackgroundColor3 = baseBg
 	btn.BackgroundTransparency = bgTrans
 	btn.BorderSizePixel = 0
 	btn.AutoButtonColor = false
+	btn.SelectionImageObject = getSelectionBox()
 
 	if btn:IsA("TextButton") then
 		btn.TextColor3 = textCol
@@ -639,187 +771,104 @@ function UiTheme.ApplyButton(btn: GuiButton, accent: Color3?, opts: ButtonOpts?)
 		end
 	end
 
-	-- Keep MakeButton's Label child synchronized when ApplyButton is re-invoked with a new variant
-	local innerLabel = btn:FindFirstChild("Label")
-	if innerLabel and innerLabel:IsA("TextLabel") then
-		innerLabel.TextColor3 = textCol
-	end
-
+	stripLegacyChrome(btn)
 	ensureCorner(btn, radius)
 	ensureStroke(btn, strokeCol, o.strokeThickness or 1, strokeTrans)
-	ensureVerticalGradient(btn, gradBottom)
 
-	-- Hide legacy v1 grunge/scratches if present from older builds
-	local oldGrunge = btn:FindFirstChild("RZ_ThemeGrunge")
-	if oldGrunge and oldGrunge:IsA("ImageLabel") then
-		oldGrunge.Visible = false
-	end
-	local oldScratches = btn:FindFirstChild("RZ_ThemeScratches")
-	if oldScratches and oldScratches:IsA("ImageLabel") then
-		oldScratches.Visible = false
-	end
-
-	if not hasDirectLayout(btn) then
-		local baseZ = btn.ZIndex
-		for _, child in ipairs(btn:GetChildren()) do
-			if child:IsA("GuiObject") and string.sub(child.Name, 1, 8) ~= "RZ_Theme" then
-				if child.ZIndex <= baseZ then
-					child.ZIndex = baseZ + 2
-				end
-			end
-		end
-
-		-- Top 2px specular highlight strip (white at 0.85 transparency)
-		local existingSpec = btn:FindFirstChild("RZ_ThemeSpecular")
-		if showSpecular then
-			local spec: Frame
-			if existingSpec and existingSpec:IsA("Frame") then
-				spec = existingSpec
-			else
-				spec = Instance.new("Frame")
-				spec.Name = "RZ_ThemeSpecular"
-				spec.Parent = btn
-			end
-			spec.AnchorPoint = Vector2.new(0.5, 0)
-			spec.Position = UDim2.new(0.5, 0, 0, 1)
-			spec.Size = UDim2.new(1, -10, 0, 2)
-			spec.BackgroundColor3 = WHITE
-			spec.BackgroundTransparency = 0.85
-			spec.BorderSizePixel = 0
-			spec.Active = false
-			spec.Interactable = false
-			spec.ZIndex = baseZ + 1
-			ensureCorner(spec, 2)
-		elseif existingSpec then
-			existingSpec:Destroy()
-		end
-
-		-- Bottom 3px dark housing shadow lip beneath the button
-		local existingShadow = btn:FindFirstChild("RZ_ThemeShadow")
-		if showShadow then
-			local shadow: Frame
-			if existingShadow and existingShadow:IsA("Frame") then
-				shadow = existingShadow
-			else
-				shadow = Instance.new("Frame")
-				shadow.Name = "RZ_ThemeShadow"
-				shadow.Parent = btn
-			end
-			shadow.AnchorPoint = Vector2.new(0.5, 0)
-			shadow.Position = UDim2.new(0.5, 0, 1, 0)
-			shadow.Size = UDim2.new(1, -4, 0, 3)
-			shadow.BackgroundColor3 = UiTheme.Palette.Bg
-			shadow.BackgroundTransparency = 0.2
-			shadow.BorderSizePixel = 0
-			shadow.Active = false
-			shadow.Interactable = false
-			shadow.ZIndex = baseZ
-			ensureCorner(shadow, 3)
-		elseif existingShadow then
-			existingShadow:Destroy()
-		end
-	end
-
-	-- Store live base colors/transparencies on attributes so repeated ApplyButton calls stay in sync
-	btn:SetAttribute("RZ_BaseBgR", topBg.R)
-	btn:SetAttribute("RZ_BaseBgG", topBg.G)
-	btn:SetAttribute("RZ_BaseBgB", topBg.B)
+	-- Persist state attributes so repeated ApplyButton calls stay synchronized
+	btn:SetAttribute("RZ_BaseBgR", baseBg.R)
+	btn:SetAttribute("RZ_BaseBgG", baseBg.G)
+	btn:SetAttribute("RZ_BaseBgB", baseBg.B)
 	btn:SetAttribute("RZ_BaseTrans", bgTrans)
+	btn:SetAttribute("RZ_HoverBgR", hoverBg.R)
+	btn:SetAttribute("RZ_HoverBgG", hoverBg.G)
+	btn:SetAttribute("RZ_HoverBgB", hoverBg.B)
 	btn:SetAttribute("RZ_HoverTrans", hoverTrans)
+	btn:SetAttribute("RZ_PressBgR", pressBg.R)
+	btn:SetAttribute("RZ_PressBgG", pressBg.G)
+	btn:SetAttribute("RZ_PressBgB", pressBg.B)
+	btn:SetAttribute("RZ_PressTrans", pressTrans)
+	btn:SetAttribute("RZ_TextR", textCol.R)
+	btn:SetAttribute("RZ_TextG", textCol.G)
+	btn:SetAttribute("RZ_TextB", textCol.B)
+	btn:SetAttribute("RZ_StrokeTrans", strokeTrans)
+	btn:SetAttribute("RZ_IsGhost", isGhost)
+
+	applyButtonVisualState(btn)
 
 	if btn:GetAttribute("RZ_ThemeButtonBound") ~= true then
 		btn:SetAttribute("RZ_ThemeButtonBound", true)
-		local isPressed = false
-		local restPosition: UDim2? = nil
-		local usingLayoutPress = false
+		local isHovered = false
 
-		local function getBaseColor(): Color3
-			local r = tonumber(btn:GetAttribute("RZ_BaseBgR")) or topBg.R
-			local g = tonumber(btn:GetAttribute("RZ_BaseBgG")) or topBg.G
-			local b = tonumber(btn:GetAttribute("RZ_BaseBgB")) or topBg.B
-			return Color3.new(r, g, b)
-		end
-
-		local function releasePress()
-			if not isPressed then
-				return
+		local function getAttrColor(prefix: string, fallback: Color3): Color3
+			local r = tonumber(btn:GetAttribute(prefix .. "R"))
+			local g = tonumber(btn:GetAttribute(prefix .. "G"))
+			local b = tonumber(btn:GetAttribute(prefix .. "B"))
+			if r and g and b then
+				return Color3.new(r, g, b)
 			end
-			isPressed = false
-			if usingLayoutPress then
-				local pScale = btn:FindFirstChild("RZ_ThemePressScale")
-				if pScale and pScale:IsA("UIScale") then
-					UiTheme.Tween(pScale, { Scale = 1 }, 0.08)
-				end
-			elseif restPosition ~= nil then
-				UiTheme.Tween(btn, { Position = restPosition }, 0.08)
-				restPosition = nil
-			end
-			local shadow = btn:FindFirstChild("RZ_ThemeShadow")
-			if shadow and shadow:IsA("Frame") then
-				UiTheme.Tween(shadow, { Size = UDim2.new(1, -4, 0, 3) }, 0.08)
-			end
+			return fallback
 		end
 
 		btn.MouseEnter:Connect(function()
-			if not btn.Active then
+			isHovered = true
+			if isButtonDisabled(btn) then
 				return
 			end
-			local base = getBaseColor()
-			local hTrans = tonumber(btn:GetAttribute("RZ_HoverTrans")) or 0
 			UiTheme.Tween(btn, {
-				BackgroundColor3 = base:Lerp(WHITE, 0.08),
-				BackgroundTransparency = hTrans,
+				BackgroundColor3 = getAttrColor("RZ_HoverBg", UiTheme.Palette.PanelHi),
+				BackgroundTransparency = tonumber(btn:GetAttribute("RZ_HoverTrans")) or 0.04,
 			}, 0.08)
 		end)
 
 		btn.MouseLeave:Connect(function()
-			releasePress()
-			local base = getBaseColor()
-			local bTrans = tonumber(btn:GetAttribute("RZ_BaseTrans")) or 0
+			isHovered = false
 			UiTheme.Tween(btn, {
-				BackgroundColor3 = base,
-				BackgroundTransparency = bTrans,
+				BackgroundColor3 = getAttrColor("RZ_BaseBg", UiTheme.Palette.Panel),
+				BackgroundTransparency = tonumber(btn:GetAttribute("RZ_BaseTrans")) or PANEL_DEFAULT_TRANS,
 			}, 0.08)
 		end)
 
 		btn.MouseButton1Down:Connect(function()
-			if not btn.Active or isPressed then
+			if isButtonDisabled(btn) then
 				return
 			end
-			isPressed = true
-			usingLayoutPress = hasDirectLayout(btn.Parent)
-			if usingLayoutPress then
-				local pScale = btn:FindFirstChild("RZ_ThemePressScale")
-				local uiScale: UIScale
-				if pScale and pScale:IsA("UIScale") then
-					uiScale = pScale
-				else
-					uiScale = Instance.new("UIScale")
-					uiScale.Name = "RZ_ThemePressScale"
-					uiScale.Scale = 1
-					uiScale.Parent = btn
-				end
-				UiTheme.Tween(uiScale, { Scale = 0.97 }, 0.08)
-			else
-				local cur = btn.Position
-				restPosition = cur
-				UiTheme.Tween(btn, {
-					Position = UDim2.new(cur.X.Scale, cur.X.Offset, cur.Y.Scale, cur.Y.Offset + 2),
-				}, 0.08)
-			end
-			local shadow = btn:FindFirstChild("RZ_ThemeShadow")
-			if shadow and shadow:IsA("Frame") then
-				UiTheme.Tween(shadow, { Size = UDim2.new(1, -4, 0, 1) }, 0.08)
-			end
+			-- Darken fill on press without position shift
+			UiTheme.Tween(btn, {
+				BackgroundColor3 = getAttrColor("RZ_PressBg", UiTheme.Palette.Bg),
+				BackgroundTransparency = tonumber(btn:GetAttribute("RZ_PressTrans")) or 0.02,
+			}, 0.06)
 		end)
 
 		btn.MouseButton1Up:Connect(function()
-			releasePress()
+			if isButtonDisabled(btn) then
+				return
+			end
+			if isHovered then
+				UiTheme.Tween(btn, {
+					BackgroundColor3 = getAttrColor("RZ_HoverBg", UiTheme.Palette.PanelHi),
+					BackgroundTransparency = tonumber(btn:GetAttribute("RZ_HoverTrans")) or 0.04,
+				}, 0.08)
+			else
+				UiTheme.Tween(btn, {
+					BackgroundColor3 = getAttrColor("RZ_BaseBg", UiTheme.Palette.Panel),
+					BackgroundTransparency = tonumber(btn:GetAttribute("RZ_BaseTrans")) or PANEL_DEFAULT_TRANS,
+				}, 0.08)
+			end
+		end)
+
+		btn:GetPropertyChangedSignal("Active"):Connect(function()
+			applyButtonVisualState(btn)
+		end)
+		pcall(function()
+			btn:GetPropertyChangedSignal("Interactable"):Connect(function()
+				applyButtonVisualState(btn)
+			end)
 		end)
 	end
 end
 
--- Factory: Refined raised TextButton with direct `Icon` (ImageLabel) and `Label` (TextLabel) children
+-- Factory: Flat terminal TextButton with direct `Icon` (ImageLabel) and `Label` (TextLabel) children.
 function UiTheme.MakeButton(
 	parent: Instance?,
 	name: string,
@@ -844,13 +893,14 @@ function UiTheme.MakeButton(
 	icon.BorderSizePixel = 0
 	icon.AnchorPoint = Vector2.new(0, 0.5)
 	icon.Position = UDim2.new(0, 14, 0.5, 0)
-	icon.Size = UDim2.fromOffset(26, 26)
+	icon.Size = UDim2.fromOffset(22, 22)
 	icon.ScaleType = Enum.ScaleType.Fit
 	icon.Image = iconId or ""
+	icon.ImageColor3 = btn.TextColor3
 	icon.Visible = hasIcon
 	icon.Active = false
 	icon.Interactable = false
-	icon.ZIndex = btn.ZIndex + 2
+	icon.ZIndex = btn.ZIndex + 1
 	icon.Parent = btn
 
 	local label = Instance.new("TextLabel")
@@ -859,16 +909,16 @@ function UiTheme.MakeButton(
 	label.BorderSizePixel = 0
 	label.Text = text
 	label.FontFace = UiTheme.FontFaces.Button
-	label.TextSize = 16
+	label.TextSize = 18
 	label.TextColor3 = btn.TextColor3
 	label.TextXAlignment = if hasIcon then Enum.TextXAlignment.Left else Enum.TextXAlignment.Center
 	label.TextYAlignment = Enum.TextYAlignment.Center
-	label.Position = if hasIcon then UDim2.new(0, 50, 0, 0) else UDim2.new(0, 12, 0, 0)
-	label.Size = if hasIcon then UDim2.new(1, -62, 1, 0) else UDim2.new(1, -24, 1, 0)
+	label.Position = if hasIcon then UDim2.new(0, 46, 0, 0) else UDim2.new(0, 12, 0, 0)
+	label.Size = if hasIcon then UDim2.new(1, -58, 1, 0) else UDim2.new(1, -24, 1, 0)
 	label.TextTruncate = Enum.TextTruncate.AtEnd
 	label.Active = false
 	label.Interactable = false
-	label.ZIndex = btn.ZIndex + 2
+	label.ZIndex = btn.ZIndex + 1
 	label.Parent = btn
 
 	local constraint = Instance.new("UITextSizeConstraint")
@@ -882,18 +932,17 @@ function UiTheme.MakeButton(
 	return btn
 end
 
--- Factory: Horror Stories-style steel keycap pill/square with mono bold label
+-- Factory: Flat sharp terminal keycap with mono label centred by UIListLayout.
 function UiTheme.MakeKeycap(parent: Instance?, keyText: string): Frame
 	local cap = Instance.new("Frame")
 	cap.Name = "Keycap_" .. keyText
 	cap.Size = UDim2.fromOffset(26, 26)
 	cap.AutomaticSize = Enum.AutomaticSize.X
-	cap.BackgroundColor3 = UiTheme.Palette.SteelHi
-	cap.BackgroundTransparency = 0
+	cap.BackgroundColor3 = UiTheme.Palette.Panel
+	cap.BackgroundTransparency = 0.08
 	cap.BorderSizePixel = 0
 
-	ensureCorner(cap, 5)
-	ensureVerticalGradient(cap, STEEL_GRADIENT_BOTTOM)
+	ensureCorner(cap, 2)
 	ensureStroke(cap, UiTheme.Palette.Stroke, 1, 0)
 
 	local sizeConstraint = Instance.new("UISizeConstraint")
@@ -923,7 +972,7 @@ function UiTheme.MakeKeycap(parent: Instance?, keyText: string): Frame
 	label.FontFace = UiTheme.FontFaces.Mono
 	label.TextSize = 13
 	label.TextColor3 = UiTheme.Palette.Bone
-	label.Text = keyText
+	label.Text = string.upper(keyText)
 	label.TextXAlignment = Enum.TextXAlignment.Center
 	label.TextYAlignment = Enum.TextYAlignment.Center
 	label.Active = false
@@ -937,7 +986,7 @@ function UiTheme.MakeKeycap(parent: Instance?, keyText: string): Frame
 	return cap
 end
 
--- Factory: Recessed progress/resource meter (NOISE / STAMINA style).
+-- Factory: Flat recessed progress/resource meter (NOISE / STAMINA style).
 -- Returns `(meterFrame, setMeter)` where `setMeter(fraction, valueText?, colorOverride?)`.
 function UiTheme.MakeMeter(
 	parent: Instance?,
@@ -945,28 +994,28 @@ function UiTheme.MakeMeter(
 	label: string,
 	color: Color3?
 ): (Frame, (fraction: number, valueText: string?, colorOverride: Color3?) -> ())
-	local accentCol = color or UiTheme.Palette.Teal
+	local accentCol = color or UiTheme.Palette.Signal
 
 	local root = Instance.new("Frame")
 	root.Name = name
 	root.BackgroundTransparency = 1
 	root.BorderSizePixel = 0
-	root.Size = UDim2.new(1, 0, 0, 38)
+	root.Size = UDim2.new(1, 0, 0, 36)
 
 	local titleLbl = Instance.new("TextLabel")
 	titleLbl.Name = "Label"
 	titleLbl.BackgroundTransparency = 1
 	titleLbl.Position = UDim2.fromOffset(0, 0)
-	-- Title and value never share pixels: the value gets a fixed 76 px column on the right,
-	-- and long title text (HUD warnings) shrinks to 8 px before it truncates.
+	-- Title and value never share pixels: fixed 76 px right column for value,
+	-- long title shrinks (13..12) then truncates.
 	titleLbl.Size = UDim2.new(1, -80, 0, 18)
-	titleLbl.FontFace = UiTheme.FontFaces.Header
+	titleLbl.FontFace = UiTheme.FontFaces.Mono
 	titleLbl.TextSize = 13
 	titleLbl.TextScaled = true
 	titleLbl.TextTruncate = Enum.TextTruncate.AtEnd
 	local titleSize = Instance.new("UITextSizeConstraint")
 	titleSize.MaxTextSize = 13
-	titleSize.MinTextSize = 8
+	titleSize.MinTextSize = 12
 	titleSize.Parent = titleLbl
 	titleLbl.TextColor3 = UiTheme.Palette.Bone
 	titleLbl.TextXAlignment = Enum.TextXAlignment.Left
@@ -987,6 +1036,7 @@ function UiTheme.MakeMeter(
 	valueLbl.TextColor3 = accentCol
 	valueLbl.TextXAlignment = Enum.TextXAlignment.Right
 	valueLbl.TextYAlignment = Enum.TextYAlignment.Center
+	valueLbl.TextTruncate = Enum.TextTruncate.AtEnd
 	valueLbl.Text = "0%"
 	valueLbl.Active = false
 	valueLbl.Interactable = false
@@ -995,12 +1045,12 @@ function UiTheme.MakeMeter(
 	local track = Instance.new("Frame")
 	track.Name = "Track"
 	track.Position = UDim2.fromOffset(0, 22)
-	track.Size = UDim2.new(1, 0, 0, 12)
+	track.Size = UDim2.new(1, 0, 0, 10)
 	track.BackgroundColor3 = UiTheme.Palette.Bg
 	track.BorderSizePixel = 0
 	track.ClipsDescendants = true
 	track.Parent = root
-	ensureCorner(track, 6)
+	ensureCorner(track, 2)
 	ensureStroke(track, UiTheme.Palette.Stroke, 1, 0)
 
 	local fill = Instance.new("Frame")
@@ -1010,16 +1060,7 @@ function UiTheme.MakeMeter(
 	fill.BackgroundColor3 = accentCol
 	fill.BorderSizePixel = 0
 	fill.Parent = track
-	ensureCorner(fill, 6)
-
-	local fillGrad = Instance.new("UIGradient")
-	fillGrad.Name = "RZ_ThemeGradient"
-	fillGrad.Rotation = 0
-	fillGrad.Color = ColorSequence.new({
-		ColorSequenceKeypoint.new(0, Color3.fromRGB(165, 168, 174)),
-		ColorSequenceKeypoint.new(1, WHITE),
-	})
-	fillGrad.Parent = fill
+	ensureCorner(fill, 2)
 
 	if parent then
 		root.Parent = parent
@@ -1030,7 +1071,11 @@ function UiTheme.MakeMeter(
 		local f = math.clamp(fraction, 0, 1)
 		if math.abs(f - lastFrac) > 0.001 then
 			lastFrac = f
-			UiTheme.Tween(fill, { Size = UDim2.fromScale(f, 1) }, 0.12)
+			if RunService:IsRunning() then
+				UiTheme.Tween(fill, { Size = UDim2.fromScale(f, 1) }, 0.12)
+			else
+				fill.Size = UDim2.fromScale(f, 1)
+			end
 		end
 		if valueText ~= nil then
 			valueLbl.Text = valueText
@@ -1046,7 +1091,8 @@ function UiTheme.MakeMeter(
 	return root, setMeter
 end
 
--- Factory: 99 Nights-style hotbar slot with top-left keycap index badge and teal selected state.
+-- Factory: Flat terminal hotbar slot with top-left mono index badge and full 1 px Signal stroke selected state.
+-- Keeps `IndexBadge`, `IndexLabel`, `Icon`, `ActiveBar` child names for caller compatibility.
 -- Returns `(slotButton, setSelected)`.
 function UiTheme.MakeSlot(
 	parent: Instance?,
@@ -1059,24 +1105,25 @@ function UiTheme.MakeSlot(
 	slot.Text = ""
 	slot.AutoButtonColor = false
 	slot.Size = UDim2.fromOffset(64, 64)
-	slot.BackgroundColor3 = UiTheme.Palette.SteelHi
+	slot.BackgroundColor3 = UiTheme.Palette.Panel
+	slot.BackgroundTransparency = PANEL_DEFAULT_TRANS
 	slot.BorderSizePixel = 0
+	slot.SelectionImageObject = getSelectionBox()
 
-	ensureCorner(slot, 8)
-	ensureVerticalGradient(slot, STEEL_GRADIENT_BOTTOM)
+	ensureCorner(slot, 2)
 	local stroke = ensureStroke(slot, UiTheme.Palette.Stroke, 1, 0)
 
 	local badge = Instance.new("Frame")
 	badge.Name = "IndexBadge"
-	badge.Position = UDim2.fromOffset(5, 5)
-	badge.Size = UDim2.fromOffset(20, 20)
+	badge.Position = UDim2.fromOffset(4, 4)
+	badge.Size = UDim2.fromOffset(18, 18)
 	badge.BackgroundColor3 = UiTheme.Palette.Bg
 	badge.BorderSizePixel = 0
 	badge.Active = false
 	badge.Interactable = false
 	badge.ZIndex = slot.ZIndex + 2
 	badge.Parent = slot
-	ensureCorner(badge, 4)
+	ensureCorner(badge, 2)
 	local badgeStroke = ensureStroke(badge, UiTheme.Palette.Stroke, 1, 0)
 
 	local badgeLbl = Instance.new("TextLabel")
@@ -1085,7 +1132,7 @@ function UiTheme.MakeSlot(
 	badgeLbl.Size = UDim2.fromScale(1, 1)
 	badgeLbl.FontFace = UiTheme.FontFaces.Mono
 	badgeLbl.TextSize = 12
-	badgeLbl.TextColor3 = UiTheme.Palette.Bone
+	badgeLbl.TextColor3 = UiTheme.Palette.Muted
 	badgeLbl.Text = tostring(index)
 	badgeLbl.Active = false
 	badgeLbl.Interactable = false
@@ -1097,48 +1144,52 @@ function UiTheme.MakeSlot(
 	icon.BackgroundTransparency = 1
 	icon.AnchorPoint = Vector2.new(0.5, 0.5)
 	icon.Position = UDim2.new(0.5, 0, 0.54, 0)
-	icon.Size = UDim2.fromScale(0.62, 0.62)
+	icon.Size = UDim2.fromScale(0.56, 0.56)
 	icon.ScaleType = Enum.ScaleType.Fit
 	icon.Image = iconId or ""
+	icon.ImageColor3 = UiTheme.Palette.Bone
 	icon.Visible = (iconId ~= nil and iconId ~= "")
 	icon.Active = false
 	icon.Interactable = false
 	icon.ZIndex = slot.ZIndex + 1
 	icon.Parent = slot
 
+	-- Preserved as a 1 px hairline (hidden by default; selected state uses full 1 px Signal stroke)
 	local activeBar = Instance.new("Frame")
 	activeBar.Name = "ActiveBar"
 	activeBar.AnchorPoint = Vector2.new(0.5, 1)
-	activeBar.Position = UDim2.new(0.5, 0, 1, 4)
-	activeBar.Size = UDim2.new(0.68, 0, 0, 3)
-	activeBar.BackgroundColor3 = UiTheme.Palette.Teal
+	activeBar.Position = UDim2.new(0.5, 0, 1, 0)
+	activeBar.Size = UDim2.new(1, 0, 0, 1)
+	activeBar.BackgroundColor3 = UiTheme.Palette.Signal
 	activeBar.BorderSizePixel = 0
 	activeBar.Visible = false
 	activeBar.Active = false
 	activeBar.Interactable = false
 	activeBar.ZIndex = slot.ZIndex + 2
 	activeBar.Parent = slot
-	ensureCorner(activeBar, 2)
 
 	if parent then
 		slot.Parent = parent
 	end
 
-	local selectedBg = Color3.fromRGB(28, 66, 74)
 	local function setSelected(selected: boolean)
 		if selected then
-			slot.BackgroundColor3 = selectedBg
-			stroke.Color = UiTheme.Palette.Teal
-			stroke.Thickness = 2
-			badgeStroke.Color = UiTheme.Palette.Teal
-			badgeLbl.TextColor3 = UiTheme.Palette.Teal
-			activeBar.Visible = true
+			slot.BackgroundColor3 = UiTheme.Palette.PanelHi
+			slot.BackgroundTransparency = 0.04
+			stroke.Color = UiTheme.Palette.Signal
+			stroke.Thickness = 1
+			badgeStroke.Color = UiTheme.Palette.Signal
+			badgeLbl.TextColor3 = UiTheme.Palette.Signal
+			icon.ImageColor3 = UiTheme.Palette.Signal
+			activeBar.Visible = false
 		else
-			slot.BackgroundColor3 = UiTheme.Palette.SteelHi
+			slot.BackgroundColor3 = UiTheme.Palette.Panel
+			slot.BackgroundTransparency = PANEL_DEFAULT_TRANS
 			stroke.Color = UiTheme.Palette.Stroke
 			stroke.Thickness = 1
 			badgeStroke.Color = UiTheme.Palette.Stroke
-			badgeLbl.TextColor3 = UiTheme.Palette.Bone
+			badgeLbl.TextColor3 = UiTheme.Palette.Muted
+			icon.ImageColor3 = UiTheme.Palette.Bone
 			activeBar.Visible = false
 		end
 	end
@@ -1146,7 +1197,7 @@ function UiTheme.MakeSlot(
 	return slot, setSelected
 end
 
--- Factory: Routing code / status chip ("active" | "done" | "empty").
+-- Factory: Flat terminal routing code / status chip ("active" | "done" | "empty").
 -- Returns `(chipFrame, setState)` where `setState(state, newText?)`.
 function UiTheme.MakeChip(
 	parent: Instance?,
@@ -1159,7 +1210,7 @@ function UiTheme.MakeChip(
 	chip.AutomaticSize = Enum.AutomaticSize.X
 	chip.BorderSizePixel = 0
 
-	ensureCorner(chip, 5)
+	ensureCorner(chip, 2)
 	local stroke = ensureStroke(chip, UiTheme.Palette.Stroke, 1, 0)
 
 	local sizeConstraint = Instance.new("UISizeConstraint")
@@ -1170,6 +1221,14 @@ function UiTheme.MakeChip(
 	padding.PaddingLeft = UDim.new(0, 8)
 	padding.PaddingRight = UDim.new(0, 8)
 	padding.Parent = chip
+
+	local centre = Instance.new("UIListLayout")
+	centre.Name = "CentreLayout"
+	centre.FillDirection = Enum.FillDirection.Horizontal
+	centre.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	centre.VerticalAlignment = Enum.VerticalAlignment.Center
+	centre.SortOrder = Enum.SortOrder.LayoutOrder
+	centre.Parent = chip
 
 	local label = Instance.new("TextLabel")
 	label.Name = "Label"
@@ -1190,22 +1249,25 @@ function UiTheme.MakeChip(
 			label.Text = newText
 		end
 		if newState == "done" then
-			chip.BackgroundColor3 = Color3.fromRGB(18, 44, 50)
-			stroke.Color = UiTheme.Palette.Teal
-			stroke.Thickness = 1.5
+			chip.BackgroundColor3 = UiTheme.Palette.Panel
+			chip.BackgroundTransparency = PANEL_DEFAULT_TRANS
+			stroke.Color = UiTheme.Palette.Signal
+			stroke.Thickness = 1
 			stroke.Transparency = 0
-			label.TextColor3 = UiTheme.Palette.Teal
+			label.TextColor3 = UiTheme.Palette.Signal
 		elseif newState == "active" then
-			chip.BackgroundColor3 = UiTheme.Palette.SteelHi
-			stroke.Color = UiTheme.Palette.Bone
-			stroke.Thickness = 1.5
+			chip.BackgroundColor3 = UiTheme.Palette.PanelHi
+			chip.BackgroundTransparency = 0.04
+			stroke.Color = UiTheme.Palette.Signal
+			stroke.Thickness = 1
 			stroke.Transparency = 0
 			label.TextColor3 = UiTheme.Palette.Bone
 		else
-			chip.BackgroundColor3 = Color3.fromRGB(15, 19, 24)
+			chip.BackgroundColor3 = UiTheme.Palette.Bg
+			chip.BackgroundTransparency = 0.1
 			stroke.Color = UiTheme.Palette.Stroke
 			stroke.Thickness = 1
-			stroke.Transparency = 0.15
+			stroke.Transparency = 0
 			label.TextColor3 = UiTheme.Palette.Muted
 		end
 	end
@@ -1218,13 +1280,14 @@ function UiTheme.MakeChip(
 	return chip, setState
 end
 
--- Factory: Thin tip / alert banner with colored left bar ("info" teal, "danger" crimson, "warn" amber).
+-- Factory: Minimal terminal alert / tip banner: hairline box + text, zero coloured left bar.
 function UiTheme.MakeBanner(parent: Instance?, text: string, tone: BannerTone?): Frame
 	local resolvedTone: BannerTone = tone or "info"
-	local barColor = if resolvedTone == "danger"
-		then UiTheme.Palette.Crimson
-		elseif resolvedTone == "warn" then UiTheme.Palette.Amber
-		else UiTheme.Palette.Teal
+	local strokeColor = if resolvedTone == "danger"
+		then UiTheme.Palette.Danger
+		else UiTheme.Palette.Signal
+	-- Bone text on Panel (#111315) guarantees WCAG AA/AAA readability (12.48:1) for 13 px banner copy
+	local textColor = UiTheme.Palette.Bone
 
 	local banner = Instance.new("Frame")
 	banner.Name = "Banner"
@@ -1232,52 +1295,279 @@ function UiTheme.MakeBanner(parent: Instance?, text: string, tone: BannerTone?):
 	banner.BorderSizePixel = 0
 
 	UiTheme.ApplyPanel(banner, {
-		cornerRadius = 6,
-		strokeColor = barColor,
+		cornerRadius = 2,
+		strokeColor = strokeColor,
 		strokeThickness = 1,
-		strokeTransparency = if resolvedTone == "danger" then 0.25 else 0.55,
-		bg = if resolvedTone == "danger" then UiTheme.DarkTint(UiTheme.Palette.Crimson, 0.2) else UiTheme.Palette.Steel,
+		strokeTransparency = 0,
+		bg = UiTheme.Palette.Panel,
+		transparency = PANEL_DEFAULT_TRANS,
 	})
-
-	local bar = Instance.new("Frame")
-	bar.Name = "AccentBar"
-	bar.AnchorPoint = Vector2.new(0, 0.5)
-	bar.Position = UDim2.new(0, 5, 0.5, 0)
-	bar.Size = UDim2.new(0, 4, 1, -10)
-	bar.BackgroundColor3 = barColor
-	bar.BorderSizePixel = 0
-	bar.Active = false
-	bar.Interactable = false
-	bar.ZIndex = banner.ZIndex + 2
-	bar.Parent = banner
-	ensureCorner(bar, 2)
 
 	local label = Instance.new("TextLabel")
 	label.Name = "Label"
 	label.BackgroundTransparency = 1
-	label.Position = UDim2.new(0, 18, 0, 0)
-	label.Size = UDim2.new(1, -28, 1, 0)
-	label.FontFace = UiTheme.FontFaces.BodyBold
-	label.TextSize = 14
-	label.TextColor3 = UiTheme.Palette.Bone
+	label.Position = UDim2.new(0, 12, 0, 0)
+	label.Size = UDim2.new(1, -24, 1, 0)
+	label.FontFace = UiTheme.FontFaces.Mono
+	label.TextSize = 13
+	label.TextColor3 = textColor
 	label.TextXAlignment = Enum.TextXAlignment.Left
 	label.TextYAlignment = Enum.TextYAlignment.Center
 	label.Text = text
 	label.TextTruncate = Enum.TextTruncate.AtEnd
 	label.Active = false
 	label.Interactable = false
-	label.ZIndex = banner.ZIndex + 2
+	label.ZIndex = banner.ZIndex + 1
 	label.Parent = banner
 
 	local constraint = Instance.new("UITextSizeConstraint")
 	constraint.MinTextSize = 12
-	constraint.MaxTextSize = 18
+	constraint.MaxTextSize = 16
 	constraint.Parent = label
 
 	if parent then
 		banner.Parent = parent
 	end
 	return banner
+end
+
+-- Factory (analog layer): small REC dot + mono timecode label (HH:MM:SS).
+-- Returns `(badge, startRec, stopRec)`. Updates once per second via a single task.spawn loop (never RenderStepped).
+function UiTheme.MakeRecBadge(parent: Instance?): (Frame, () -> (), () -> ())
+	local badge = Instance.new("Frame")
+	badge.Name = "RecBadge"
+	badge.BackgroundTransparency = 1
+	badge.BorderSizePixel = 0
+	badge.Size = UDim2.fromOffset(0, 22)
+	badge.AutomaticSize = Enum.AutomaticSize.X
+	badge.Active = false
+	badge.Interactable = false
+
+	local layout = Instance.new("UIListLayout")
+	layout.Name = "Layout"
+	layout.FillDirection = Enum.FillDirection.Horizontal
+	layout.HorizontalAlignment = Enum.HorizontalAlignment.Left
+	layout.VerticalAlignment = Enum.VerticalAlignment.Center
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.Padding = UDim.new(0, 6)
+	layout.Parent = badge
+
+	local dot = Instance.new("Frame")
+	dot.Name = "Dot"
+	dot.LayoutOrder = 1
+	dot.Size = UDim2.fromOffset(8, 8)
+	dot.BackgroundColor3 = UiTheme.Palette.Danger
+	dot.BorderSizePixel = 0
+	dot.Active = false
+	dot.Interactable = false
+	dot.Parent = badge
+	-- Circular camcorder REC LED indicator (justified exception to sharp corners per DESIGN.md analog layer)
+	local dotCorner = Instance.new("UICorner")
+	dotCorner.CornerRadius = UDim.new(1, 0)
+	dotCorner.Parent = dot
+
+	local recLbl = Instance.new("TextLabel")
+	recLbl.Name = "RecLabel"
+	recLbl.LayoutOrder = 2
+	recLbl.BackgroundTransparency = 1
+	recLbl.BorderSizePixel = 0
+	recLbl.Size = UDim2.fromScale(0, 1)
+	recLbl.AutomaticSize = Enum.AutomaticSize.X
+	recLbl.FontFace = UiTheme.FontFaces.Mono
+	recLbl.TextSize = 13
+	recLbl.TextColor3 = UiTheme.Palette.Bone
+	recLbl.Text = "REC"
+	recLbl.TextXAlignment = Enum.TextXAlignment.Left
+	recLbl.TextYAlignment = Enum.TextYAlignment.Center
+	recLbl.Active = false
+	recLbl.Interactable = false
+	recLbl.Parent = badge
+
+	local timeLbl = Instance.new("TextLabel")
+	timeLbl.Name = "Timecode"
+	timeLbl.LayoutOrder = 3
+	timeLbl.BackgroundTransparency = 1
+	timeLbl.BorderSizePixel = 0
+	timeLbl.Size = UDim2.fromScale(0, 1)
+	timeLbl.AutomaticSize = Enum.AutomaticSize.X
+	timeLbl.FontFace = UiTheme.FontFaces.Mono
+	timeLbl.TextSize = 13
+	timeLbl.TextColor3 = UiTheme.Palette.Muted
+	timeLbl.Text = "00:00:00"
+	timeLbl.TextXAlignment = Enum.TextXAlignment.Left
+	timeLbl.TextYAlignment = Enum.TextYAlignment.Center
+	timeLbl.Active = false
+	timeLbl.Interactable = false
+	timeLbl.Parent = badge
+
+	if parent then
+		badge.Parent = parent
+	end
+
+	local running = false
+	local destroyed = false
+	local runGen = 0
+	local elapsedSec = 0
+
+	local function formatTimecode(sec: number): string
+		local hrs = math.floor(sec / 3600) % 100
+		local mins = math.floor((sec % 3600) / 60)
+		local secs = sec % 60
+		return string.format("%02d:%02d:%02d", hrs, mins, secs)
+	end
+
+	local function stopRec()
+		running = false
+		runGen += 1
+		dot.Visible = true
+	end
+
+	local function startRec()
+		if running or destroyed then
+			return
+		end
+		running = true
+		runGen += 1
+		local myGen = runGen
+		elapsedSec = 0
+		timeLbl.Text = formatTimecode(0)
+		dot.Visible = true
+
+		task.spawn(function()
+			local hadParent = badge.Parent ~= nil
+			while running and runGen == myGen and not destroyed do
+				task.wait(1)
+				if not running or runGen ~= myGen or destroyed then
+					break
+				end
+				if badge.Parent ~= nil then
+					hadParent = true
+				elseif hadParent then
+					break
+				end
+				elapsedSec += 1
+				timeLbl.Text = formatTimecode(elapsedSec)
+				if isReducedMotion() then
+					dot.Visible = true
+				else
+					dot.Visible = (elapsedSec % 2 == 0)
+				end
+			end
+		end)
+	end
+
+	badge.Destroying:Connect(function()
+		destroyed = true
+		stopRec()
+	end)
+
+	return badge, startRec, stopRec
+end
+
+-- Analog-layer state-entry glitch: one short (default 0.25s) tracking-line + horizontal offset glitch.
+-- Strict no-op when GuiService.ReducedMotionEnabled or LocalPlayer:GetAttribute("ReduceFlashing") is true.
+-- Never touches Camera properties.
+function UiTheme.PlayGlitch(guiObject: GuiObject, durationSec: number?)
+	if isReducedMotion() then
+		return
+	end
+	if guiObject == nil or guiObject.Parent == nil then
+		return
+	end
+
+	local dur = math.clamp(durationSec or 0.25, 0.15, 0.40)
+	local token = (glitchTokens[guiObject] or 0) + 1
+	glitchTokens[guiObject] = token
+
+	local canOffset = not hasDirectLayout(guiObject.Parent)
+	local origPos = glitchOrigPos[guiObject] or guiObject.Position
+	if canOffset then
+		glitchOrigPos[guiObject] = origPos
+	end
+	local canInsertLines = not hasDirectLayout(guiObject)
+
+	local lineA: Frame? = nil
+	local lineB: Frame? = nil
+	if canInsertLines then
+		local existingA = guiObject:FindFirstChild("RZ_GlitchLineA")
+		if existingA then
+			existingA:Destroy()
+		end
+		local existingB = guiObject:FindFirstChild("RZ_GlitchLineB")
+		if existingB then
+			existingB:Destroy()
+		end
+
+		local a = Instance.new("Frame")
+		a.Name = "RZ_GlitchLineA"
+		a.BorderSizePixel = 0
+		a.BackgroundColor3 = UiTheme.Palette.Bone
+		a.BackgroundTransparency = 0.55
+		a.Size = UDim2.new(1, 0, 0, 2)
+		a.Position = UDim2.fromScale(0, 0.28)
+		a.Active = false
+		a.Interactable = false
+		a.ZIndex = guiObject.ZIndex + 10
+		a.Parent = guiObject
+		lineA = a
+
+		local b = Instance.new("Frame")
+		b.Name = "RZ_GlitchLineB"
+		b.BorderSizePixel = 0
+		b.BackgroundColor3 = UiTheme.Palette.Signal
+		b.BackgroundTransparency = 0.65
+		b.Size = UDim2.new(1, 0, 0, 1)
+		b.Position = UDim2.fromScale(0, 0.72)
+		b.Active = false
+		b.Interactable = false
+		b.ZIndex = guiObject.ZIndex + 10
+		b.Parent = guiObject
+		lineB = b
+	end
+
+	local steps = {
+		{ dx = -4, yA = 0.22, yB = 0.74 },
+		{ dx = 5, yA = 0.58, yB = 0.16 },
+		{ dx = -2, yA = 0.81, yB = 0.44 },
+		{ dx = 3, yA = 0.35, yB = 0.68 },
+	}
+	local stepTime = dur / #steps
+
+	task.spawn(function()
+		for _, step in ipairs(steps) do
+			if glitchTokens[guiObject] ~= token or guiObject.Parent == nil then
+				break
+			end
+			if canOffset then
+				guiObject.Position = UDim2.new(
+					origPos.X.Scale,
+					origPos.X.Offset + step.dx,
+					origPos.Y.Scale,
+					origPos.Y.Offset
+				)
+			end
+			if lineA and lineA.Parent ~= nil then
+				lineA.Position = UDim2.fromScale(0, step.yA)
+			end
+			if lineB and lineB.Parent ~= nil then
+				lineB.Position = UDim2.fromScale(0, step.yB)
+			end
+			task.wait(stepTime)
+		end
+
+		if lineA and lineA.Parent ~= nil then
+			lineA:Destroy()
+		end
+		if lineB and lineB.Parent ~= nil then
+			lineB:Destroy()
+		end
+		if glitchTokens[guiObject] == token then
+			if guiObject.Parent ~= nil and canOffset then
+				guiObject.Position = origPos
+			end
+			glitchOrigPos[guiObject] = nil
+		end
+	end)
 end
 
 function UiTheme.AttachVignette(parent: Instance, name: string?, transparency: number?, zIndex: number?): ImageLabel

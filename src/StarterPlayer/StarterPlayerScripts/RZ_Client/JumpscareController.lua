@@ -189,7 +189,7 @@ local function triggerScareFeedback(optInShakeRad: number, optInShakeSec: number
 			end
 			if flash then
 				flash.Visible = true
-				flash.BackgroundColor3 = UiTheme.Palette.Crimson
+				flash.BackgroundColor3 = UiTheme.Palette.Danger
 				flash.BackgroundTransparency = 0.68
 			end
 			local tok = stillSequenceToken
@@ -229,15 +229,40 @@ local function ensureDistortionLayers()
 			img.Parent = js
 			return img
 		end
-		chromCyan = ensureChrom("ChromaticCyan", UiTheme.Palette.Teal, 4)
-		chromRed = ensureChrom("ChromaticRed", UiTheme.Palette.Crimson, 4)
+		chromCyan = ensureChrom("ChromaticCyan", UiTheme.Palette.Signal, 4)
+		chromRed = ensureChrom("ChromaticRed", UiTheme.Palette.Danger, 4)
 
 		local sTxt = js:FindFirstChild("ScareText") :: TextLabel?
 		if sTxt and sTxt:IsA("TextLabel") then
-			sTxt.FontFace = UiTheme.FontFaces.HeaderHeavy
-			sTxt.TextColor3 = UiTheme.Palette.Bone
+			UiTheme.ApplyTitle(sTxt, 44, UiTheme.Palette.Bone)
 			sTxt.TextStrokeColor3 = UiTheme.Palette.Bg
 			sTxt.TextStrokeTransparency = 0.25
+			local txtCon = sTxt:FindFirstChildOfClass("UITextSizeConstraint")
+			if not txtCon then
+				txtCon = Instance.new("UITextSizeConstraint")
+				txtCon.Parent = sTxt
+			end
+			txtCon.MinTextSize = 20
+			txtCon.MaxTextSize = 48
+		end
+
+		-- Analog layer: faint scanlines on jumpscare overlay only (zero extra colour flashes)
+		local scan = js:FindFirstChild("AnalogScanlines") :: ImageLabel?
+		if not scan then
+			scan = Instance.new("ImageLabel")
+			scan.Name = "AnalogScanlines"
+			scan.Size = UDim2.fromScale(1, 1)
+			scan.BackgroundTransparency = 1
+			scan.BorderSizePixel = 0
+			scan.Image = UiTheme.Textures.Scanlines
+			scan.ImageColor3 = UiTheme.Palette.Bone
+			scan.ImageTransparency = 0.90
+			scan.ScaleType = Enum.ScaleType.Tile
+			scan.TileSize = UDim2.fromOffset(64, 64)
+			scan.Active = false
+			scan.Interactable = false
+			scan.ZIndex = 7
+			scan.Parent = js
 		end
 
 		local flash = js:FindFirstChild("ImpactFlashFrame") :: Frame?
@@ -245,7 +270,7 @@ local function ensureDistortionLayers()
 			flash = Instance.new("Frame")
 			flash.Name = "ImpactFlashFrame"
 			flash.Size = UDim2.fromScale(1, 1)
-			flash.BackgroundColor3 = UiTheme.Palette.Crimson
+			flash.BackgroundColor3 = UiTheme.Palette.Danger
 			flash.BackgroundTransparency = 1
 			flash.BorderSizePixel = 0
 			flash.Visible = false
@@ -326,11 +351,12 @@ local function ensureDistortionLayers()
 				eye.AnchorPoint = Vector2.new(0.5, 0.5)
 				eye.Position = UDim2.fromScale(xPos, 0.5)
 				eye.Size = UDim2.fromOffset(26, 8)
-				eye.BackgroundColor3 = UiTheme.Palette.Teal:Lerp(UiTheme.Palette.Bone, 0.55)
+				eye.BackgroundColor3 = UiTheme.Palette.Signal:Lerp(UiTheme.Palette.Bone, 0.55)
 				eye.BackgroundTransparency = 1
 				eye.BorderSizePixel = 0
 				eye.ZIndex = 13
 				eye.Parent = eyes
+				-- Rounded organic eye-slit silhouette behind locker vents (world-diegetic scare overlay)
 				local c = Instance.new("UICorner")
 				c.CornerRadius = UDim.new(1, 0)
 				c.Parent = eye
@@ -462,7 +488,7 @@ local function playFlipbookScare(entityKey: "Echo" | "Mimic", text: string): boo
 	-- Quick red/white impact flash on frame 1 unless ReduceFlashing is ON
 	if impactFlash and not reduced then
 		impactFlash.Visible = true
-		impactFlash.BackgroundColor3 = UiTheme.Palette.Crimson
+		impactFlash.BackgroundColor3 = UiTheme.Palette.Danger
 		impactFlash.BackgroundTransparency = 0.42
 		task.delay(0.08, function()
 			if flipbookToken ~= tok or not impactFlash then return end
@@ -607,14 +633,14 @@ local function playScareStillSequence(frames: { string }, text: string, stepSec:
 					bar.BackgroundTransparency = 0.35 + math.random() * 0.45
 				end
 
-				-- Brief crimson/ink impact frame accent
+				-- Brief danger/ink impact frame accent
 				if impactFlash then
 					impactFlash.Visible = true
-					impactFlash.BackgroundColor3 = if (i % 2 == 1) then UiTheme.Palette.Crimson else UiTheme.Palette.Bg
+					impactFlash.BackgroundColor3 = if (i % 2 == 1) then UiTheme.Palette.Danger else UiTheme.Palette.Bg
 					impactFlash.BackgroundTransparency = if (i == 1) then 0.45 else 0.78
 				end
 
-				js.BackgroundColor3 = if (i % 2 == 0) then UiTheme.Palette.Crimson else UiTheme.Palette.Bg
+				js.BackgroundColor3 = if (i % 2 == 0) then UiTheme.Palette.Danger else UiTheme.Palette.Bg
 				js.BackgroundTransparency = if (i % 2 == 0) then 0.52 else 0.26
 				task.wait(stepSec)
 			end

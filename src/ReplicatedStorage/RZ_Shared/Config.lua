@@ -236,11 +236,13 @@ Config.RouteToneHz = {
 	HIGH = 7.8,
 	ZERO = 0.0,
 }
+-- UI v3: tones are told apart by their printed name (and pitch), not by hue. A lightness ramp keeps them on the
+-- 2-colour palette instead of a rainbow; ZERO keeps the Signal accent because 0.0 Hz is the game's identity.
 Config.RouteToneColors = {
-	LOW = Color3.fromRGB(255, 170, 40),   -- Amber
-	MID = Color3.fromRGB(90, 220, 110),   -- Green
-	HIGH = Color3.fromRGB(230, 80, 200),  -- Magenta
-	ZERO = Color3.fromRGB(80, 220, 255),  -- Cyan
+	LOW = Color3.fromRGB(154, 149, 139),  -- dim bone #9A958B
+	MID = Color3.fromRGB(216, 211, 200),  -- bone #D8D3C8
+	HIGH = Color3.fromRGB(244, 241, 234), -- bright bone #F4F1EA
+	ZERO = Color3.fromRGB(140, 207, 210), -- Signal #8CCFD2
 }
 Config.RouteTonePitch = {
 	LOW = 0.78,
@@ -552,45 +554,45 @@ Config.ImageAssets = {
 	UiHudGrungePanel = "rbxassetid://96306246462303",
 }
 
--- 256px UI Icon Set (Refined RZ icons mirrored from UiTheme.Icons; legacy white stencils kept where no replacement exists)
+-- 128px UI Icon Set (v3 flat white line icons mirrored from UiTheme.Icons; legacy white stencils kept where no replacement exists)
 Config.Icons = {
-	FlashlightOn = "rbxassetid://109722024784212",
+	FlashlightOn = "rbxassetid://126645187832462",
 	FlashlightOff = "rbxassetid://119839173412928",
 	Lure = "rbxassetid://75588625616200",
-	Tuner = "rbxassetid://105786623619197",
+	Tuner = "rbxassetid://81234311099617",
 	Stamina = "rbxassetid://125487731779358",
 	Noise = "rbxassetid://95788355868835",
-	Crouch = "rbxassetid://87901356161122",
+	Crouch = "rbxassetid://110770093028476",
 	Sprint = "rbxassetid://71898046336076",
 	Interact = "rbxassetid://90320941906969",
 	Hide = "rbxassetid://105671784938257",
 	Tape = "rbxassetid://93633119098603",
 	Objective = "rbxassetid://71990356880493",
-	Spectate = "rbxassetid://120758717854654",
-	Shop = "rbxassetid://123484491386423",
-	Settings = "rbxassetid://82151129074044",
-	Squad = "rbxassetid://110243830960938",
+	Spectate = "rbxassetid://137206558507151",
+	Shop = "rbxassetid://73562767677831",
+	Settings = "rbxassetid://72760395020487",
+	Squad = "rbxassetid://93848421469609",
 	Ghost = "rbxassetid://83283272836558",
 	Skins = "rbxassetid://78576097098121",
-	Play = "rbxassetid://122392881527643",
-	Manual = "rbxassetid://104801847483434",
+	Play = "rbxassetid://75530951362522",
+	Manual = "rbxassetid://85708432526705",
 	Video = "rbxassetid://80882807699897",
 	Accessibility = "rbxassetid://136995289814760",
-	-- Refined RZ v2 additions
-	HeartFull = "rbxassetid://108953783598863",
-	HeartEmpty = "rbxassetid://73959452094495",
-	FlashlightStandard = "rbxassetid://109722024784212",
-	FlashlightVintage = "rbxassetid://119814617029704",
-	FlashlightMilitary = "rbxassetid://134571773054030",
-	FlashlightEcho = "rbxassetid://123809526210214",
-	Keycard = "rbxassetid://75898928847857",
-	Inventory = "rbxassetid://119717864388846",
-	Archive = "rbxassetid://95497934001399",
-	Reticle = "rbxassetid://129029882907184",
-	Timer = "rbxassetid://94517508364294",
-	Credit = "rbxassetid://113480373386785",
-	Rare = "rbxassetid://111676432969351",
-	Close = "rbxassetid://88773353113920",
+	-- v3 flat line icon additions
+	HeartFull = "rbxassetid://132782831998717",
+	HeartEmpty = "rbxassetid://107667550750638",
+	FlashlightStandard = "rbxassetid://126645187832462",
+	FlashlightVintage = "rbxassetid://133707006595763",
+	FlashlightMilitary = "rbxassetid://89741527521011",
+	FlashlightEcho = "rbxassetid://91138179484429",
+	Keycard = "rbxassetid://126736897784761",
+	Inventory = "rbxassetid://104002359041229",
+	Archive = "rbxassetid://87011954944559",
+	Reticle = "rbxassetid://109277724881199",
+	Timer = "rbxassetid://97652516338723",
+	Credit = "rbxassetid://70471702754892",
+	Rare = "rbxassetid://84341089005127",
+	Close = "rbxassetid://137727362150935",
 }
 
 -- Monetization: Developer Products (live prices are ALWAYS fetched via GetProductInfoAsync on client)

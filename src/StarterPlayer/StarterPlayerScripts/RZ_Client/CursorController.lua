@@ -72,7 +72,7 @@ local function updateCrosshairStyle(interactHover: boolean)
 	end
 	isInteractHover = interactHover
 
-	local col = if interactHover then UiTheme.Palette.Teal else Color3.fromRGB(218, 236, 238)
+	local col = if interactHover then UiTheme.Palette.Signal else UiTheme.Palette.Bone
 	local trans = if interactHover then 0.0 else 0.22
 	if reticleIcon then
 		reticleIcon.ImageColor3 = col
@@ -80,8 +80,9 @@ local function updateCrosshairStyle(interactHover: boolean)
 	end
 
 	if reticleScale then
-		local targetScale = if interactHover then 1.28 else 1.0
-		if GuiService.ReducedMotionEnabled then
+		local targetScale = if interactHover then 1.24 else 1.0
+		local reduced = GuiService.ReducedMotionEnabled or (localPlayer:GetAttribute("ReduceFlashing") == true)
+		if reduced then
 			reticleScale.Scale = targetScale
 		else
 			UiTheme.Tween(reticleScale, { Scale = targetScale }, 0.12)
@@ -194,9 +195,9 @@ local function applyCursorAndCameraState()
 			local lAlt = UiTheme.GetKeyLabel(Enum.KeyCode.LeftAlt)
 			local rAlt = UiTheme.GetKeyLabel(Enum.KeyCode.RightAlt)
 			if unlockReasons.AltToggle then
-				freeCursorLabel.Text = string.format("CURSOR FREE (TOGGLED)  //  PRESS [%s] TO RELOCK", rAlt)
+				freeCursorLabel.Text = string.format("CURSOR FREE (TOGGLED)  |  PRESS [%s] TO RELOCK", rAlt)
 			else
-				freeCursorLabel.Text = string.format("CURSOR FREE  //  RELEASE [%s] TO RELOCK", lAlt)
+				freeCursorLabel.Text = string.format("CURSOR FREE  |  RELEASE [%s] TO RELOCK", lAlt)
 			end
 		end
 	end
@@ -326,7 +327,7 @@ local function buildCrosshairGui()
 	icon.BackgroundTransparency = 1
 	icon.BorderSizePixel = 0
 	icon.Image = UiTheme.Icons.reticle
-	icon.ImageColor3 = Color3.fromRGB(218, 236, 238)
+	icon.ImageColor3 = UiTheme.Palette.Bone
 	icon.ImageTransparency = 0.22
 	icon.ScaleType = Enum.ScaleType.Fit
 	icon.Active = false
@@ -335,12 +336,12 @@ local function buildCrosshairGui()
 	icon.Parent = root
 	reticleIcon = icon
 
-	-- Manual Alt Free-Cursor indicator pill (positioned below TopbarInset safely)
+	-- Manual Alt Free-Cursor indicator box (flat facility terminal, positioned below TopbarInset)
 	local pill = Instance.new("Frame")
 	pill.Name = "FreeCursorPill"
 	pill.AnchorPoint = Vector2.new(0.5, 0)
 	pill.Position = UDim2.new(0.5, 0, 0, 68)
-	pill.Size = UDim2.fromOffset(0, 30)
+	pill.Size = UDim2.fromOffset(0, 28)
 	pill.AutomaticSize = Enum.AutomaticSize.X
 	pill.Active = false
 	pill.Interactable = false
@@ -348,17 +349,16 @@ local function buildCrosshairGui()
 	pill.ZIndex = 10
 	pill.Parent = sg
 	UiTheme.ApplyPanel(pill, {
-		accentTop = true,
-		cornerRadius = 6,
+		cornerRadius = 2,
 		strokeColor = UiTheme.Palette.Stroke,
 		strokeThickness = 1,
-		transparency = 0.08,
+		transparency = 0.12,
 	})
 	freeCursorPill = pill
 
 	local pPad = Instance.new("UIPadding")
-	pPad.PaddingLeft = UDim.new(0, 14)
-	pPad.PaddingRight = UDim.new(0, 14)
+	pPad.PaddingLeft = UDim.new(0, 12)
+	pPad.PaddingRight = UDim.new(0, 12)
 	pPad.Parent = pill
 
 	local pLbl = Instance.new("TextLabel")
@@ -366,8 +366,8 @@ local function buildCrosshairGui()
 	pLbl.Size = UDim2.new(0, 0, 1, 0)
 	pLbl.AutomaticSize = Enum.AutomaticSize.X
 	pLbl.BackgroundTransparency = 1
-	pLbl.Text = string.format("CURSOR FREE  //  RELEASE [%s] TO RELOCK", UiTheme.GetKeyLabel(Enum.KeyCode.LeftAlt))
-	UiTheme.ApplyMono(pLbl, 13, UiTheme.Palette.Teal)
+	pLbl.Text = string.format("CURSOR FREE  |  RELEASE [%s] TO RELOCK", UiTheme.GetKeyLabel(Enum.KeyCode.LeftAlt))
+	UiTheme.ApplyMono(pLbl, 12, UiTheme.Palette.Bone)
 	pLbl.Active = false
 	pLbl.Interactable = false
 	pLbl.ZIndex = 11

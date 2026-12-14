@@ -1,8 +1,8 @@
 --!strict
 -- StarterPlayerScripts.RZ_Client.StoreController
--- Controls StoreGui (FLASHLIGHTS, HEADGEAR, PACKS, and PHANTOM SCARE tabs).
+-- Controls StoreGui (FLASHLIGHTS, HEADGEAR, PACKS, and PHANTOM SCARE tabs) in Facility Terminal v3 base layer.
 -- Live prices strictly from MarketplaceService:GetProductInfoAsync (zero hard-coded prices, never displays a Robux balance).
--- Cosmetic-only passes & Phantom Scare tokens, Locker loadout equip, and target picker.
+-- Cosmetic-only passes & Phantom Scare tokens (Products.ReviveLife stays hidden), Locker loadout equip, and target picker.
 
 local GuiService = game:GetService("GuiService")
 local MarketplaceService = game:GetService("MarketplaceService")
@@ -116,67 +116,155 @@ local function setTabSummary(text: string)
 	end
 end
 
-local function styleRowCard(parent: Instance, height: number, layoutOrder: number?): Frame
+local function styleRowCard(parent: Instance, height: number, layoutOrder: number?, strokeColor: Color3?): Frame
 	local card = Instance.new("Frame")
-	card.Size = UDim2.new(1, -10, 0, height)
+	card.Size = UDim2.new(1, -8, 0, height)
 	card.LayoutOrder = layoutOrder or 0
 	card.ZIndex = 22
 	card.Parent = parent
 	UiTheme.ApplyPanel(card, {
-		cornerRadius = 8,
-		strokeColor = UiTheme.Palette.Stroke,
+		cornerRadius = 2,
+		strokeColor = strokeColor or UiTheme.Palette.Stroke,
 		strokeThickness = 1,
-		transparency = 0.05,
+		transparency = 0.08,
 	})
 
 	local pad = Instance.new("UIPadding")
 	pad.PaddingLeft = UDim.new(0, 14)
 	pad.PaddingRight = UDim.new(0, 14)
-	pad.PaddingTop = UDim.new(0, 10)
-	pad.PaddingBottom = UDim.new(0, 10)
+	pad.PaddingTop = UDim.new(0, 8)
+	pad.PaddingBottom = UDim.new(0, 8)
 	pad.Parent = card
 
 	return card
 end
 
-local function addSectionHeader(parent: Instance, iconId: string, title: string, accent: Color3, layoutOrder: number?)
+local function addSectionHeader(parent: Instance, title: string, color: Color3, layoutOrder: number?)
 	local hdr = Instance.new("Frame")
-	hdr.Size = UDim2.new(1, -10, 0, 30)
+	hdr.Size = UDim2.new(1, -8, 0, 26)
 	hdr.BackgroundTransparency = 1
 	hdr.LayoutOrder = layoutOrder or 0
 	hdr.ZIndex = 22
 	hdr.Parent = parent
 
-	local ic = Instance.new("ImageLabel")
-	ic.Size = UDim2.fromOffset(20, 20)
-	ic.Position = UDim2.new(0, 0, 0.5, 0)
-	ic.AnchorPoint = Vector2.new(0, 0.5)
-	ic.BackgroundTransparency = 1
-	ic.Image = iconId
-	ic.ImageColor3 = Color3.new(1, 1, 1)
-	ic.ScaleType = Enum.ScaleType.Fit
-	ic.ZIndex = 23
-	ic.Parent = hdr
-
 	local lbl = Instance.new("TextLabel")
-	lbl.Position = UDim2.new(0, 28, 0, 0)
-	lbl.Size = UDim2.new(1, -28, 1, 0)
+	lbl.Position = UDim2.fromOffset(0, 0)
+	lbl.Size = UDim2.new(1, 0, 1, -2)
 	lbl.BackgroundTransparency = 1
 	lbl.Text = title
 	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.TextTruncate = Enum.TextTruncate.AtEnd
 	lbl.ZIndex = 23
 	lbl.Parent = hdr
-	UiTheme.ApplyHeader(lbl, 15, accent)
+	UiTheme.ApplyHeader(lbl, 15, color)
 
 	local line = Instance.new("Frame")
 	line.AnchorPoint = Vector2.new(0, 1)
 	line.Position = UDim2.new(0, 0, 1, 0)
 	line.Size = UDim2.new(1, 0, 0, 1)
 	line.BackgroundColor3 = UiTheme.Palette.Stroke
-	line.BackgroundTransparency = 0.25
+	line.BackgroundTransparency = 0
 	line.BorderSizePixel = 0
 	line.ZIndex = 23
 	line.Parent = hdr
+end
+
+local function addPassFooterStrip(scroll: ScrollingFrame, passKey: string, ownedText: string, layoutOrder: number)
+	local spec = Config.Passes[passKey]
+	if not spec then return end
+	local owned = ownsPass(passKey)
+	local strip = styleRowCard(scroll, 58, layoutOrder, if owned then UiTheme.Palette.Signal else UiTheme.Palette.Stroke)
+	strip.Name = "PackStrip_" .. passKey
+
+	local titleLbl = Instance.new("TextLabel")
+	titleLbl.Position = UDim2.fromOffset(0, 0)
+	titleLbl.Size = UDim2.new(1, -186, 0, 20)
+	titleLbl.BackgroundTransparency = 1
+	titleLbl.Text = string.upper(spec.name)
+	titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+	titleLbl.TextTruncate = Enum.TextTruncate.AtEnd
+	titleLbl.ZIndex = 23
+	titleLbl.Parent = strip
+	UiTheme.ApplyHeader(titleLbl, 15, UiTheme.Palette.Bone)
+
+	local subLbl = Instance.new("TextLabel")
+	subLbl.Position = UDim2.fromOffset(0, 21)
+	subLbl.Size = UDim2.new(1, -186, 0, 18)
+	subLbl.BackgroundTransparency = 1
+	subLbl.Text = if owned then ownedText else "Loading live pass price..."
+	subLbl.TextXAlignment = Enum.TextXAlignment.Left
+	subLbl.TextTruncate = Enum.TextTruncate.AtEnd
+	subLbl.ZIndex = 23
+	subLbl.Parent = strip
+	UiTheme.ApplyBody(subLbl, 13, if owned then UiTheme.Palette.Signal else UiTheme.Palette.Muted)
+
+	local btn = Instance.new("TextButton")
+	btn.Name = "Btn_FooterPass_" .. passKey
+	btn.AnchorPoint = Vector2.new(1, 0.5)
+	btn.Position = UDim2.new(1, 0, 0.5, 0)
+	btn.Size = UDim2.fromOffset(172, 44)
+	btn.TextSize = 14
+	btn.ZIndex = 24
+	btn.Parent = strip
+
+	if owned then
+		btn.Text = "OWNED"
+		btn.Active = false
+		UiTheme.ApplyButton(btn, nil, {
+			variant = "secondary",
+			cornerRadius = 2,
+			strokeColor = UiTheme.Palette.Signal,
+			textColor = UiTheme.Palette.Signal,
+			fontFace = UiTheme.FontFaces.Mono,
+		})
+	else
+		btn.Text = "LOADING..."
+		btn.Active = false
+		UiTheme.ApplyButton(btn, nil, {
+			variant = "secondary",
+			cornerRadius = 2,
+			strokeColor = UiTheme.Palette.Stroke,
+			textColor = UiTheme.Palette.Muted,
+			fontFace = UiTheme.FontFaces.Mono,
+		})
+
+		fetchLivePriceAsync(Enum.InfoType.GamePass, spec.id, function(price)
+			if not btn.Parent then return end
+			if ownsPass(passKey) then
+				StoreController.Refresh()
+				return
+			end
+			if price.available then
+				subLbl.Text = spec.description
+				subLbl.TextColor3 = UiTheme.Palette.Muted
+				btn.Text = "UNLOCK  " .. price.priceText
+				btn.Active = true
+				UiTheme.ApplyButton(btn, nil, {
+					variant = "primary",
+					cornerRadius = 2,
+					fontFace = UiTheme.FontFaces.Mono,
+				})
+			else
+				subLbl.Text = "Price unavailable. Try again later."
+				subLbl.TextColor3 = UiTheme.Palette.DangerText
+				btn.Text = "UNAVAILABLE"
+				btn.Active = false
+				UiTheme.ApplyButton(btn, nil, {
+					variant = "secondary",
+					cornerRadius = 2,
+					strokeColor = UiTheme.Palette.Stroke,
+					textColor = UiTheme.Palette.Muted,
+					fontFace = UiTheme.FontFaces.Mono,
+				})
+			end
+		end)
+
+		btn.Activated:Connect(function()
+			if not btn.Active then return end
+			AudioController.PlayUiClick(1.0)
+			StoreActionRemote:FireServer("BuyPass", passKey)
+		end)
+	end
 end
 
 local function buildCosmeticCard(
@@ -189,7 +277,6 @@ local function buildCosmeticCard(
 	iconId: string,
 	passKey: string?,
 	isEquipped: boolean,
-	isRare: boolean,
 	previewHeight: number
 )
 	local unlocked = ownsPass(passKey)
@@ -199,17 +286,18 @@ local function buildCosmeticCard(
 	card.ZIndex = 23
 	card.Parent = gridFrame
 	UiTheme.ApplyPanel(card, {
-		cornerRadius = 8,
-		strokeColor = if isRare then UiTheme.Palette.Teal else UiTheme.Palette.Stroke,
-		strokeThickness = if isRare then 1.5 else 1,
-		transparency = 0.04,
+		bg = if isEquipped then UiTheme.Palette.PanelHi else UiTheme.Palette.Panel,
+		cornerRadius = 2,
+		strokeColor = if isEquipped then UiTheme.Palette.Signal else UiTheme.Palette.Stroke,
+		strokeThickness = 1,
+		transparency = if isEquipped then 0.04 else 0.08,
 	})
 
 	local cp = Instance.new("UIPadding")
-	cp.PaddingLeft = UDim.new(0, 12)
-	cp.PaddingRight = UDim.new(0, 12)
-	cp.PaddingTop = UDim.new(0, 12)
-	cp.PaddingBottom = UDim.new(0, 12)
+	cp.PaddingLeft = UDim.new(0, 10)
+	cp.PaddingRight = UDim.new(0, 10)
+	cp.PaddingTop = UDim.new(0, 10)
+	cp.PaddingBottom = UDim.new(0, 10)
 	cp.Parent = card
 
 	local previewBox = Instance.new("Frame")
@@ -219,137 +307,85 @@ local function buildCosmeticCard(
 	previewBox.ZIndex = 24
 	previewBox.Parent = card
 	UiTheme.ApplyPanel(previewBox, {
-		bg = if isRare then Color3.fromRGB(14, 34, 40) else UiTheme.Palette.Bg,
-		cornerRadius = 6,
-		strokeColor = if isRare then UiTheme.Palette.Teal else UiTheme.Palette.Stroke,
-		strokeTransparency = if isRare then 0.25 else 0.35,
-		transparency = 0.04,
+		bg = UiTheme.Palette.Bg,
+		cornerRadius = 2,
+		strokeColor = if isEquipped then UiTheme.Palette.Signal else UiTheme.Palette.Stroke,
+		strokeThickness = 1,
+		transparency = 0,
 	})
 
-	local iconSize = if previewHeight >= 140 then 88 else 76
+	local iconSize = if previewHeight >= 110 then 68 else 56
 	local img = Instance.new("ImageLabel")
 	img.Name = "ItemIcon"
 	img.AnchorPoint = Vector2.new(0.5, 0.5)
-	img.Position = UDim2.fromScale(0.5, 0.52)
+	img.Position = UDim2.fromScale(0.5, 0.5)
 	img.Size = UDim2.fromOffset(iconSize, iconSize)
 	img.BackgroundTransparency = 1
 	img.Image = iconId
-	img.ImageColor3 = Color3.new(1, 1, 1)
+	img.ImageColor3 = if isEquipped
+		then UiTheme.Palette.Signal
+		elseif unlocked then UiTheme.Palette.Bone
+		else UiTheme.Palette.Muted
 	img.ScaleType = Enum.ScaleType.Fit
 	img.ZIndex = 25
 	img.Parent = previewBox
 
-	if isRare then
-		local rareBadge = Instance.new("Frame")
-		rareBadge.Name = "RareBadge"
-		rareBadge.AnchorPoint = Vector2.new(1, 0)
-		rareBadge.Position = UDim2.new(1, -8, 0, 8)
-		rareBadge.Size = UDim2.fromOffset(74, 24)
-		rareBadge.ZIndex = 26
-		rareBadge.Parent = previewBox
-		UiTheme.ApplyPanel(rareBadge, {
-			bg = Color3.fromRGB(16, 40, 48),
-			cornerRadius = 5,
-			strokeColor = UiTheme.Palette.Teal,
-			strokeThickness = 1,
-			transparency = 0.05,
-		})
-
-		local rIcon = Instance.new("ImageLabel")
-		rIcon.Name = "RareIcon"
-		rIcon.AnchorPoint = Vector2.new(0, 0.5)
-		rIcon.Position = UDim2.new(0, 6, 0.5, 0)
-		rIcon.Size = UDim2.fromOffset(14, 14)
-		rIcon.BackgroundTransparency = 1
-		rIcon.Image = UiTheme.Icons.rare
-		rIcon.ImageColor3 = Color3.new(1, 1, 1)
-		rIcon.ScaleType = Enum.ScaleType.Fit
-		rIcon.ZIndex = 27
-		rIcon.Parent = rareBadge
-
-		local rLbl = Instance.new("TextLabel")
-		rLbl.Name = "RareLabel"
-		rLbl.Position = UDim2.fromOffset(22, 0)
-		rLbl.Size = UDim2.new(1, -26, 1, 0)
-		rLbl.BackgroundTransparency = 1
-		rLbl.Text = "RARE"
-		rLbl.TextXAlignment = Enum.TextXAlignment.Left
-		rLbl.ZIndex = 27
-		rLbl.Parent = rareBadge
-		UiTheme.ApplyHeader(rLbl, 11, UiTheme.Palette.Teal)
-	end
-
 	local titleLbl = Instance.new("TextLabel")
 	titleLbl.Name = "Title"
-	titleLbl.Position = UDim2.fromOffset(0, previewHeight + 10)
-	titleLbl.Size = UDim2.new(1, 0, 0, 22)
+	titleLbl.Position = UDim2.fromOffset(0, previewHeight + 8)
+	titleLbl.Size = UDim2.new(1, 0, 0, 20)
 	titleLbl.BackgroundTransparency = 1
 	titleLbl.Text = displayTitle
-	titleLbl.TextXAlignment = Enum.TextXAlignment.Center
+	titleLbl.TextXAlignment = Enum.TextXAlignment.Left
 	titleLbl.TextTruncate = Enum.TextTruncate.AtEnd
 	titleLbl.ZIndex = 24
 	titleLbl.Parent = card
-	UiTheme.ApplyHeader(titleLbl, 15, if isRare then UiTheme.Palette.Teal else UiTheme.Palette.Bone)
-	titleLbl.FontFace = UiTheme.FontFaces.HeaderHeavy
+	UiTheme.ApplyHeader(titleLbl, 16, UiTheme.Palette.Bone)
 
 	local descLbl = Instance.new("TextLabel")
 	descLbl.Name = "Desc"
-	descLbl.Position = UDim2.fromOffset(0, previewHeight + 34)
-	descLbl.Size = UDim2.new(1, 0, 0, 34)
+	descLbl.Position = UDim2.fromOffset(0, previewHeight + 28)
+	descLbl.Size = UDim2.new(1, 0, 0, 32)
 	descLbl.BackgroundTransparency = 1
 	descLbl.Text = description
 	descLbl.TextWrapped = true
-	descLbl.TextXAlignment = Enum.TextXAlignment.Center
+	descLbl.TextTruncate = Enum.TextTruncate.AtEnd
+	descLbl.TextXAlignment = Enum.TextXAlignment.Left
 	descLbl.TextYAlignment = Enum.TextYAlignment.Top
 	descLbl.ZIndex = 24
 	descLbl.Parent = card
 	UiTheme.ApplyBody(descLbl, 13, UiTheme.Palette.Muted)
 
-	-- Status pill (FREE / IN PACK / OWNED)
-	local pillText = if passKey == nil then "FREE" elseif unlocked then "OWNED" else "IN PACK"
-	local pill = Instance.new("Frame")
-	pill.Name = "StatusPill"
-	pill.AnchorPoint = Vector2.new(0.5, 1)
-	pill.Position = UDim2.new(0.5, 0, 1, -48)
-	pill.Size = UDim2.fromOffset(118, 28)
-	pill.ZIndex = 24
-	pill.Parent = card
-	UiTheme.ApplyPanel(pill, {
-		bg = UiTheme.Palette.Bg,
-		cornerRadius = 6,
-		strokeColor = if (passKey ~= nil and unlocked) then UiTheme.Palette.Teal else UiTheme.Palette.Stroke,
-		strokeTransparency = if (passKey ~= nil and unlocked) then 0.35 else 0,
-		transparency = 0.05,
-	})
-
-	local pIcon = Instance.new("ImageLabel")
-	pIcon.Name = "PillIcon"
-	pIcon.AnchorPoint = Vector2.new(0, 0.5)
-	pIcon.Position = UDim2.new(0, 12, 0.5, 0)
-	pIcon.Size = UDim2.fromOffset(16, 16)
-	pIcon.BackgroundTransparency = 1
-	pIcon.Image = UiTheme.Icons.credit
-	pIcon.ImageColor3 = Color3.new(1, 1, 1)
-	pIcon.ScaleType = Enum.ScaleType.Fit
-	pIcon.ZIndex = 25
-	pIcon.Parent = pill
-
-	local pLbl = Instance.new("TextLabel")
-	pLbl.Name = "PillLabel"
-	pLbl.Position = UDim2.fromOffset(32, 0)
-	pLbl.Size = UDim2.new(1, -38, 1, 0)
-	pLbl.BackgroundTransparency = 1
-	pLbl.Text = pillText
-	pLbl.TextXAlignment = Enum.TextXAlignment.Left
-	pLbl.ZIndex = 25
-	pLbl.Parent = pill
-	UiTheme.ApplyMono(pLbl, 12, if (passKey ~= nil and unlocked) then UiTheme.Palette.Teal else UiTheme.Palette.Bone)
+	-- Plain mono status line (explicit text cue without color-only dependency or decorative icon pills)
+	local statusLbl = Instance.new("TextLabel")
+	statusLbl.Name = "StatusText"
+	statusLbl.AnchorPoint = Vector2.new(0, 1)
+	statusLbl.Position = UDim2.new(0, 0, 1, -50)
+	statusLbl.Size = UDim2.new(1, 0, 0, 18)
+	statusLbl.BackgroundTransparency = 1
+	statusLbl.TextXAlignment = Enum.TextXAlignment.Left
+	statusLbl.TextTruncate = Enum.TextTruncate.AtEnd
+	statusLbl.ZIndex = 24
+	statusLbl.Parent = card
+	if isEquipped then
+		statusLbl.Text = "[EQUIPPED]"
+		UiTheme.ApplyMono(statusLbl, 12, UiTheme.Palette.Signal)
+	elseif passKey == nil then
+		statusLbl.Text = "FREE"
+		UiTheme.ApplyMono(statusLbl, 12, UiTheme.Palette.Bone)
+	elseif unlocked then
+		statusLbl.Text = "OWNED"
+		UiTheme.ApplyMono(statusLbl, 12, UiTheme.Palette.Bone)
+	else
+		statusLbl.Text = "Loading price..."
+		UiTheme.ApplyMono(statusLbl, 12, UiTheme.Palette.Muted)
+	end
 
 	local actBtn = Instance.new("TextButton")
 	actBtn.Name = "Btn_Equip_" .. itemId
 	actBtn.AnchorPoint = Vector2.new(0.5, 1)
-	actBtn.Position = UDim2.new(0.5, 0, 1, -2)
-	actBtn.Size = UDim2.new(1, 0, 0, 38)
+	actBtn.Position = UDim2.new(0.5, 0, 1, 0)
+	actBtn.Size = UDim2.new(1, 0, 0, 44)
 	actBtn.TextSize = 14
 	actBtn.ZIndex = 25
 	actBtn.Parent = card
@@ -359,17 +395,17 @@ local function buildCosmeticCard(
 		actBtn.Active = false
 		UiTheme.ApplyButton(actBtn, nil, {
 			variant = "secondary",
-			cornerRadius = 6,
-			fontFace = UiTheme.FontFaces.Button,
-			textColor = UiTheme.Palette.Teal,
-			strokeColor = UiTheme.Palette.Teal,
+			cornerRadius = 2,
+			fontFace = UiTheme.FontFaces.Mono,
+			textColor = UiTheme.Palette.Signal,
+			strokeColor = UiTheme.Palette.Signal,
 		})
 	elseif unlocked then
 		actBtn.Text = "EQUIP"
 		actBtn.Active = true
 		UiTheme.ApplyButton(actBtn, nil, {
 			variant = "primary",
-			cornerRadius = 6,
+			cornerRadius = 2,
 			fontFace = UiTheme.FontFaces.Button,
 		})
 		actBtn.Activated:Connect(function()
@@ -378,12 +414,14 @@ local function buildCosmeticCard(
 		end)
 	else
 		local passSpec = Config.Passes[passKey :: string]
-		actBtn.Text = "UNLOCK"
+		actBtn.Text = "LOADING..."
 		actBtn.Active = false
 		UiTheme.ApplyButton(actBtn, nil, {
-			variant = if isRare then "primary" else "secondary",
-			cornerRadius = 6,
-			fontFace = UiTheme.FontFaces.Button,
+			variant = "secondary",
+			cornerRadius = 2,
+			strokeColor = UiTheme.Palette.Stroke,
+			fontFace = UiTheme.FontFaces.Mono,
+			textColor = UiTheme.Palette.Muted,
 		})
 
 		if passSpec then
@@ -394,20 +432,25 @@ local function buildCosmeticCard(
 					return
 				end
 				if price.available then
+					statusLbl.Text = "IN PACK  " .. price.priceText
+					statusLbl.TextColor3 = UiTheme.Palette.Signal
 					actBtn.Text = "UNLOCK"
 					actBtn.Active = true
 					UiTheme.ApplyButton(actBtn, nil, {
-						variant = if isRare then "primary" else "secondary",
-						cornerRadius = 6,
+						variant = "primary",
+						cornerRadius = 2,
 						fontFace = UiTheme.FontFaces.Button,
 					})
 				else
+					statusLbl.Text = "Price unavailable"
+					statusLbl.TextColor3 = UiTheme.Palette.DangerText
 					actBtn.Text = "UNAVAILABLE"
 					actBtn.Active = false
 					UiTheme.ApplyButton(actBtn, nil, {
 						variant = "secondary",
-						cornerRadius = 6,
-						fontFace = UiTheme.FontFaces.Button,
+						cornerRadius = 2,
+						strokeColor = UiTheme.Palette.Stroke,
+						fontFace = UiTheme.FontFaces.Mono,
 						textColor = UiTheme.Palette.Muted,
 					})
 				end
@@ -426,25 +469,25 @@ local function buildFlashlightsTab(scroll: ScrollingFrame)
 
 	local equippedFl = tostring(localPlayer:GetAttribute("Equipped_Flashlight") or "FL_Standard")
 	local ownsFlPack = ownsPass("FlashlightSkins")
-	setTabSummary(if ownsFlPack then "4 OF 4 UNLOCKED · SKINS PACK OWNED" else "1 FREE · 3 IN SKINS PACK")
+	setTabSummary(if ownsFlPack then "4/4 UNLOCKED (PACK OWNED)" else "1 FREE  |  3 IN PACK")
 
 	local gridFrame = Instance.new("Frame")
 	gridFrame.Name = "FlashlightsGrid"
 	gridFrame.LayoutOrder = 1
-	gridFrame.Size = UDim2.new(1, -10, 0, 342)
+	gridFrame.Size = UDim2.new(1, -8, 0, 286)
 	gridFrame.AutomaticSize = Enum.AutomaticSize.Y
 	gridFrame.BackgroundTransparency = 1
 	gridFrame.ZIndex = 22
 	gridFrame.Parent = scroll
 
 	local gridLayout = Instance.new("UIGridLayout")
-	gridLayout.CellSize = UDim2.new(0.25, -9, 0, 336)
-	gridLayout.CellPadding = UDim2.fromOffset(12, 12)
+	gridLayout.CellSize = UDim2.new(0.25, -8, 0, 284)
+	gridLayout.CellPadding = UDim2.fromOffset(10, 10)
 	gridLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	gridLayout.FillDirectionMaxCells = 4
 	gridLayout.Parent = gridFrame
 
-	-- Display in render order (Standard, Vintage, Military, Echo-Touched) while preserving any future Config entries
+	-- Display in order: Standard, Vintage, Military, Echo-Touched
 	local displayRank: { [string]: number } = {
 		FL_Standard = 1,
 		FL_Vintage = 2,
@@ -470,10 +513,11 @@ local function buildFlashlightsTab(scroll: ScrollingFrame)
 			iconId,
 			item.passKey,
 			equippedFl == item.id,
-			item.id == "FL_EchoTouched",
-			146
+			116
 		)
 	end
+
+	addPassFooterStrip(scroll, "FlashlightSkins", "Pack owned. All 4 flashlight skins are unlocked.", 2)
 end
 
 local function buildHeadgearTab(scroll: ScrollingFrame)
@@ -482,20 +526,20 @@ local function buildHeadgearTab(scroll: ScrollingFrame)
 	local equippedHg = tostring(localPlayer:GetAttribute("Equipped_Headgear") or "None")
 	local hideOwn = localPlayer:GetAttribute("HideAvatarHeadgear") ~= false
 	local ownsHgPack = ownsPass("OperatorHeadgear")
-	setTabSummary(if ownsHgPack then "3 OF 3 UNLOCKED · HEADGEAR PACK OWNED" else "1 FREE · 2 IN HEADGEAR PACK")
+	setTabSummary(if ownsHgPack then "3/3 UNLOCKED (PACK OWNED)" else "1 FREE  |  2 IN PACK")
 
 	local gridFrame = Instance.new("Frame")
 	gridFrame.Name = "HeadgearGrid"
 	gridFrame.LayoutOrder = 1
-	gridFrame.Size = UDim2.new(1, -10, 0, 294)
+	gridFrame.Size = UDim2.new(1, -8, 0, 246)
 	gridFrame.AutomaticSize = Enum.AutomaticSize.Y
 	gridFrame.BackgroundTransparency = 1
 	gridFrame.ZIndex = 22
 	gridFrame.Parent = scroll
 
 	local gridLayout = Instance.new("UIGridLayout")
-	gridLayout.CellSize = UDim2.new(0.333, -8, 0, 290)
-	gridLayout.CellPadding = UDim2.fromOffset(12, 12)
+	gridLayout.CellSize = UDim2.new(0.333, -7, 0, 244)
+	gridLayout.CellPadding = UDim2.fromOffset(10, 10)
 	gridLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	gridLayout.FillDirectionMaxCells = 3
 	gridLayout.Parent = gridFrame
@@ -516,37 +560,38 @@ local function buildHeadgearTab(scroll: ScrollingFrame)
 			iconId,
 			item.passKey,
 			equippedHg == item.id,
-			false,
-			112
+			84
 		)
 	end
 
 	-- Option to hide conflicting avatar hat/face accessories
-	local optCard = styleRowCard(scroll, 58, 2)
+	local optCard = styleRowCard(scroll, 56, 2)
 	local optLbl = Instance.new("TextLabel")
 	optLbl.Position = UDim2.fromOffset(0, 0)
-	optLbl.Size = UDim2.new(1, -142, 1, 0)
+	optLbl.Size = UDim2.new(1, -154, 1, 0)
 	optLbl.BackgroundTransparency = 1
-	optLbl.Text = "Hide overlapping Roblox avatar hats & face accessories while headgear is equipped"
+	optLbl.Text = "Hide overlapping Roblox avatar hats and face accessories while headgear is equipped."
 	optLbl.TextWrapped = true
 	optLbl.TextXAlignment = Enum.TextXAlignment.Left
 	optLbl.ZIndex = 23
 	optLbl.Parent = optCard
-	UiTheme.ApplyBody(optLbl, 14, UiTheme.Palette.Bone)
+	UiTheme.ApplyBody(optLbl, 13, UiTheme.Palette.Bone)
 
 	local optBtn = Instance.new("TextButton")
 	optBtn.Name = "Btn_ToggleHideAvatarHeadgear"
 	optBtn.AnchorPoint = Vector2.new(1, 0.5)
 	optBtn.Position = UDim2.new(1, 0, 0.5, 0)
-	optBtn.Size = UDim2.fromOffset(126, 40)
+	optBtn.Size = UDim2.fromOffset(140, 44)
 	optBtn.Text = if hideOwn then "HIDE: ON" else "HIDE: OFF"
 	optBtn.TextSize = 14
 	optBtn.ZIndex = 24
 	optBtn.Parent = optCard
 	UiTheme.ApplyButton(optBtn, nil, {
-		variant = if hideOwn then "primary" else "secondary",
-		cornerRadius = 6,
-		fontFace = UiTheme.FontFaces.Button,
+		variant = "secondary",
+		cornerRadius = 2,
+		strokeColor = if hideOwn then UiTheme.Palette.Signal else UiTheme.Palette.Stroke,
+		textColor = if hideOwn then UiTheme.Palette.Signal else UiTheme.Palette.Bone,
+		fontFace = UiTheme.FontFaces.Mono,
 	})
 
 	optBtn.Activated:Connect(function()
@@ -554,68 +599,62 @@ local function buildHeadgearTab(scroll: ScrollingFrame)
 		local nextVal = not (localPlayer:GetAttribute("HideAvatarHeadgear") ~= false)
 		EquipCosmeticRemote:FireServer("hideAvatarHeadgear", if nextVal then "true" else "false")
 	end)
+
+	addPassFooterStrip(scroll, "OperatorHeadgear", "Pack owned. All operator headgear is unlocked.", 3)
 end
 
 local function buildPacksTab(scroll: ScrollingFrame)
 	clearChildrenFrames(scroll)
-	setTabSummary("COSMETIC ONLY · LIVE PRICES")
+	setTabSummary("COSMETIC ONLY  |  LIVE PRICES")
 
-	local banner = UiTheme.MakeBanner(scroll, "COSMETIC ONLY: NO PAY-TO-WIN ADVANTAGES. NO RANDOM CRATES OR GACHA.", "info")
-	banner.Size = UDim2.new(1, -10, 0, 32)
+	local banner = UiTheme.MakeBanner(scroll, "Cosmetic only. No gameplay advantages, random crates, or gacha.", "info")
+	banner.Size = UDim2.new(1, -8, 0, 32)
 	banner.LayoutOrder = 1
 	banner.ZIndex = 22
+	local bLbl = banner:FindFirstChild("Label")
+	if bLbl and bLbl:IsA("TextLabel") then
+		UiTheme.ApplyBody(bLbl, 13, UiTheme.Palette.Bone)
+	end
 
 	-- Section 1: Cosmetic Game Passes
-	addSectionHeader(scroll, UiTheme.Icons.shop, "COSMETIC SKIN PASSES (PERMANENT)", UiTheme.Palette.Teal, 2)
+	addSectionHeader(scroll, "COSMETIC SKIN PASSES (PERMANENT)", UiTheme.Palette.Bone, 2)
 
 	local passOrder = { "FlashlightSkins", "OperatorHeadgear" }
 	for idx, passKey in ipairs(passOrder) do
 		local spec = Config.Passes[passKey]
 		if not spec then continue end
-		local card = styleRowCard(scroll, 86, 10 + idx)
 		local isOwned = ownsPass(passKey)
-
-		local iconBox = Instance.new("Frame")
-		iconBox.AnchorPoint = Vector2.new(0, 0.5)
-		iconBox.Position = UDim2.new(0, 0, 0.5, 0)
-		iconBox.Size = UDim2.fromOffset(64, 64)
-		iconBox.ZIndex = 23
-		iconBox.Parent = card
-		UiTheme.ApplyPanel(iconBox, {
-			bg = UiTheme.Palette.Bg,
-			cornerRadius = 6,
-			strokeColor = UiTheme.Palette.Stroke,
-			transparency = 0.05,
-		})
+		local card = styleRowCard(scroll, 82, 10 + idx, if isOwned then UiTheme.Palette.Signal else UiTheme.Palette.Stroke)
 
 		local iconImg = Instance.new("ImageLabel")
-		iconImg.Size = UDim2.fromOffset(52, 52)
-		iconImg.Position = UDim2.fromScale(0.5, 0.5)
-		iconImg.AnchorPoint = Vector2.new(0.5, 0.5)
+		iconImg.Size = UDim2.fromOffset(48, 48)
+		iconImg.Position = UDim2.new(0, 4, 0.5, 0)
+		iconImg.AnchorPoint = Vector2.new(0, 0.5)
 		iconImg.BackgroundTransparency = 1
 		iconImg.Image = spec.icon
 		iconImg.ImageColor3 = Color3.new(1, 1, 1)
 		iconImg.ScaleType = Enum.ScaleType.Fit
-		iconImg.ZIndex = 24
-		iconImg.Parent = iconBox
+		iconImg.ZIndex = 23
+		iconImg.Parent = card
 
 		local titleLbl = Instance.new("TextLabel")
-		titleLbl.Position = UDim2.new(0, 78, 0, 2)
-		titleLbl.Size = UDim2.new(1, -256, 0, 24)
+		titleLbl.Position = UDim2.new(0, 64, 0, 0)
+		titleLbl.Size = UDim2.new(1, -246, 0, 22)
 		titleLbl.BackgroundTransparency = 1
-		titleLbl.Text = string.upper(spec.name)
+		titleLbl.Text = if isOwned then (string.upper(spec.name) .. "  [OWNED]") else string.upper(spec.name)
 		titleLbl.TextXAlignment = Enum.TextXAlignment.Left
 		titleLbl.TextTruncate = Enum.TextTruncate.AtEnd
 		titleLbl.ZIndex = 23
 		titleLbl.Parent = card
-		UiTheme.ApplyHeader(titleLbl, 17, UiTheme.Palette.Bone)
+		UiTheme.ApplyHeader(titleLbl, 16, if isOwned then UiTheme.Palette.Signal else UiTheme.Palette.Bone)
 
 		local descLbl = Instance.new("TextLabel")
-		descLbl.Position = UDim2.new(0, 78, 0, 28)
-		descLbl.Size = UDim2.new(1, -256, 1, -28)
+		descLbl.Position = UDim2.new(0, 64, 0, 24)
+		descLbl.Size = UDim2.new(1, -246, 1, -24)
 		descLbl.BackgroundTransparency = 1
 		descLbl.Text = spec.description
 		descLbl.TextWrapped = true
+		descLbl.TextTruncate = Enum.TextTruncate.AtEnd
 		descLbl.TextXAlignment = Enum.TextXAlignment.Left
 		descLbl.TextYAlignment = Enum.TextYAlignment.Top
 		descLbl.ZIndex = 23
@@ -626,8 +665,8 @@ local function buildPacksTab(scroll: ScrollingFrame)
 		buyBtn.Name = "Btn_BuyPass_" .. passKey
 		buyBtn.AnchorPoint = Vector2.new(1, 0.5)
 		buyBtn.Position = UDim2.new(1, 0, 0.5, 0)
-		buyBtn.Size = UDim2.fromOffset(164, 44)
-		buyBtn.TextSize = 15
+		buyBtn.Size = UDim2.fromOffset(172, 44)
+		buyBtn.TextSize = 14
 		buyBtn.ZIndex = 24
 		buyBtn.Parent = card
 
@@ -636,17 +675,18 @@ local function buildPacksTab(scroll: ScrollingFrame)
 			buyBtn.Active = false
 			UiTheme.ApplyButton(buyBtn, nil, {
 				variant = "secondary",
-				cornerRadius = 6,
-				fontFace = UiTheme.FontFaces.Button,
-				textColor = UiTheme.Palette.Teal,
-				strokeColor = UiTheme.Palette.Teal,
+				cornerRadius = 2,
+				fontFace = UiTheme.FontFaces.Mono,
+				textColor = UiTheme.Palette.Signal,
+				strokeColor = UiTheme.Palette.Signal,
 			})
 		else
 			buyBtn.Text = "LOADING..."
 			buyBtn.Active = false
 			UiTheme.ApplyButton(buyBtn, nil, {
 				variant = "secondary",
-				cornerRadius = 6,
+				cornerRadius = 2,
+				strokeColor = UiTheme.Palette.Stroke,
 				fontFace = UiTheme.FontFaces.Mono,
 				textColor = UiTheme.Palette.Muted,
 			})
@@ -654,15 +694,7 @@ local function buildPacksTab(scroll: ScrollingFrame)
 			fetchLivePriceAsync(Enum.InfoType.GamePass, spec.id, function(price)
 				if not buyBtn.Parent then return end
 				if ownsPass(passKey) then
-					buyBtn.Text = "OWNED"
-					buyBtn.Active = false
-					UiTheme.ApplyButton(buyBtn, nil, {
-						variant = "secondary",
-						cornerRadius = 6,
-						fontFace = UiTheme.FontFaces.Button,
-						textColor = UiTheme.Palette.Teal,
-						strokeColor = UiTheme.Palette.Teal,
-					})
+					StoreController.Refresh()
 					return
 				end
 				if price.available then
@@ -670,16 +702,19 @@ local function buildPacksTab(scroll: ScrollingFrame)
 					buyBtn.Active = true
 					UiTheme.ApplyButton(buyBtn, nil, {
 						variant = "primary",
-						cornerRadius = 6,
+						cornerRadius = 2,
 						fontFace = UiTheme.FontFaces.Mono,
 					})
 				else
-					buyBtn.Text = "Price unavailable"
+					descLbl.Text = "Price unavailable. Try again later."
+					descLbl.TextColor3 = UiTheme.Palette.DangerText
+					buyBtn.Text = "UNAVAILABLE"
 					buyBtn.Active = false
 					UiTheme.ApplyButton(buyBtn, nil, {
 						variant = "secondary",
-						cornerRadius = 6,
-						fontFace = UiTheme.FontFaces.Body,
+						cornerRadius = 2,
+						strokeColor = UiTheme.Palette.Stroke,
+						fontFace = UiTheme.FontFaces.Mono,
 						textColor = UiTheme.Palette.Muted,
 					})
 				end
@@ -693,56 +728,44 @@ local function buildPacksTab(scroll: ScrollingFrame)
 		end
 	end
 
-	-- Section 2: Phantom Scare Developer Products
-	addSectionHeader(scroll, Config.Icons.Ghost, "PHANTOM SCARE TOKENS (CONSUMABLE)", UiTheme.Palette.Crimson, 20)
+	-- Section 2: Phantom Scare Developer Products (Products.ReviveLife stays hidden in Store)
+	addSectionHeader(scroll, "PHANTOM SCARE TOKENS (CONSUMABLE)", UiTheme.Palette.DangerText, 20)
 
 	local prodOrder = { "PhantomScare1", "PhantomScare5" }
 	for idx, prodKey in ipairs(prodOrder) do
 		local spec = Config.Products[prodKey]
-		if not spec then continue end
-		local card = styleRowCard(scroll, 86, 20 + idx)
-
-		local iconBox = Instance.new("Frame")
-		iconBox.AnchorPoint = Vector2.new(0, 0.5)
-		iconBox.Position = UDim2.new(0, 0, 0.5, 0)
-		iconBox.Size = UDim2.fromOffset(64, 64)
-		iconBox.ZIndex = 23
-		iconBox.Parent = card
-		UiTheme.ApplyPanel(iconBox, {
-			bg = UiTheme.Palette.Bg,
-			cornerRadius = 6,
-			strokeColor = UiTheme.Palette.Stroke,
-			transparency = 0.05,
-		})
+		if not spec or spec.hiddenInStore then continue end
+		local card = styleRowCard(scroll, 82, 20 + idx)
 
 		local iconImg = Instance.new("ImageLabel")
-		iconImg.Size = UDim2.fromOffset(52, 52)
-		iconImg.Position = UDim2.fromScale(0.5, 0.5)
-		iconImg.AnchorPoint = Vector2.new(0.5, 0.5)
+		iconImg.Size = UDim2.fromOffset(48, 48)
+		iconImg.Position = UDim2.new(0, 4, 0.5, 0)
+		iconImg.AnchorPoint = Vector2.new(0, 0.5)
 		iconImg.BackgroundTransparency = 1
 		iconImg.Image = spec.icon
 		iconImg.ImageColor3 = Color3.new(1, 1, 1)
 		iconImg.ScaleType = Enum.ScaleType.Fit
-		iconImg.ZIndex = 24
-		iconImg.Parent = iconBox
+		iconImg.ZIndex = 23
+		iconImg.Parent = card
 
 		local titleLbl = Instance.new("TextLabel")
-		titleLbl.Position = UDim2.new(0, 78, 0, 2)
-		titleLbl.Size = UDim2.new(1, -256, 0, 24)
+		titleLbl.Position = UDim2.new(0, 64, 0, 0)
+		titleLbl.Size = UDim2.new(1, -246, 0, 22)
 		titleLbl.BackgroundTransparency = 1
 		titleLbl.Text = string.upper(spec.name)
 		titleLbl.TextXAlignment = Enum.TextXAlignment.Left
 		titleLbl.TextTruncate = Enum.TextTruncate.AtEnd
 		titleLbl.ZIndex = 23
 		titleLbl.Parent = card
-		UiTheme.ApplyHeader(titleLbl, 17, UiTheme.Palette.Bone)
+		UiTheme.ApplyHeader(titleLbl, 16, UiTheme.Palette.Bone)
 
 		local descLbl = Instance.new("TextLabel")
-		descLbl.Position = UDim2.new(0, 78, 0, 28)
-		descLbl.Size = UDim2.new(1, -256, 1, -28)
+		descLbl.Position = UDim2.new(0, 64, 0, 24)
+		descLbl.Size = UDim2.new(1, -246, 1, -24)
 		descLbl.BackgroundTransparency = 1
 		descLbl.Text = spec.description
 		descLbl.TextWrapped = true
+		descLbl.TextTruncate = Enum.TextTruncate.AtEnd
 		descLbl.TextXAlignment = Enum.TextXAlignment.Left
 		descLbl.TextYAlignment = Enum.TextYAlignment.Top
 		descLbl.ZIndex = 23
@@ -753,15 +776,16 @@ local function buildPacksTab(scroll: ScrollingFrame)
 		buyBtn.Name = "Btn_BuyProduct_" .. prodKey
 		buyBtn.AnchorPoint = Vector2.new(1, 0.5)
 		buyBtn.Position = UDim2.new(1, 0, 0.5, 0)
-		buyBtn.Size = UDim2.fromOffset(164, 44)
+		buyBtn.Size = UDim2.fromOffset(172, 44)
 		buyBtn.Text = "LOADING..."
-		buyBtn.TextSize = 15
+		buyBtn.TextSize = 14
 		buyBtn.Active = false
 		buyBtn.ZIndex = 24
 		buyBtn.Parent = card
 		UiTheme.ApplyButton(buyBtn, nil, {
 			variant = "secondary",
-			cornerRadius = 6,
+			cornerRadius = 2,
+			strokeColor = UiTheme.Palette.Stroke,
 			fontFace = UiTheme.FontFaces.Mono,
 			textColor = UiTheme.Palette.Muted,
 		})
@@ -773,16 +797,19 @@ local function buildPacksTab(scroll: ScrollingFrame)
 				buyBtn.Active = true
 				UiTheme.ApplyButton(buyBtn, nil, {
 					variant = "danger",
-					cornerRadius = 6,
+					cornerRadius = 2,
 					fontFace = UiTheme.FontFaces.Mono,
 				})
 			else
-				buyBtn.Text = "Price unavailable"
+				descLbl.Text = "Price unavailable. Try again later."
+				descLbl.TextColor3 = UiTheme.Palette.DangerText
+				buyBtn.Text = "UNAVAILABLE"
 				buyBtn.Active = false
 				UiTheme.ApplyButton(buyBtn, nil, {
 					variant = "secondary",
-					cornerRadius = 6,
-					fontFace = UiTheme.FontFaces.Body,
+					cornerRadius = 2,
+					strokeColor = UiTheme.Palette.Stroke,
+					fontFace = UiTheme.FontFaces.Mono,
 					textColor = UiTheme.Palette.Muted,
 				})
 			end
@@ -802,13 +829,13 @@ local function buildPhantomTab(scroll: ScrollingFrame)
 	local tokens = tonumber(localPlayer:GetAttribute("PhantomTokens")) or 0
 	local matchState = tostring(Shared:GetAttribute("MatchState") or "Lobby")
 	local inMatch = (matchState == "Act1" or matchState == "Act2" or matchState == "Act3")
-	setTabSummary(string.format("TOKENS: %d · COSMETIC HAUNT", tokens))
+	setTabSummary(string.format("TOKENS: %d  |  COSMETIC HAUNT", tokens))
 
-	local infoCard = styleRowCard(scroll, 76, 1)
+	local infoCard = styleRowCard(scroll, 72, 1)
 	local infoTxt = Instance.new("TextLabel")
-	infoTxt.Size = UDim2.new(1, -180, 1, 0)
+	infoTxt.Size = UDim2.new(1, -184, 1, 0)
 	infoTxt.BackgroundTransparency = 1
-	infoTxt.Text = "Send a cosmetic Phantom Scare to a living teammate while spectating, or another player in the Lobby. Respects opt-out, Reduce Flashing, 90s cooldown, and 3 scares per round. Your name is shown afterwards."
+	infoTxt.Text = "Send a cosmetic Phantom Scare to a living teammate while spectating, or another player in the lobby. Respects opt-out, Reduce Flashing, 90s cooldown, and 3 scares per round."
 	infoTxt.TextWrapped = true
 	infoTxt.TextXAlignment = Enum.TextXAlignment.Left
 	infoTxt.ZIndex = 23
@@ -819,15 +846,15 @@ local function buildPhantomTab(scroll: ScrollingFrame)
 	getTokBtn.Name = "Btn_GoToTokenStore"
 	getTokBtn.AnchorPoint = Vector2.new(1, 0.5)
 	getTokBtn.Position = UDim2.new(1, 0, 0.5, 0)
-	getTokBtn.Size = UDim2.fromOffset(164, 44)
+	getTokBtn.Size = UDim2.fromOffset(172, 44)
 	getTokBtn.Text = string.format("TOKENS: %d  |  BUY", tokens)
 	getTokBtn.TextSize = 14
 	getTokBtn.ZIndex = 24
 	getTokBtn.Parent = infoCard
 	UiTheme.ApplyButton(getTokBtn, nil, {
 		variant = "danger",
-		cornerRadius = 6,
-		fontFace = UiTheme.FontFaces.Button,
+		cornerRadius = 2,
+		fontFace = UiTheme.FontFaces.Mono,
 	})
 
 	getTokBtn.Activated:Connect(function()
@@ -837,12 +864,12 @@ local function buildPhantomTab(scroll: ScrollingFrame)
 
 	if lastFeedbackText ~= "" then
 		local fbBanner = UiTheme.MakeBanner(scroll, lastFeedbackText, if lastFeedbackOk then "info" else "danger")
-		fbBanner.Size = UDim2.new(1, -10, 0, 32)
+		fbBanner.Size = UDim2.new(1, -8, 0, 32)
 		fbBanner.LayoutOrder = 2
 		fbBanner.ZIndex = 22
 	end
 
-	addSectionHeader(scroll, Config.Icons.Ghost, "SELECT TARGET OPERATOR", UiTheme.Palette.Crimson, 3)
+	addSectionHeader(scroll, "SELECT TARGET OPERATOR", UiTheme.Palette.DangerText, 3)
 
 	local targets: { Player } = {}
 	for _, p in ipairs(Players:GetPlayers()) do
@@ -860,14 +887,15 @@ local function buildPhantomTab(scroll: ScrollingFrame)
 	end
 
 	if #targets == 0 then
-		local empty = styleRowCard(scroll, 74, 4)
+		local empty = styleRowCard(scroll, 68, 4)
 		local emptyLbl = Instance.new("TextLabel")
 		emptyLbl.Size = UDim2.fromScale(1, 1)
 		emptyLbl.BackgroundTransparency = 1
 		emptyLbl.Text = if inMatch
-			then "NO ELIGIBLE LIVING TEAMMATES TO HAUNT RIGHT NOW."
-			else "NO OTHER PLAYERS IN THE LOBBY RIGHT NOW. JOIN WITH FRIENDS TO TEST PHANTOM SCARE."
+			then "No eligible living teammates to haunt right now."
+			else "No other players in the lobby right now. Join with friends to test Phantom Scare."
 		emptyLbl.TextWrapped = true
+		emptyLbl.TextXAlignment = Enum.TextXAlignment.Left
 		emptyLbl.ZIndex = 23
 		emptyLbl.Parent = empty
 		UiTheme.ApplyBody(emptyLbl, 14, UiTheme.Palette.Muted)
@@ -875,35 +903,36 @@ local function buildPhantomTab(scroll: ScrollingFrame)
 	end
 
 	for idx, target in ipairs(targets) do
-		local card = styleRowCard(scroll, 66, 10 + idx)
+		local card = styleRowCard(scroll, 64, 10 + idx)
 		local allows = target:GetAttribute("AllowPlayerScares") ~= false
 
 		local nm = Instance.new("TextLabel")
 		nm.Position = UDim2.fromOffset(0, 2)
-		nm.Size = UDim2.new(1, -190, 0, 24)
+		nm.Size = UDim2.new(1, -186, 0, 22)
 		nm.BackgroundTransparency = 1
 		nm.Text = target.DisplayName
 		nm.TextXAlignment = Enum.TextXAlignment.Left
 		nm.TextTruncate = Enum.TextTruncate.AtEnd
 		nm.ZIndex = 23
 		nm.Parent = card
-		UiTheme.ApplyHeader(nm, 17, UiTheme.Palette.Bone)
+		UiTheme.ApplyHeader(nm, 16, UiTheme.Palette.Bone)
 
 		local sub = Instance.new("TextLabel")
-		sub.Position = UDim2.fromOffset(0, 26)
-		sub.Size = UDim2.new(1, -190, 0, 20)
+		sub.Position = UDim2.fromOffset(0, 25)
+		sub.Size = UDim2.new(1, -186, 0, 20)
 		sub.BackgroundTransparency = 1
-		sub.Text = if allows then "Eligible for cosmetic Phantom Scare" else "Opted out of player scares in Settings"
+		sub.Text = if allows then "Eligible for cosmetic Phantom Scare." else "Opted out of player scares in Settings."
 		sub.TextXAlignment = Enum.TextXAlignment.Left
+		sub.TextTruncate = Enum.TextTruncate.AtEnd
 		sub.ZIndex = 23
 		sub.Parent = card
-		UiTheme.ApplyBody(sub, 13, if allows then UiTheme.Palette.Muted else UiTheme.Palette.Crimson)
+		UiTheme.ApplyBody(sub, 13, if allows then UiTheme.Palette.Muted else UiTheme.Palette.DangerText)
 
 		local sendBtn = Instance.new("TextButton")
 		sendBtn.Name = "Btn_Haunt_" .. tostring(target.UserId)
 		sendBtn.AnchorPoint = Vector2.new(1, 0.5)
 		sendBtn.Position = UDim2.new(1, 0, 0.5, 0)
-		sendBtn.Size = UDim2.fromOffset(172, 42)
+		sendBtn.Size = UDim2.fromOffset(172, 44)
 		sendBtn.TextSize = 14
 		sendBtn.ZIndex = 24
 		sendBtn.Parent = card
@@ -913,7 +942,8 @@ local function buildPhantomTab(scroll: ScrollingFrame)
 			sendBtn.Active = false
 			UiTheme.ApplyButton(sendBtn, nil, {
 				variant = "secondary",
-				cornerRadius = 6,
+				cornerRadius = 2,
+				strokeColor = UiTheme.Palette.Stroke,
 				fontFace = UiTheme.FontFaces.Button,
 				textColor = UiTheme.Palette.Muted,
 			})
@@ -922,10 +952,10 @@ local function buildPhantomTab(scroll: ScrollingFrame)
 			sendBtn.Active = true
 			UiTheme.ApplyButton(sendBtn, nil, {
 				variant = "secondary",
-				cornerRadius = 6,
+				cornerRadius = 2,
 				fontFace = UiTheme.FontFaces.Button,
-				textColor = UiTheme.Palette.Amber,
-				strokeColor = UiTheme.Palette.Amber,
+				textColor = UiTheme.Palette.Bone,
+				strokeColor = UiTheme.Palette.Stroke,
 			})
 			sendBtn.Activated:Connect(function()
 				AudioController.PlayUiError()
@@ -936,7 +966,7 @@ local function buildPhantomTab(scroll: ScrollingFrame)
 			sendBtn.Active = true
 			UiTheme.ApplyButton(sendBtn, nil, {
 				variant = "danger",
-				cornerRadius = 6,
+				cornerRadius = 2,
 				fontFace = UiTheme.FontFaces.Button,
 			})
 			sendBtn.Activated:Connect(function()
@@ -952,9 +982,12 @@ local function syncGamepadSelection(mode: UiTheme.InputMode?)
 	local inputMode = mode or UiTheme.GetPreferredInput()
 	if inputMode == "Gamepad" then
 		local modal = storeGui:FindFirstChild("StoreModal")
-		local closeBtn = if modal then modal:FindFirstChild("Btn_Close", true) else nil
-		if closeBtn and closeBtn:IsA("GuiObject") then
-			pcall(function() GuiService.SelectedObject = closeBtn end)
+		local tabRow = if modal then modal:FindFirstChild("TabRow") else nil
+		local activeBtn = if tabRow then tabRow:FindFirstChild("Tab_" .. activeTab) else nil
+		local fallback = if modal then modal:FindFirstChild("Btn_Close", true) else nil
+		local target = activeBtn or fallback
+		if target and target:IsA("GuiObject") then
+			pcall(function() GuiService.SelectedObject = target end)
 		end
 	else
 		local sel = GuiService.SelectedObject
@@ -982,15 +1015,30 @@ function StoreController.Refresh()
 			local tb = tabRow:FindFirstChild("Tab_" .. tabName) :: TextButton?
 			if tb then
 				local sel = (tabName == activeTab)
-				local activeVariant: UiTheme.ButtonVariant = if tabName == "PHANTOM" then "danger" else "primary"
+				local strokeCol = if sel
+					then (if tabName == "PHANTOM" then UiTheme.Palette.Danger else UiTheme.Palette.Signal)
+					else UiTheme.Palette.Stroke
+				local textCol = if sel
+					then (if tabName == "PHANTOM" then UiTheme.Palette.DangerText else UiTheme.Palette.Bone)
+					else UiTheme.Palette.Muted
 				UiTheme.ApplyButton(tb, nil, {
-					variant = if sel then activeVariant else "secondary",
-					cornerRadius = 6,
+					variant = "secondary",
+					cornerRadius = 2,
+					strokeColor = strokeCol,
+					textColor = textCol,
 				})
+				if sel then
+					tb.BackgroundColor3 = UiTheme.Palette.PanelHi
+					tb.BackgroundTransparency = 0.04
+					tb:SetAttribute("RZ_BaseBgR", UiTheme.Palette.PanelHi.R)
+					tb:SetAttribute("RZ_BaseBgG", UiTheme.Palette.PanelHi.G)
+					tb:SetAttribute("RZ_BaseBgB", UiTheme.Palette.PanelHi.B)
+					tb:SetAttribute("RZ_BaseTrans", 0.04)
+				end
 				local lbl = tb:FindFirstChild("Label") :: TextLabel?
 				if lbl then
 					lbl.FontFace = UiTheme.FontFaces.Button
-					lbl.TextColor3 = tb.TextColor3
+					lbl.TextColor3 = textCol
 				end
 			end
 		end
@@ -1019,7 +1067,7 @@ function StoreController.Open(tab: OpenTabArg?)
 	elseif tab == "PHANTOM" then
 		activeTab = "PHANTOM"
 	else
-		-- Both "STORE" (Shop button) and "LOADOUT" (Locker) land on the primary Flashlights Shop view matching the render
+		-- Both "STORE" (Shop button) and "LOADOUT" (Locker) land on Flashlights view
 		activeTab = "LOADOUT"
 	end
 	isOpen = true
@@ -1051,13 +1099,24 @@ function StoreController.Init()
 	if not storeGui then return end
 	storeGui.Enabled = false
 
+	UiTheme.ApplySelectionStyle(storeGui)
+
 	local modal = storeGui:FindFirstChild("StoreModal")
-	if modal then
+	if modal and modal:IsA("Frame") then
+		UiTheme.ApplyPanel(modal, {
+			cornerRadius = 2,
+			transparency = 0.06,
+			strokeColor = UiTheme.Palette.Stroke,
+		})
+		local topAcc = modal:FindFirstChild("ModalTopAccent")
+		if topAcc then topAcc:Destroy() end
+
 		local closeBtn = modal:FindFirstChild("Btn_Close", true) :: TextButton?
 		if closeBtn then
+			closeBtn.Size = UDim2.fromOffset(44, 44)
 			UiTheme.ApplyButton(closeBtn, nil, {
 				variant = "danger",
-				cornerRadius = 6,
+				cornerRadius = 2,
 				fontFace = UiTheme.FontFaces.Button,
 			})
 			closeBtn.Activated:Connect(function()
@@ -1066,7 +1125,6 @@ function StoreController.Init()
 			end)
 		end
 
-		-- Inset the scroll content so card strokes and the selected-card glow are not clipped at the edges
 		local scroll = modal:FindFirstChild("ContentScroll")
 		if scroll and scroll:IsA("ScrollingFrame") then
 			local inset = scroll:FindFirstChildOfClass("UIPadding")
@@ -1074,10 +1132,10 @@ function StoreController.Init()
 				inset = Instance.new("UIPadding")
 				inset.Parent = scroll
 			end
-			inset.PaddingTop = UDim.new(0, math.max(inset.PaddingTop.Offset, 6))
-			inset.PaddingLeft = UDim.new(0, math.max(inset.PaddingLeft.Offset, 4))
-			inset.PaddingRight = UDim.new(0, math.max(inset.PaddingRight.Offset, 4))
-			inset.PaddingBottom = UDim.new(0, math.max(inset.PaddingBottom.Offset, 6))
+			inset.PaddingTop = UDim.new(0, 4)
+			inset.PaddingLeft = UDim.new(0, 2)
+			inset.PaddingRight = UDim.new(0, 2)
+			inset.PaddingBottom = UDim.new(0, 4)
 		end
 
 		local tabRow = modal:FindFirstChild("TabRow")
