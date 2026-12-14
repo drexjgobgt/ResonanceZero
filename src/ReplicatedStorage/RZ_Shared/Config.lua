@@ -141,8 +141,8 @@ Config.FlashlightFillBrightness = 1.5 -- local-only soft spill around the player
 Config.FlashlightFillRange = 20
 
 -- Entity: The Echo
--- PLAYTEST: Echo never chases/captures. Set true only when the owner says publish.
-Config.EchoChaseEnabled = false
+-- Live: Echo chases/captures (enabled on publish 2026-12-14). Set false for objective-only playtests.
+Config.EchoChaseEnabled = true
 Config.EchoPatrolSpeed = 10
 Config.EchoInvestigateSpeed = 14
 Config.EchoChaseSpeed = 22
@@ -168,8 +168,8 @@ Config.EchoRepathInterval = 0.45
 Config.LockerPeekTriggerDistance = 24
 Config.LockerPeekEarlyExitWindow = 4.0
 Config.LockerPeekChaseDistance = 15
--- PLAYTEST: Mimic reveal scares without taking a life. Set true only when the owner says publish.
-Config.MimicAttackEnabled = false
+-- Live: Mimic attack takes a life (enabled on publish 2026-12-14). Set false for scare-only playtests.
+Config.MimicAttackEnabled = true
 Config.MimicIntervalMin = 22
 Config.MimicIntervalMax = 38
 Config.MimicAloneDistance = 40
