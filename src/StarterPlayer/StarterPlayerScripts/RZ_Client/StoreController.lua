@@ -1103,6 +1103,8 @@ function StoreController.Init()
 
 	local modal = storeGui:FindFirstChild("StoreModal")
 	if modal and modal:IsA("Frame") then
+		-- UiScaleController caps the modal to the space below the top bar on touch; ContentScroll scrolls.
+		modal:SetAttribute("RZ_FitSafeArea", true)
 		UiTheme.ApplyPanel(modal, {
 			cornerRadius = 2,
 			transparency = 0.06,

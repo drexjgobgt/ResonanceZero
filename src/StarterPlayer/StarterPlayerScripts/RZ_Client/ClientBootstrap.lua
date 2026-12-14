@@ -22,6 +22,12 @@ task.spawn(function()
 	end
 end)
 
+-- Phones and tablets play in landscape only, following the device sensor (either side up). The
+-- HUD, lift console and touch controls are laid out for a wide screen; portrait squeezed them.
+-- StarterGui.ScreenOrientation is set to the same value in the place so the first frame is landscape too.
+local playerGui = Players.LocalPlayer:WaitForChild("PlayerGui") :: PlayerGui
+playerGui.ScreenOrientation = Enum.ScreenOrientation.LandscapeSensor
+
 local Shared = ReplicatedStorage:WaitForChild("RZ_Shared")
 
 local AudioController = require(script.Parent:WaitForChild("AudioController"))
@@ -42,6 +48,7 @@ local HorrorAtmosphereController = require(script.Parent:WaitForChild("HorrorAtm
 local UiScaleController = require(script.Parent:WaitForChild("UiScaleController"))
 local SpectateController = require(script.Parent:WaitForChild("SpectateController"))
 local QueueController = require(script.Parent:WaitForChild("QueueController"))
+local LiftHostController = require(script.Parent:WaitForChild("LiftHostController"))
 
 local localPlayer = Players.LocalPlayer
 
@@ -61,6 +68,7 @@ EchoClientController.Init()
 HorrorAtmosphereController.Init()
 MenuController.Init()
 QueueController.Init()
+LiftHostController.Init()
 UiScaleController.Init()
 SpectateController.Init()
 
@@ -119,9 +127,12 @@ local function applyClientViewState()
 		CursorController.SetFirstPersonMatch(true, false)
 	elseif (matchState == "Act1" or matchState == "Act2" or matchState == "Act3") and inMatch then
 		local inCutscene = CutsceneController.IsPlaying()
+		local isSpec = localPlayer:GetAttribute("Spectating") == true
+		local isAlive = localPlayer:GetAttribute("Alive") == true
+		local isHidden = localPlayer:GetAttribute("Hidden") == true
 		HudController.SetMode(if inCutscene then "Cutscene" else "Gameplay")
-		MovementController.SetEnabled(not ChallengeController.IsOpen() and not inCutscene)
-		FlashlightController.SetActive(not inCutscene)
+		MovementController.SetEnabled(not ChallengeController.IsOpen() and not inCutscene and not isSpec)
+		FlashlightController.SetActive(not inCutscene and not isSpec)
 		if matchState == "Act3" then
 			LightingProfiles.Apply("Act3", false)
 			AudioController.SetZoneAmbience("Act3")
@@ -129,9 +140,6 @@ local function applyClientViewState()
 			LightingProfiles.Apply("Map", false)
 			AudioController.SetZoneAmbience("Map")
 		end
-		local isSpec = localPlayer:GetAttribute("Spectating") == true
-		local isAlive = localPlayer:GetAttribute("Alive") == true
-		local isHidden = localPlayer:GetAttribute("Hidden") == true
 		CursorController.SetUnlockReason("Ending", false)
 		CursorController.SetUnlockReason("Lobby", false)
 		CursorController.SetUnlockReason("Spectating", isSpec)

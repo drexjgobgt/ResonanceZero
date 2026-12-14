@@ -38,6 +38,20 @@ screen.ResetOnSpawn = false
 screen.DisplayOrder = 1000
 screen.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 
+local loadingScale = Instance.new("UIScale")
+loadingScale.Name = "RZ_DeviceScale"
+loadingScale.Parent = screen
+
+local function refreshLoadingScale()
+	local cam = workspace.CurrentCamera
+	local vp = if cam then cam.ViewportSize else Vector2.new(1280, 720)
+	if vp.X > 1 and vp.Y > 1 then
+		loadingScale.Scale = math.clamp(math.min(vp.X / 1280, vp.Y / 720), 0.86, 1.35)
+	end
+end
+refreshLoadingScale()
+screen:GetPropertyChangedSignal("AbsoluteSize"):Connect(refreshLoadingScale)
+
 local bg = Instance.new("Frame")
 bg.Name = "Backdrop"
 bg.Size = UDim2.fromScale(1, 1)
@@ -67,11 +81,11 @@ title.Parent = column
 local status = Instance.new("TextLabel")
 status.Name = "Status"
 status.Position = UDim2.fromOffset(0, 44)
-status.Size = UDim2.new(1, 0, 0, 18)
+status.Size = UDim2.new(1, 0, 0, 20)
 status.BackgroundTransparency = 1
 status.Text = "0.0 Hz // CALIBRATING SIGNAL"
 status.FontFace = Font.new("rbxasset://fonts/families/RobotoMono.json")
-status.TextSize = 13
+status.TextSize = 14
 status.TextColor3 = MUTED
 status.TextXAlignment = Enum.TextXAlignment.Left
 status.Parent = column

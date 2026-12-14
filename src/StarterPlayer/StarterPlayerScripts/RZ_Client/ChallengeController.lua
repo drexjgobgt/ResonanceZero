@@ -5,6 +5,7 @@
 -- Act 2: Panel A Mimic Spoof Filter (2 channels) -> Verified 5/6-Tone HUD Strip -> Console B Sequence + Mimic Handshake Filter
 -- Act 3: Multi-Hit Needle Alignment (Substation Breakers 2x, Ordered Phase Consoles 3x, Central Core Purge 3x)
 
+local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -190,11 +191,16 @@ local phaseTrackStroke: UIStroke? = nil
 local phaseZoneBand: Frame? = nil
 local phaseNeedle: Frame? = nil
 local phaseAlignBtn: TextButton? = nil
+local cardCompact = false -- set by applyCardLayout; the route cache chips tighten their padding while true
 
-local TUTORIAL_CARDS: { [string]: { title: string, body: string } } = {
+-- touchBody replaces body on touch, where the key and gamepad hints have no meaning.
+local TUTORIAL_CARDS: { [string]: { title: string, body: string, touchBody: string? } } = {
 	Act1Tune = {
 		title = "3-BAND DAMPENER CALIBRATION",
 		body = "1. Match frequency (A / D) and phase (W / S) to the signal wave. Hold Shift or L1 for coarse steps.\n\n"
+			.. "2. Lock all 3 bands in sequence. Later bands drift slowly.\n\n"
+			.. "3. Locked bands stay saved if you abort. Wrong locks spike noise.",
+		touchBody = "1. Match frequency (-0.2 / +0.2) and phase (-10 / +10) to the signal wave. The outer buttons take coarse steps.\n\n"
 			.. "2. Lock all 3 bands in sequence. Later bands drift slowly.\n\n"
 			.. "3. Locked bands stay saved if you abort. Wrong locks spike noise.",
 	},
@@ -213,11 +219,15 @@ local TUTORIAL_CARDS: { [string]: { title: string, body: string } } = {
 		title = "ROUTING CONSOLE B",
 		body = "1. Enter the verified tones from Panel A in order using keys 1 to 4 (or D-Pad).\n\n"
 			.. "2. Transmit the sequence, then clear the Mimic Handshake filter.",
+		touchBody = "1. Tap the verified tones from Panel A in order.\n\n"
+			.. "2. Transmit the sequence, then clear the Mimic Handshake filter.",
 	},
 	Act2Handshake = {
 		title = "MIMIC HANDSHAKE FILTER",
 		body = "1. Inspect each incoming carrier pulse.\n\n"
 			.. "2. Accept positive SYNC carriers (1 or A). Reject negative, 0.0 Hz, or echo spoofs (2 or X).",
+		touchBody = "1. Inspect each incoming carrier pulse.\n\n"
+			.. "2. ACCEPT positive SYNC carriers. REJECT negative, 0.0 Hz, or echo spoofs.",
 	},
 	Act3Phase = {
 		title = "MULTI-LOCK PHASE ALIGNMENT",
@@ -601,6 +611,39 @@ end
 local playToneSequence: (({ string }, boolean) -> ())? = nil
 local refreshInputModeUI: ((UiTheme.InputMode) -> ())? = nil
 
+local function updateGamepadFocus()
+	if not isOpen or UiTheme.GetPreferredInput() ~= "Gamepad" then return end
+	local target: GuiObject? = nil
+	if tutorialOpen and tutorialOverlay and tutorialOverlay.Visible then
+		local btn = tutorialOverlay:FindFirstChild("Btn_DismissTutorial", true)
+		if btn and btn:IsA("GuiObject") then target = btn end
+	elseif activeKind == "Act1Tune" and tuneLockBtn then
+		target = tuneLockBtn
+	elseif activeKind == "Act2Filter" and filterChannels[1] then
+		target = filterChannels[1].selectBtn
+	elseif activeKind == "Act3Phase" and phaseAlignBtn then
+		target = phaseAlignBtn
+	else
+		local activeBody = if activeKind == "Act2Pattern" then patternBody
+			elseif activeKind == "Act2Route" then routeBody
+			elseif activeKind == "Act2Handshake" then handshakeBody
+			else rootCard
+		if activeBody then
+			for _, d in ipairs(activeBody:GetDescendants()) do
+				if d:IsA("TextButton") and d.Visible and d.Active then
+					target = d
+					break
+				end
+			end
+		end
+	end
+	if target then
+		pcall(function()
+			GuiService.SelectedObject = target
+		end)
+	end
+end
+
 local function dismissTutorial(markSeen: boolean)
 	local wasOpen = tutorialOpen
 	local wasUnseen = activeKind ~= "None"
@@ -630,6 +673,7 @@ local function dismissTutorial(markSeen: boolean)
 	if wasOpen and activeKind == "Act2Pattern" and cachedPattern and #cachedPattern.tones > 0 and playToneSequence then
 		playToneSequence(cachedPattern.tones, true)
 	end
+	task.defer(updateGamepadFocus)
 end
 
 local function showTutorialForKind(kind: ChallengeKind, forceShow: boolean)
@@ -648,13 +692,15 @@ local function showTutorialForKind(kind: ChallengeKind, forceShow: boolean)
 		tutTitleLbl.Text = sanitizeUiText(info.title)
 	end
 	if tutBodyLbl then
-		tutBodyLbl.Text = sanitizeUiText(info.body)
+		local body = if currentInputMode == "Touch" and info.touchBody then info.touchBody else info.body
+		tutBodyLbl.Text = sanitizeUiText(body)
 	end
 	tutorialOpen = true
 	tutorialOverlay.Visible = true
 	if rootCard then
 		rootCard.Visible = false
 	end
+	task.defer(updateGamepadFocus)
 end
 
 function ChallengeController.Close(sendAbort: boolean?)
@@ -674,6 +720,9 @@ function ChallengeController.Close(sendAbort: boolean?)
 	activeKind = "None"
 	activeAttemptId = 0
 	if challengeGui then
+		if GuiService.SelectedObject and GuiService.SelectedObject:IsDescendantOf(challengeGui) then
+			pcall(function() GuiService.SelectedObject = nil end)
+		end
 		challengeGui.Enabled = false
 	end
 	CursorController.PopUnlock("Minigame")
@@ -1013,6 +1062,15 @@ local function refreshRouteCacheReminder()
 				lbl.TextSize = 12
 				lbl.ZIndex = 37
 			end
+			-- Compact card: six auto-sized chips would spill left over the PINNED label
+			local chipPad = chip:FindFirstChildOfClass("UIPadding")
+			if chipPad and cardCompact then
+				chipPad.PaddingLeft, chipPad.PaddingRight = UDim.new(0, 4), UDim.new(0, 4)
+			end
+		end
+		local rowLayout = routeCacheChipsRow:FindFirstChildOfClass("UIListLayout")
+		if rowLayout then
+			rowLayout.Padding = UDim.new(0, if cardCompact then 3 else 5)
 		end
 	else
 		routeCacheHintLbl.Text = "NO CODE PINNED: INSPECT PANEL A FIRST"
@@ -1277,7 +1335,8 @@ local function buildChallengeGui(): ScreenGui
 	dimmer.ZIndex = 30
 	dimmer.Parent = sg
 
-	-- Base Layer: Damaged Facility Terminal Card (680x480 fits 1280x720, 1920x1080, and phone landscape at 0.64 scale)
+	-- Base Layer: Damaged Facility Terminal Card (680x480 on 1280x720 and up; applyCardLayout switches short
+	-- landscape screens such as phones to a compact two-column card)
 	local card = Instance.new("Frame")
 	card.Name = "ChallengeCard"
 	card.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -2291,7 +2350,127 @@ local function buildChallengeGui(): ScreenGui
 	return sg
 end
 
+-- === Compact card (short landscape screens) ===
+-- The card is built on a 480-unit-tall canvas. When that does not fit the screen at the gui's
+-- current scale (phones in landscape), the card widens to 96% of the screen, the header stack
+-- (title, HELP/ABORT, echo status, quick lure, timer, goal) becomes a left column, and the active
+-- body takes the full height on the right. Body rows keep their offsets; only the few that would
+-- collide in ~300 units are moved. Every touched property is restored when the card fits again.
+
+local COMPACT_HEADER_W = 220
+local COMPACT_GAP = 12
+local COMPACT_MARGIN_PX = 12
+
+type SavedProps = { Position: UDim2, Size: UDim2, AnchorPoint: Vector2 }
+local designProps: { [GuiObject]: SavedProps } = setmetatable({}, { __mode = "k" }) :: any
+local designText: { [TextLabel]: { wrapped: boolean, yAlign: Enum.TextYAlignment } } = setmetatable({}, { __mode = "k" }) :: any
+local designPad: { top: UDim, bottom: UDim, left: UDim, right: UDim }? = nil
+
+local function place(obj: Instance?, pos: UDim2?, size: UDim2?, anchor: Vector2?)
+	if not obj or not obj:IsA("GuiObject") then return end
+	local g = obj :: GuiObject
+	if not designProps[g] then
+		designProps[g] = { Position = g.Position, Size = g.Size, AnchorPoint = g.AnchorPoint }
+	end
+	if anchor then g.AnchorPoint = anchor end
+	if pos then g.Position = pos end
+	if size then g.Size = size end
+end
+
+local function restoreDesign()
+	for g, d in pairs(designProps) do
+		g.Position, g.Size, g.AnchorPoint = d.Position, d.Size, d.AnchorPoint
+	end
+	for l, d in pairs(designText) do
+		l.TextWrapped, l.TextYAlignment = d.wrapped, d.yAlign
+	end
+end
+
+local function applyCardLayout()
+	local sg, card = challengeGui, rootCard
+	if not sg or not card then return end
+	local scaleObj = sg:FindFirstChild("RZ_DeviceScale")
+	local s = if scaleObj and scaleObj:IsA("UIScale") then math.max(scaleObj.Scale, 0.01) else 1
+	local availPx = sg.AbsoluteSize.Y - COMPACT_MARGIN_PX
+	if availPx <= 0 then return end
+	local want = 480 * s > availPx
+	if want ~= cardCompact then
+		cardCompact = want
+		refreshRouteCacheReminder()
+	end
+	restoreDesign()
+	local pad = card:FindFirstChildOfClass("UIPadding")
+	if pad and not designPad then
+		designPad = { top = pad.PaddingTop, bottom = pad.PaddingBottom, left = pad.PaddingLeft, right = pad.PaddingRight }
+	end
+	if pad and designPad then
+		local d = designPad
+		pad.PaddingTop, pad.PaddingBottom, pad.PaddingLeft, pad.PaddingRight = d.top, d.bottom, d.left, d.right
+	end
+	if not want then return end
+
+	local cardH = availPx / s
+	local bodyX = COMPACT_HEADER_W + COMPACT_GAP
+	place(card, nil, UDim2.new(0.96, 0, 0, cardH))
+	if pad then
+		pad.PaddingTop, pad.PaddingBottom = UDim.new(0, 8), UDim.new(0, 8)
+		pad.PaddingLeft, pad.PaddingRight = UDim.new(0, 12), UDim.new(0, 12)
+	end
+
+	local top = card:FindFirstChild("TopHeaderRow")
+	place(top, UDim2.fromOffset(0, 0), UDim2.fromOffset(COMPACT_HEADER_W, 84))
+	if top then
+		place(top:FindFirstChild("HeaderTitle"), UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 36))
+		place(top:FindFirstChild("Btn_Help"), UDim2.fromOffset(0, 40), UDim2.fromOffset(78, 44), Vector2.zero)
+		place(top:FindFirstChild("Btn_Abort"), UDim2.fromOffset(84, 40), UDim2.new(1, -84, 0, 44), Vector2.zero)
+	end
+	local strip = card:FindFirstChild("SafetyStrip")
+	place(strip, UDim2.fromOffset(0, 92), UDim2.fromOffset(COMPACT_HEADER_W, 84))
+	if strip then
+		place(strip:FindFirstChild("EchoStatus"), UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 36))
+		place(strip:FindFirstChild("Btn_QuickLure"), UDim2.fromOffset(0, 40), UDim2.new(1, 0, 0, 44), Vector2.zero)
+	end
+	place(card:FindFirstChild("TimerTrack"), UDim2.fromOffset(0, 184), UDim2.fromOffset(COMPACT_HEADER_W, 3))
+	local goalBar = card:FindFirstChild("GoalHeaderBar")
+	place(goalBar, UDim2.fromOffset(0, 193), UDim2.new(0, COMPACT_HEADER_W, 1, -193))
+	local goal = if goalBar then goalBar:FindFirstChild("GoalText") else nil
+	if goal and goal:IsA("TextLabel") then
+		if not designText[goal] then
+			designText[goal] = { wrapped = goal.TextWrapped, yAlign = goal.TextYAlignment }
+		end
+		goal.TextWrapped = true
+		goal.TextYAlignment = Enum.TextYAlignment.Top
+	end
+
+	for _, body in ipairs({ tuneBody, filterBody, patternBody, routeBody, handshakeBody, phaseBody }) do
+		place(body, UDim2.fromOffset(bodyX, 0), UDim2.new(1, -bodyX, 1, 0))
+	end
+
+	-- Act 1: tighten the scope so the PHASE row ends above the bottom-anchored lock button
+	local tb = tuneBody
+	if tb then
+		place(tb:FindFirstChild("Oscilloscope"), nil, UDim2.new(1, 0, 0, 90))
+		place(tb:FindFirstChild("Frame"), UDim2.fromOffset(0, 96))
+		for i, rowName in ipairs({ "FreqRow", "PhaseRow" }) do
+			local row = tb:FindFirstChild(rowName)
+			place(row, UDim2.fromOffset(0, 140 + (i - 1) * 50))
+			local lbl = if row then row:FindFirstChildOfClass("TextLabel") else nil
+			place(lbl, nil, UDim2.new(1, -408, 1, 0))
+		end
+	end
+	-- Act 2 filter: the channel cards stay stacked at full width (side by side truncates the telemetry
+	-- line the player has to read and clips the 5th tone chip) and split the body height instead.
+	local fb = filterBody
+	if fb then
+		place(fb:FindFirstChild("ChannelCard_1"), UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0.5, -4))
+		place(fb:FindFirstChild("ChannelCard_2"), UDim2.new(0, 0, 0.5, 4), UDim2.new(1, 0, 0.5, -4))
+	end
+	-- Paper tutorial: wider and as tall as the card, so its body wraps into fewer lines
+	place(tutorialOverlay, nil, UDim2.fromOffset(640, cardH))
+end
+
 local function showBody(kind: ChallengeKind)
+	applyCardLayout()
 	if tuneBody then tuneBody.Visible = (kind == "Act1Tune") end
 	if filterBody then filterBody.Visible = (kind == "Act2Filter") end
 	if patternBody then patternBody.Visible = (kind == "Act2Pattern") end
@@ -2312,6 +2491,7 @@ local function showBody(kind: ChallengeKind)
 	end
 	showTutorialForKind(kind, false)
 	startAnimLoop()
+	task.defer(updateGamepadFocus)
 end
 
 local function populateFilterChannels(channels: { any })
@@ -2650,10 +2830,26 @@ end
 
 function ChallengeController.Init()
 	challengeGui = buildChallengeGui()
+	do
+		local sg = challengeGui :: ScreenGui
+		local function bindScale(child: Instance)
+			if child.Name == "RZ_DeviceScale" and child:IsA("UIScale") then
+				child:GetPropertyChangedSignal("Scale"):Connect(applyCardLayout)
+				applyCardLayout()
+			end
+		end
+		for _, ch in ipairs(sg:GetChildren()) do bindScale(ch) end
+		sg.ChildAdded:Connect(bindScale)
+		sg:GetPropertyChangedSignal("AbsoluteSize"):Connect(applyCardLayout)
+		applyCardLayout()
+	end
 
 	UiTheme.OnPreferredInputChanged(function(mode: UiTheme.InputMode)
 		if refreshInputModeUI then
 			refreshInputModeUI(mode)
+		end
+		if mode == "Gamepad" and isOpen then
+			task.defer(updateGamepadFocus)
 		end
 	end, true)
 

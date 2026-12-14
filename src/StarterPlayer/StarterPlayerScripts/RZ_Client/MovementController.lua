@@ -79,6 +79,8 @@ local function pushServerMovementState(crouch: boolean, sprint: boolean)
 	end
 end
 
+local syncTouchButtonsFn: (() -> ())? = nil
+
 function MovementController.SetEnabled(state: boolean)
 	enabled = state
 	if not state then
@@ -86,6 +88,9 @@ function MovementController.SetEnabled(state: boolean)
 		isCrouching = false
 		AudioController.SetLowStamina(false)
 		pushServerMovementState(false, false)
+	end
+	if syncTouchButtonsFn then
+		syncTouchButtonsFn()
 	end
 end
 
@@ -123,6 +128,49 @@ function MovementController.Init()
 	end, true, Enum.KeyCode.G)
 	ContextActionService:SetTitle("RZ_NoiseLure", "LURE")
 	ContextActionService:SetPosition("RZ_NoiseLure", UDim2.new(1, -155, 1, -66))
+
+	-- The touch buttons are created by ContextActionService and would otherwise sit on top of the
+	-- main menu; they only make sense once the player controls a character. The lure button stays
+	-- hidden: on touch the lure lives in a hotbar slot (HudController), and its CAS button would
+	-- land on top of CROUCH. LiftHostController raises RZ_LiftConsoleOpen while its setup console
+	-- covers the lower right of a phone screen.
+	local function isStoreModalOpen(): boolean
+		local pg = localPlayer:FindFirstChild("PlayerGui")
+		local sg = if pg then pg:FindFirstChild("StoreGui") else nil
+		return sg ~= nil and sg:IsA("ScreenGui") and sg.Enabled
+	end
+
+	local function syncTouchButtons()
+		local show = enabled
+			and localPlayer:GetAttribute("InMenu") ~= true
+			and localPlayer:GetAttribute("RZ_LiftConsoleOpen") ~= true
+			and localPlayer:GetAttribute("Spectating") ~= true
+			and localPlayer:GetAttribute("Hidden") ~= true
+			and not isStoreModalOpen()
+		for _, action in ipairs({ "RZ_Sprint", "RZ_Crouch", "RZ_NoiseLure" }) do
+			local b = ContextActionService:GetButton(action)
+			if b then
+				b.Visible = show and action ~= "RZ_NoiseLure"
+			end
+		end
+	end
+	syncTouchButtonsFn = syncTouchButtons
+	for _, attr in ipairs({ "InMenu", "RZ_LiftConsoleOpen", "Spectating", "Hidden" }) do
+		localPlayer:GetAttributeChangedSignal(attr):Connect(syncTouchButtons)
+	end
+	task.spawn(function()
+		local pg = localPlayer:WaitForChild("PlayerGui", 15)
+		if not pg then return end
+		local function watchStore(inst: Instance)
+			if inst.Name == "StoreGui" and inst:IsA("ScreenGui") then
+				inst:GetPropertyChangedSignal("Enabled"):Connect(syncTouchButtons)
+				syncTouchButtons()
+			end
+		end
+		for _, ch in ipairs(pg:GetChildren()) do watchStore(ch) end
+		pg.ChildAdded:Connect(watchStore)
+	end)
+	task.defer(syncTouchButtons)
 
 	ContextActionService:BindAction("RZ_ExitHide", function(_, inputState)
 		if not enabled then return Enum.ContextActionResult.Pass end
@@ -187,7 +235,7 @@ function MovementController.Init()
 		end
 		if localBaseHipHeight and not hidden then
 			local targetHH = if isCrouching then math.max(0.5, localBaseHipHeight - 0.85) else localBaseHipHeight
-			hum.HipHeight += (targetHH - hum.HipHeight) * math.min(1, dt * 12)
+			hum.HipHeight += (targetHH - hum.HipHeight) * math.min(1, dt * 8)
 		end
 	end)
 
@@ -253,12 +301,15 @@ function MovementController.Init()
 	-- Hunched torso, pelvis that shifts weight over the planted foot, slow careful heel-to-toe
 	-- steps with feet that never slide (stance speed matches ground speed), raised "creeping"
 	-- hands with dropped wrists, and a nervous head scan when standing still. Zero camera motion.
-	local CROUCH_EXTRA_ROOT_DROP = 0.18 -- pelvis drop on top of the HipHeight drop
+	local CROUCH_EXTRA_ROOT_DROP = 0.08 -- pelvis drop on top of the HipHeight drop
 	local SNEAK_STRIDE = 1.1 -- foot travels +/- this far from the hip during a step (studs): long, deliberate creeping steps
 	local SNEAK_LIFT = 0.48 -- swing-foot lift (studs): high, careful knee lift
 	local SNEAK_RATE = math.pi / (2 * SNEAK_STRIDE) -- phase rad per stud => planted feet stay planted
 	local TWO_PI = math.pi * 2
 	local sneakClock: { [Model]: number } = setmetatable({}, { __mode = "k" }) :: any
+	local gaitSpeed: { [Model]: number } = setmetatable({}, { __mode = "k" }) :: any
+	local gaitMoving: { [Model]: number } = setmetatable({}, { __mode = "k" }) :: any
+	local gaitDir: { [Model]: number } = setmetatable({}, { __mode = "k" }) :: any
 
 	local function smooth01(x: number): number
 		x = math.clamp(x, 0, 1)
@@ -306,11 +357,23 @@ function MovementController.Init()
 			sneakClock[char] = clock
 
 			-- Gait phase from horizontal ground speed (direction-aware so walking backwards steps backwards)
+			-- Raw velocity jumps frame to frame (instant Humanoid stop/start, step-ups, replicated
+			-- velocity of other players). Feeding it straight into stride/lift made the legs snap, so
+			-- speed, the moving weight and the walk direction are all eased per character.
 			local vel = hrp.AssemblyLinearVelocity
 			local flat = Vector3.new(vel.X, 0, vel.Z)
-			local speed = flat.Magnitude
-			local moving = math.clamp((speed - 0.4) / 2.0, 0, 1)
-			local dir = if speed > 0.4 and flat:Dot(hrp.CFrame.LookVector) < -0.2 then -1 else 1
+			local rawSpeed = flat.Magnitude
+			local speed = (gaitSpeed[char] or rawSpeed)
+			speed += (rawSpeed - speed) * math.min(1, dt * 10)
+			gaitSpeed[char] = speed
+			local rawMoving = math.clamp((speed - 0.4) / 2.0, 0, 1)
+			local moving = gaitMoving[char] or rawMoving
+			moving += (rawMoving - moving) * math.min(1, dt * (if rawMoving > moving then 7 else 5))
+			gaitMoving[char] = moving
+			local rawDir = if rawSpeed > 0.4 and flat:Dot(hrp.CFrame.LookVector) < -0.2 then -1 else 1
+			local dir = gaitDir[char] or rawDir
+			dir += (rawDir - dir) * math.min(1, dt * 8)
+			gaitDir[char] = dir
 			local ph = ((gaitPhase[char] or 0) + dt * speed * SNEAK_RATE * dir) % TWO_PI
 			gaitPhase[char] = ph
 
@@ -345,9 +408,19 @@ function MovementController.Init()
 			end
 			local lRoll, rRoll = roll(lSw, lLift), roll(rSw, rLift)
 			-- a rolled foot reaches lower (toe or heel tips down): raise the ankle so it never clips the floor
-			local FOOT_TIP = 0.5
-			local lH, lK, lA = solveLeg(info.l1, info.l2, lF * stride + 0.1, down - lLift * lift - math.abs(math.sin(lRoll)) * FOOT_TIP)
-			local rH, rK, rA = solveLeg(info.l1, info.l2, rF * stride + 0.1, down - rLift * lift - math.abs(math.sin(rRoll)) * FOOT_TIP)
+			local FOOT_TIP = 0.35
+			-- In a deep crouch the hip sits barely above the ankle, so a full lift + toe tip could put the
+			-- swing-foot target level with (or above) the hip. atan2 then flips the leg through 180 deg in one
+			-- frame: that was the "sudden glitch". The raise is soft-capped to the room left above a minimum
+			-- hip-to-ankle height, so it saturates smoothly instead of crossing the hip.
+			local minDown = legLen * 0.22
+			local room = math.max(down - minDown, 0.02)
+			local function swingDown(liftAmt: number, rollAmt: number): number
+				local raise = liftAmt * lift + math.abs(math.sin(rollAmt)) * FOOT_TIP
+				return down - room * (1 - math.exp(-raise / room))
+			end
+			local lH, lK, lA = solveLeg(info.l1, info.l2, lF * stride + 0.1, swingDown(lLift, lRoll))
+			local rH, rK, rA = solveLeg(info.l1, info.l2, rF * stride + 0.1, swingDown(rLift, rRoll))
 
 			local function blend(m: any, target: CFrame)
 				if m then
@@ -427,6 +500,7 @@ function MovementController.Init()
 			if cur < 0.004 and target == 0 then cur = 0 end
 			crouchPoseAlpha[p] = cur
 			if cur == 0 and not wantCrouch then
+				gaitSpeed[char], gaitMoving[char], gaitDir[char] = nil, nil, nil
 				-- Remember the standing HipHeight so the crouch IK knows how far the body was lowered
 				local hum = char:FindFirstChildOfClass("Humanoid")
 				local lt = char:FindFirstChild("LowerTorso")

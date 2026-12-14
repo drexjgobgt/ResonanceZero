@@ -55,9 +55,10 @@ local function updateLiftOverlayScale()
 	local cam = workspace.CurrentCamera
 	local vp = if cam then cam.ViewportSize else Vector2.new(1280, 720)
 	if vp.X <= 1 or vp.Y <= 1 then return end
-	local isTouch = (UiTheme.GetPreferredInput() == "Touch")
-	local minScale = if isTouch then 0.64 else 0.60
-	liftOverlayScale.Scale = math.clamp(math.min(vp.X / 1280, vp.Y / 720), minScale, 1.12)
+	local pref = UiTheme.GetPreferredInput()
+	local minScale = if pref == "Touch" then 0.86 else 0.60
+	local maxScale = if pref == "Gamepad" then 1.35 else 1.12
+	liftOverlayScale.Scale = math.clamp(math.min(vp.X / 1280, vp.Y / 720), minScale, maxScale)
 end
 
 local function ensureLiftOverlayGui(): ScreenGui?
@@ -143,7 +144,7 @@ local function ensureLiftOverlayGui(): ScreenGui?
 	phaseLbl.FontFace = UiTheme.FontFaces.Mono
 	phaseLbl.Text = "DOORS SEALED"
 	phaseLbl.TextColor3 = UiTheme.Palette.Bone
-	phaseLbl.TextSize = 13
+	phaseLbl.TextSize = 14
 	phaseLbl.TextXAlignment = Enum.TextXAlignment.Left
 	phaseLbl.TextYAlignment = Enum.TextYAlignment.Center
 	phaseLbl.ZIndex = 13
@@ -159,7 +160,7 @@ local function ensureLiftOverlayGui(): ScreenGui?
 	liftOverlayFloorStroke = floorChip:FindFirstChildOfClass("UIStroke")
 	local flLbl = floorChip:FindFirstChild("Label")
 	if flLbl and flLbl:IsA("TextLabel") then
-		flLbl.TextSize = 13
+		flLbl.TextSize = 14
 		flLbl.TextColor3 = UiTheme.Palette.Bone
 		flLbl.ZIndex = 14
 		liftOverlayFloorLbl = flLbl
@@ -174,7 +175,7 @@ local function ensureLiftOverlayGui(): ScreenGui?
 	liftOverlaySignalStroke = signalChip:FindFirstChildOfClass("UIStroke")
 	local sigLbl = signalChip:FindFirstChild("Label")
 	if sigLbl and sigLbl:IsA("TextLabel") then
-		sigLbl.TextSize = 12
+		sigLbl.TextSize = 14
 		sigLbl.ZIndex = 14
 		liftOverlaySignalLbl = sigLbl
 	end

@@ -35,6 +35,7 @@ local _QueueInfoRemote = ensureRemote("QueueInfo", "RemoteEvent") :: RemoteEvent
 local _QueueJoinCodeRemote = ensureRemote("QueueJoinCode", "RemoteEvent") :: RemoteEvent
 local _QueueSetDifficultyRemote = ensureRemote("QueueSetDifficulty", "RemoteEvent") :: RemoteEvent
 local _QueueAcceptInviteRemote = ensureRemote("QueueAcceptInvite", "RemoteEvent") :: RemoteEvent
+local _QueueHostRemote = ensureRemote("QueueHost", "RemoteEvent") :: RemoteEvent
 
 -- Determine server role as early as possible so clients can skip Main Menu/Lobby UI on reserved match servers.
 -- Live reserved servers always have PrivateServerId ~= "" and PrivateServerOwnerId == 0.

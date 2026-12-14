@@ -231,13 +231,38 @@ local function refreshConditionalHudVisibility()
 	modalBlockingHud = computeModalBlocking()
 	local isGameplay = (currentHudMode == "Gameplay")
 	local isTouch = (currentInputMode == "Touch")
+	local isSpec = localPlayer:GetAttribute("Spectating") == true
+	local specTopBusy = isSpec and localPlayer:GetAttribute("RZ_SpectateTopBusy") == true
 	local now = os.clock()
 
 	if hudGui then
+		local showPersonal = (currentHudMode == "Descending" or currentHudMode == "Gameplay")
+			and (not isSpec)
+			and (not modalBlockingHud)
+		local hb = hotbarFrame or hudGui:FindFirstChild("Hotbar")
+		if hb and hb:IsA("GuiObject") then
+			hb.Visible = showPersonal
+		end
+		local bl = hudGui:FindFirstChild("BottomLeftHud")
+		if bl and bl:IsA("GuiObject") then
+			bl.Visible = showPersonal
+		end
+		if livesPanel then
+			local st = tostring(Shared:GetAttribute("MatchState") or "Lobby")
+			local inAct = (st == "Act1" or st == "Act2" or st == "Act3")
+			livesPanel.Visible = isGameplay and inAct and (not modalBlockingHud)
+		end
+
+		local objPanel = hudGui:FindFirstChild("ObjectivePanel") :: Frame?
+		if objPanel then
+			objPanel.Visible = isGameplay and (not specTopBusy) and (not modalBlockingHud)
+		end
+
 		local hintsPanel = hudGui:FindFirstChild("ControlHintsPanel") :: GuiObject?
 		if hintsPanel then
 			local withinFirstMatchIntro = firstMatchControlsStarted and (now < firstMatchControlsUntil)
 			local showControls = isGameplay
+				and (not isSpec)
 				and (not isTouch)
 				and (not modalBlockingHud)
 				and (withinFirstMatchIntro or controlsKeyHeld)
@@ -245,15 +270,16 @@ local function refreshConditionalHudVisibility()
 		end
 
 		if touchButtonsPanel then
-			touchButtonsPanel.Visible = isGameplay and isTouch and (not modalBlockingHud)
+			touchButtonsPanel.Visible = isGameplay and (not isSpec) and isTouch and (not modalBlockingHud)
 		end
 
 		if objectiveHintLabel then
-			objectiveHintLabel.Visible = isGameplay and objectiveHintActive and (not modalBlockingHud)
+			objectiveHintLabel.Visible = isGameplay and (not isSpec) and objectiveHintActive and (not modalBlockingHud)
 		end
 
 		if controlsKeyHintCap then
 			local showKeyHint = isGameplay
+				and (not isSpec)
 				and (not isTouch)
 				and (not modalBlockingHud)
 				and (not controlsKeyHintDismissed)
@@ -351,12 +377,30 @@ local function updateSubtitlePosition()
 	local isHidden = localPlayer:GetAttribute("Hidden") == true
 	local isSpec = localPlayer:GetAttribute("Spectating") == true
 	local isTouch = (currentInputMode == "Touch")
-	-- Always cleanly above bottom-center hotbar (or higher above Exit Locker / SpectateBar)
-	if isHidden or isSpec then
-		subtitleCard.Position = UDim2.new(0.5, 0, 1, -162)
+	local isCutscene = (currentHudMode == "Cutscene")
+	local sizeCon = subtitleCard:FindFirstChild("SubtitleSizeConstraint") :: UISizeConstraint?
+
+	-- On phone gameplay, BottomLeftHud (noise meter) sits at x=18..254, y=1,-122 above the thumbstick;
+	-- narrow & shift SubtitleCard slightly right so it clears both BottomLeftHud and right-side touch controls.
+	if isTouch and currentHudMode == "Gameplay" and not isSpec and not isHidden then
+		subtitleCard.Size = UDim2.new(0.38, 0, 0, 0)
+		if sizeCon then sizeCon.MinSize = Vector2.new(248, 44) end
+		subtitleCard.Position = UDim2.new(0.5, 28, 1, -92)
+	elseif isCutscene then
+		subtitleCard.Size = UDim2.new(0.44, 0, 0, 0)
+		if sizeCon then sizeCon.MinSize = Vector2.new(280, 44) end
+		subtitleCard.Position = UDim2.new(0.5, 0, 1, if isTouch then -68 else -76)
+	elseif isHidden or isSpec then
+		subtitleCard.Size = UDim2.new(0.44, 0, 0, 0)
+		if sizeCon then sizeCon.MinSize = Vector2.new(260, 44) end
+		subtitleCard.Position = UDim2.new(0.5, 0, 1, if isTouch then -154 else -162)
 	elseif isTouch then
-		subtitleCard.Position = UDim2.new(0.5, 0, 1, -112)
+		subtitleCard.Size = UDim2.new(0.44, 0, 0, 0)
+		if sizeCon then sizeCon.MinSize = Vector2.new(260, 44) end
+		subtitleCard.Position = UDim2.new(0.5, 0, 1, -96)
 	else
+		subtitleCard.Size = UDim2.new(0.44, 0, 0, 0)
+		if sizeCon then sizeCon.MinSize = Vector2.new(280, 44) end
 		subtitleCard.Position = UDim2.new(0.5, 0, 1, -96)
 	end
 end
@@ -759,7 +803,18 @@ local function updateHideAndSpectatorUI()
 
 	local exitBtn = hudGui:FindFirstChild("Btn_ExitHide") :: TextButton?
 	if exitBtn then
-		exitBtn.Visible = isHidden
+		exitBtn.Visible = isHidden and not isSpec
+	end
+
+	-- Personal alive-only HUD elements hide while downed/spectating so they never overlap DownPanel or SpectateBar
+	local showPersonal = (currentHudMode == "Descending" or currentHudMode == "Gameplay") and not isSpec
+	local hb = hotbarFrame or hudGui:FindFirstChild("Hotbar")
+	if hb and hb:IsA("GuiObject") then
+		hb.Visible = showPersonal
+	end
+	local bl = hudGui:FindFirstChild("BottomLeftHud")
+	if bl and bl:IsA("GuiObject") then
+		bl.Visible = showPersonal
 	end
 
 	local oldBanner = hudGui:FindFirstChild("SpectatorBanner") :: TextLabel?
@@ -776,6 +831,7 @@ local function updateHideAndSpectatorUI()
 	if not isSpec then
 		restoreLocalCameraSubject()
 	end
+	refreshConditionalHudVisibility()
 	updateSubtitlePosition()
 end
 
@@ -1823,6 +1879,10 @@ local function updateAct3SequenceStrip(orderKnown: { string }?)
 		chip.Name = "Seq_" .. tostring(i)
 		chip.LayoutOrder = i
 		chip.ZIndex = 6
+		local cpad = chip:FindFirstChildOfClass("UIPadding")
+		if cpad then
+			cpad.PaddingLeft, cpad.PaddingRight = UDim.new(0, 6), UDim.new(0, 6)
+		end
 		local lbl = chip:FindFirstChild("Label") :: TextLabel?
 		if lbl then lbl.ZIndex = 7 end
 	end
@@ -1855,6 +1915,10 @@ function HudController.SetRoutingCode(stationId: string, pattern: { string })
 		chip.Name = "Chip_" .. tostring(i)
 		chip.LayoutOrder = i
 		chip.ZIndex = 6
+		local cpad = chip:FindFirstChildOfClass("UIPadding")
+		if cpad then
+			cpad.PaddingLeft, cpad.PaddingRight = UDim.new(0, 6), UDim.new(0, 6)
+		end
 		local toneCol = Config.RouteToneColors[tone]
 		if toneCol then
 			chip.BackgroundColor3 = P.Panel
@@ -2240,9 +2304,10 @@ local function applyInputModeLayout(mode: UiTheme.InputMode)
 	rebuildControlHintsForInput(mode)
 	updateSubtitlePosition()
 
-	-- Update hotbar slot sizes (>= 44px touch targets at 0.56 phone scale: 80 * 0.56 = 44.8px)
+	-- Hotbar slots: phones render this gui at >= 0.86 (UiScaleController touch floor), so 64 units
+	-- is ~55 px, above the 44 px tap target, and keeps slot 4 clear of the touch SPRINT button.
 	if hotbarFrame then
-		local slotPx = if isTouch then 80 else 64
+		local slotPx = 64
 		for _, ch in ipairs(hotbarFrame:GetChildren()) do
 			if ch:IsA("TextButton") then
 				ch.Size = UDim2.fromOffset(slotPx, slotPx)
@@ -2260,6 +2325,25 @@ local function applyInputModeLayout(mode: UiTheme.InputMode)
 	end
 	if slotKeyBadgeLbl then
 		slotKeyBadgeLbl.Text = "4"
+	end
+
+	-- The dynamic thumbstick rests in the bottom-left corner on phones, on top of the noise meter.
+	-- Touch lifts the meter above that zone and narrows it so it clears hotbar slot 1.
+	if hudGui then
+		local bl = hudGui:FindFirstChild("BottomLeftHud") :: Frame?
+		if bl then
+			bl.Position = if isTouch then UDim2.new(0, 18, 1, -122) else UDim2.new(0, 18, 1, -16)
+			bl.Size = UDim2.fromOffset(if isTouch then 236 else 264, 0)
+		end
+	end
+
+	-- End card: on touch UiScaleController caps it below the top bar (RZ_FitSafeArea), which leaves the
+	-- stats box too short for its 4 lines. Trimming the paper margin gives that height back.
+	local endCard = if endGui then endGui:FindFirstChild("EndCard") else nil
+	local endPad = if endCard then endCard:FindFirstChildOfClass("UIPadding") else nil
+	if endPad then
+		local v = UDim.new(0, if isTouch then 14 else 26)
+		endPad.PaddingTop, endPad.PaddingBottom = v, v
 	end
 
 	-- Update Exit Locker button text
@@ -2512,21 +2596,28 @@ local function ensureObjectiveHintAndControlsUi()
 		local strip = Instance.new("Frame")
 		strip.Name = "RoutingCodeStrip"
 		strip.LayoutOrder = 5
-		strip.Size = UDim2.new(1, 0, 0, 26)
+		strip.Size = UDim2.new(1, 0, 0, 0)
+		strip.AutomaticSize = Enum.AutomaticSize.Y
 		strip.BackgroundTransparency = 1
 		strip.Visible = false
 		strip.ZIndex = 6
 		strip.Parent = objContent
 		routingCodePanel = strip
 
+		local stripLayout = Instance.new("UIListLayout")
+		stripLayout.FillDirection = Enum.FillDirection.Vertical
+		stripLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
+		stripLayout.Padding = UDim.new(0, 4)
+		stripLayout.SortOrder = Enum.SortOrder.LayoutOrder
+		stripLayout.Parent = strip
+
 		local stripHdr = Instance.new("TextLabel")
 		stripHdr.Name = "CodeHeader"
-		stripHdr.AnchorPoint = Vector2.new(0, 0.5)
-		stripHdr.Position = UDim2.new(0, 0, 0.5, 0)
-		stripHdr.Size = UDim2.new(0, 122, 1, 0)
+		stripHdr.LayoutOrder = 1
+		stripHdr.Size = UDim2.new(1, 0, 0, 14)
 		stripHdr.BackgroundTransparency = 1
 		stripHdr.Text = "ROUTING CODE"
-		UiTheme.ApplyMono(stripHdr, 11, P.Muted)
+		UiTheme.ApplyMono(stripHdr, 12, P.Muted)
 		stripHdr.TextXAlignment = Enum.TextXAlignment.Left
 		stripHdr.TextYAlignment = Enum.TextYAlignment.Center
 		stripHdr.TextTruncate = Enum.TextTruncate.AtEnd
@@ -2536,9 +2627,9 @@ local function ensureObjectiveHintAndControlsUi()
 
 		local chipsRow = Instance.new("Frame")
 		chipsRow.Name = "ChipsRow"
-		chipsRow.AnchorPoint = Vector2.new(1, 0.5)
-		chipsRow.Position = UDim2.new(1, 0, 0.5, 0)
-		chipsRow.Size = UDim2.new(1, -126, 1, 0)
+		chipsRow.LayoutOrder = 2
+		chipsRow.Size = UDim2.new(1, 0, 0, 0)
+		chipsRow.AutomaticSize = Enum.AutomaticSize.Y
 		chipsRow.BackgroundTransparency = 1
 		chipsRow.ZIndex = 6
 		chipsRow.Parent = strip
@@ -2546,9 +2637,10 @@ local function ensureObjectiveHintAndControlsUi()
 
 		local chipsLayout = Instance.new("UIListLayout")
 		chipsLayout.FillDirection = Enum.FillDirection.Horizontal
-		chipsLayout.HorizontalAlignment = Enum.HorizontalAlignment.Right
+		chipsLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
 		chipsLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-		chipsLayout.Padding = UDim.new(0, 6)
+		chipsLayout.Wraps = true
+		chipsLayout.Padding = UDim.new(0, 4)
 		chipsLayout.SortOrder = Enum.SortOrder.LayoutOrder
 		chipsLayout.Parent = chipsRow
 	end
@@ -3322,6 +3414,8 @@ function HudController.Init()
 		local retBtn = if card then card:FindFirstChild("Btn_ReturnLobby") :: TextButton? else nil
 		if card then
 			UiTheme.ApplyPaper(card, { stamp = "SURVIVED", cornerRadius = 2, styleDescendants = false })
+			-- 430 units is taller than a landscape phone; UiScaleController fits it below the top bar on touch
+			card:SetAttribute("RZ_FitSafeArea", true)
 		end
 		if retBtn then
 			UiTheme.ApplyButton(retBtn, nil, { variant = "primary", fontFace = UiTheme.FontFaces.Button })
@@ -3358,6 +3452,7 @@ function HudController.Init()
 
 	localPlayer:GetAttributeChangedSignal("Hidden"):Connect(updateHideAndSpectatorUI)
 	localPlayer:GetAttributeChangedSignal("Spectating"):Connect(updateHideAndSpectatorUI)
+	localPlayer:GetAttributeChangedSignal("RZ_SpectateTopBusy"):Connect(refreshConditionalHudVisibility)
 	localPlayer:GetAttributeChangedSignal("InMenu"):Connect(refreshConditionalHudVisibility)
 
 	local function refreshPhantomBadges()

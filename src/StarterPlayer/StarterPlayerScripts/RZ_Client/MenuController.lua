@@ -28,6 +28,9 @@ local MenuController = {}
 
 local localPlayer = Players.LocalPlayer
 local menuGui: ScreenGui? = nil
+local applyMenuLayout: () -> ()
+local bindMenuLayout: () -> ()
+local applyModalSizes: () -> ()
 local active = true
 local openModalName: string? = nil
 local activeSettingsTab = "CONTROLS"
@@ -615,6 +618,106 @@ function MenuController.SetActive(isActive: boolean)
 	end
 end
 
+-- === Phone layout ===
+-- The menu is designed on a 1280x720 canvas with the title stacked above the list. A phone in
+-- landscape has ~280 px under the Roblox top bar, which cannot hold both at a readable scale, so on
+-- touch the list starts just under the top bar and the title block moves to the right of the list.
+local menuDesign: { [string]: { pos: UDim2, size: UDim2, anchor: Vector2 } } = {}
+local MENU_LAYOUT_PARTS = { "TitleBlock", "MenuList", "MenuHint", "LeftBackdrop", "ModalRoot" }
+
+local function menuScale(): number
+	local g = menuGui
+	local s = if g then g:FindFirstChild("RZ_DeviceScale") else nil
+	return if s and s:IsA("UIScale") then math.max(s.Scale, 0.01) else 1
+end
+
+applyMenuLayout = function()
+	local g = menuGui
+	if not g then return end
+	for _, name in ipairs(MENU_LAYOUT_PARTS) do
+		local o = g:FindFirstChild(name)
+		if o and o:IsA("GuiObject") and not menuDesign[name] then
+			menuDesign[name] = { pos = o.Position, size = o.Size, anchor = o.AnchorPoint }
+		end
+	end
+	local touch = UiTheme.GetPreferredInput() == "Touch"
+	for name, d in pairs(menuDesign) do
+		local o = g:FindFirstChild(name)
+		if o and o:IsA("GuiObject") then
+			o.Position, o.Size, o.AnchorPoint = d.pos, d.size, d.anchor
+		end
+	end
+	local listLayout = g:FindFirstChild("MenuList") and (g :: any).MenuList:FindFirstChildOfClass("UIListLayout")
+	if listLayout then
+		-- 8 between rows on desktop; 4 on touch so six 44-unit rows fit under a phone's top bar
+		listLayout.Padding = UDim.new(0, if touch then 4 else 8)
+	end
+	applyModalSizes()
+	if not touch then return end
+
+	-- Design units below the top bar (the menu gui ignores the inset, so it starts at the screen top)
+	local top = math.ceil(GuiService.TopbarInset.Max.Y / menuScale()) + 4
+	local list = g:FindFirstChild("MenuList")
+	local title = g:FindFirstChild("TitleBlock")
+	local hint = g:FindFirstChild("MenuHint")
+	local backdrop = g:FindFirstChild("LeftBackdrop")
+	local listX = 44
+	local listW = 276
+	if list and list:IsA("GuiObject") then
+		listX = list.Position.X.Offset
+		listW = list.Size.X.Offset
+		list.Position = UDim2.fromOffset(listX, top)
+		list.Size = UDim2.fromOffset(listW, list.Size.Y.Offset - 20)
+	end
+	local rightX = listX + listW + 32
+	if title and title:IsA("GuiObject") then
+		title.Position = UDim2.fromOffset(rightX, top)
+	end
+	if hint and hint:IsA("GuiObject") then
+		hint.AnchorPoint = Vector2.new(0, 0)
+		hint.Position = UDim2.fromOffset(rightX, top + 104)
+	end
+	if backdrop and backdrop:IsA("GuiObject") then
+		-- the title now sits right of the list: widen the dark backdrop so it stays on a calm surface
+		backdrop.Size = UDim2.new(0, rightX + 320, 1, 0)
+	end
+	local modalRoot = g:FindFirstChild("ModalRoot")
+	if modalRoot and modalRoot:IsA("GuiObject") then
+		-- modals are sized as a share of ModalRoot: keep that area under the top bar so headers and
+		-- close buttons are never behind the Roblox menu buttons
+		modalRoot.Position = UDim2.fromOffset(0, top)
+		modalRoot.Size = UDim2.new(1, 0, 1, -top)
+	end
+end
+
+-- Modals take 86% of the screen on desktop; a phone has no room to spare, so they grow to 96%.
+applyModalSizes = function()
+	local g = menuGui
+	local root = if g then g:FindFirstChild("ModalRoot") else nil
+	if not root then return end
+	local share = if UiTheme.GetPreferredInput() == "Touch" then 0.96 else 0.86
+	for _, m in ipairs(root:GetChildren()) do
+		if m:IsA("Frame") and string.sub(m.Name, -5) == "Modal" then
+			m.Size = UDim2.fromScale(share, share)
+		end
+	end
+end
+
+bindMenuLayout = function()
+	local g = menuGui
+	if not g then return end
+	applyMenuLayout()
+	GuiService:GetPropertyChangedSignal("TopbarInset"):Connect(applyMenuLayout)
+	local function watchScale(s: Instance)
+		if s:IsA("UIScale") and s.Name == "RZ_DeviceScale" then
+			s:GetPropertyChangedSignal("Scale"):Connect(applyMenuLayout)
+			applyMenuLayout()
+		end
+	end
+	for _, c in ipairs(g:GetChildren()) do watchScale(c) end
+	g.ChildAdded:Connect(watchScale)
+end
+
 function MenuController.Init()
 	local playerGui = localPlayer:WaitForChild("PlayerGui")
 	menuGui = playerGui:WaitForChild("MainMenuGui", 10) :: ScreenGui?
@@ -910,7 +1013,9 @@ function MenuController.Init()
 
 	UiTheme.OnPreferredInputChanged(function(mode)
 		syncGamepadSelection(mode)
+		applyMenuLayout()
 	end, false)
+	bindMenuLayout()
 
 	UserInputService.InputBegan:Connect(function(input, gp)
 		if gp then return end

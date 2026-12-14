@@ -20,14 +20,18 @@ Config.QueueDeniedDuration = 6.0
 Config.QueuePartyInviteDuration = 10.0
 Config.QueuePartyInviteRange = 40.0
 Config.QueuePollInterval = 0.2
+-- All six lifts are identical. A host walks up to the barrier, picks squad size (1-6),
+-- mode (Standard/Hardcore) and friends-only, opens the lift, invites people and starts manually.
 Config.QueueRooms = {
-	[1] = { Mode = "Solo",    Difficulty = "Standard", MaxPlayers = 1 },
-	[2] = { Mode = "Public",  Difficulty = "Standard", MaxPlayers = 6 },
-	[3] = { Mode = "Public",  Difficulty = "Standard", MaxPlayers = 6 },
-	[4] = { Mode = "Public",  Difficulty = "Hardcore", MaxPlayers = 6 },
-	[5] = { Mode = "Public",  Difficulty = "Hardcore", MaxPlayers = 6 },
-	[6] = { Mode = "Private", Difficulty = "Standard", MaxPlayers = 6 },
+	[1] = { Mode = "Public", Difficulty = "Standard", MaxPlayers = 6 },
+	[2] = { Mode = "Public", Difficulty = "Standard", MaxPlayers = 6 },
+	[3] = { Mode = "Public", Difficulty = "Standard", MaxPlayers = 6 },
+	[4] = { Mode = "Public", Difficulty = "Standard", MaxPlayers = 6 },
+	[5] = { Mode = "Public", Difficulty = "Standard", MaxPlayers = 6 },
+	[6] = { Mode = "Public", Difficulty = "Standard", MaxPlayers = 6 },
 }
+Config.LiftHostRange = 14 -- studs from the lift barrier where the host/join console appears (server allows +4)
+Config.QueueHostInviteDuration = 30.0
 Config.MatchSquadWaitTimeout = 25
 Config.DescentDuration = 29.0
 Config.EndScreenReturnDelay = 20
@@ -311,6 +315,7 @@ Config.RemoteRateLimits = {
 	QueueJoinCode = 0.5,
 	QueueSetDifficulty = 0.4,
 	QueueAcceptInvite = 0.5,
+	QueueHost = 0.25,
 	Interact = 0.35,
 	FlashlightToggle = 0.2,
 	HideRequest = 0.4,

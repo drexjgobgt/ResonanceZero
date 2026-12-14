@@ -482,27 +482,22 @@ function NoiseService.Init()
 		player:SetAttribute("Crouching", isCrouching)
 		player:SetAttribute("Sprinting", isSprinting)
 
+		-- HipHeight is NOT written here: the owning client eases it (MovementController). A server write
+		-- replicated back to the owner and snapped the body down/up 0.85 studs mid-ease, which was the
+		-- "glitch" when crouch-walking. The client owns the character's physics, so its value is the one seen.
 		local char = player.Character
 		local hum = if char then char:FindFirstChildOfClass("Humanoid") else nil
 		if hum and hum.Health > 0 then
 			local rec = playerNoise[player]
-			if rec then
-				if rec.baseHipHeight == nil or (not isCrouching and math.abs(hum.HipHeight - (rec.baseHipHeight or hum.HipHeight)) > 1.5) then
-					if not isCrouching then
-						rec.baseHipHeight = hum.HipHeight
-					end
-				end
+			if rec and rec.baseHipHeight == nil and not isCrouching then
+				rec.baseHipHeight = hum.HipHeight
 			end
-			local baseHH = (rec and rec.baseHipHeight) or hum.HipHeight
 			if isCrouching then
 				hum.WalkSpeed = Config.CrouchSpeed
-				hum.HipHeight = math.max(0.5, baseHH - 0.85)
 			elseif isSprinting then
 				hum.WalkSpeed = Config.SprintSpeed
-				hum.HipHeight = baseHH
 			else
 				hum.WalkSpeed = Config.WalkSpeed
-				hum.HipHeight = baseHH
 			end
 		end
 	end)

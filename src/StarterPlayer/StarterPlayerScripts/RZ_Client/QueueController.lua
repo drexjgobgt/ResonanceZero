@@ -175,6 +175,7 @@ local privateDetailsExpanded = true
 -- Collapsible LobbyGui state (fewer simultaneous panels; secondary info appears on demand)
 local lobbyTipsExpanded = false
 local liftsUserCollapsed = false
+local liftsCollapseDefaulted = false -- phones start with the lifts list folded (it covers the thumbstick)
 local liftsScanCompleted = false
 local lobbyGearHintRef: TextLabel? = nil
 local lobbyTipsToggleBtn: TextButton? = nil
@@ -309,7 +310,7 @@ local function formatStatusAndColors(state: string, countdown: number): (string,
 	elseif state == "Teleporting" then
 		return "DESCENDING...", UiTheme.Palette.DangerText, UiTheme.Palette.Danger
 	else
-		return "QUEUE EMPTY", UiTheme.Palette.Muted, UiTheme.Palette.Stroke
+		return "AWAITING HOST", UiTheme.Palette.Muted, UiTheme.Palette.Stroke
 	end
 end
 
@@ -325,7 +326,7 @@ local function formatCompactStatus(state: string, countdown: number): (string, C
 	elseif state == "Teleporting" then
 		return "DESCENDING", UiTheme.Palette.DangerText
 	else
-		return "EMPTY", UiTheme.Palette.Muted
+		return "FREE", UiTheme.Palette.Muted
 	end
 end
 
@@ -335,7 +336,7 @@ local function formatHudCountdown(state: string, countdown: number, count: numbe
 			local col = if countdown <= 5 then UiTheme.Palette.DangerText else UiTheme.Palette.Signal
 			return string.format("00:%02d", countdown), col
 		end
-		return "BOARDING", UiTheme.Palette.Signal
+		return "HOST STARTS", UiTheme.Palette.Signal
 	elseif state == "Launching" then
 		local txt = if countdown > 0 then string.format("00:%02d", countdown) else "SEALING"
 		return txt, UiTheme.Palette.DangerText
@@ -352,9 +353,9 @@ local function getModeTagVisuals(mode: string, difficulty: string): (string, Col
 		return "SOLO", UiTheme.Palette.Bg, UiTheme.Palette.Signal, UiTheme.Palette.Signal, false
 	elseif mode == "Private" then
 		if difficulty == "Hardcore" then
-			return "PRIVATE · HC", UiTheme.Palette.Bg, UiTheme.Palette.Danger, UiTheme.Palette.DangerText, true
+			return "FRIENDS · HC", UiTheme.Palette.Bg, UiTheme.Palette.Danger, UiTheme.Palette.DangerText, true
 		end
-		return "PRIVATE", UiTheme.Palette.Bg, UiTheme.Palette.Bone, UiTheme.Palette.Bone, true
+		return "FRIENDS", UiTheme.Palette.Bg, UiTheme.Palette.Bone, UiTheme.Palette.Bone, true
 	elseif difficulty == "Hardcore" then
 		return "HARDCORE", UiTheme.Palette.Bg, UiTheme.Palette.Danger, UiTheme.Palette.DangerText, false
 	else
@@ -1784,17 +1785,71 @@ end
 
 local function getPartyPromptText(roomIdx: number): string
 	local name = getDisplayNameForRoom(roomIdx)
-	local mode = UiTheme.GetPreferredInput()
-	if mode == "Touch" then
-		return string.format("PARTY IN %s (TAP TO JOIN)", name)
-	else
-		return string.format("PARTY IN %s", name)
+	local from = localPlayer:GetAttribute("RZ_InviteFrom")
+	local lead = if typeof(from) == "string" and from ~= ""
+		then string.format("%s INVITED YOU TO %s", string.upper(from), name)
+		else string.format("PARTY IN %s", name)
+	if UiTheme.GetPreferredInput() == "Touch" then
+		return lead .. " (TAP TO JOIN)"
 	end
+	return lead
 end
 
 -- === Bottom Hint Line Sync (collapsed on demand; zero em dashes) ===
+-- On phones the centred LobbyActions strip (56% wide) runs into the touch SPRINT/CROUCH buttons,
+-- which HudController places from 214 px off the right edge. Touch keeps the strip between the
+-- thumbstick (left quarter) and those buttons; other inputs get the designed layout back.
+type LobbyActionsDesign = { pos: UDim2, size: UDim2, anchor: Vector2 }
+local lobbyActionsDesign: LobbyActionsDesign? = nil
+local lobbyActionsScaleBound = false
+local TOUCH_ACTION_BUTTONS_W = 214 + 12
+
+local function layoutLobbyActions()
+	local pg = localPlayer:FindFirstChild("PlayerGui")
+	local lg = if pg then pg:FindFirstChild("LobbyGui") else nil
+	local actions = if lg then lg:FindFirstChild("LobbyActions") else nil
+	if not (lg and actions and actions:IsA("Frame")) then return end
+	local design = lobbyActionsDesign
+	if not design then
+		design = { pos = actions.Position, size = actions.Size, anchor = actions.AnchorPoint }
+		lobbyActionsDesign = design
+	end
+	local d = design :: LobbyActionsDesign
+	local scaleObj = lg:FindFirstChild("RZ_DeviceScale")
+	if scaleObj and scaleObj:IsA("UIScale") and not lobbyActionsScaleBound then
+		lobbyActionsScaleBound = true
+		scaleObj:GetPropertyChangedSignal("Scale"):Connect(layoutLobbyActions)
+	end
+	if UiTheme.GetPreferredInput() ~= "Touch" then
+		actions.Position, actions.Size, actions.AnchorPoint = d.pos, d.size, d.anchor
+		return
+	end
+	local s = if scaleObj and scaleObj:IsA("UIScale") then math.max(scaleObj.Scale, 0.01) else 1
+	actions.AnchorPoint = Vector2.new(0, d.anchor.Y)
+	actions.Position = UDim2.new(0.25, 0, d.pos.Y.Scale, d.pos.Y.Offset)
+	actions.Size = UDim2.new(0.75, -TOUCH_ACTION_BUTTONS_W / s, d.size.Y.Scale, d.size.Y.Offset)
+end
+
+-- On phones the centred queue HUD lands on the lobby top bar. While queued the lifts list has
+-- nothing to offer, so on touch the HUD takes its top-left slot and the list steps aside.
+local function layoutQueueHud()
+	local panel = hudPanel
+	if not panel then return end
+	local touch = UiTheme.GetPreferredInput() == "Touch"
+	panel.AnchorPoint = if touch then Vector2.new(0, 0) else Vector2.new(0.5, 0)
+	panel.Position = if touch then UDim2.new(0, 16, 0, 12) else UDim2.new(0.5, 0, 0, 12)
+	local pg = localPlayer:FindFirstChild("PlayerGui")
+	local lg = if pg then pg:FindFirstChild("LobbyGui") else nil
+	local lifts = if lg then lg:FindFirstChild("DescentLiftsPanel") else nil
+	if lifts and lifts:IsA("GuiObject") then
+		lifts.Visible = not (touch and panel.Visible)
+	end
+end
+
 local function refreshLobbyBottomHint()
 	local mode = UiTheme.GetPreferredInput()
+	layoutLobbyActions()
+	layoutQueueHud()
 	local roomIdx = math.floor(tonumber(localPlayer:GetAttribute("RZ_QueueRoom")) or 0)
 	local deniedIdx = math.floor(tonumber(localPlayer:GetAttribute("RZ_QueueDenied")) or 0)
 	local inviteIdx = math.floor(tonumber(localPlayer:GetAttribute("RZ_PartyInvite")) or 0)
@@ -1802,6 +1857,7 @@ local function refreshLobbyBottomHint()
 	if lobbyGearHintRef then
 		-- Hide tips whenever the player is queued, entering a code, or has a party prompt, or when collapsed
 		local hideForFocus = (roomIdx > 0) or (deniedIdx > 0) or codeEntryVisible or (inviteIdx > 0)
+			or localPlayer:GetAttribute("RZ_LiftConsoleOpen") == true
 		lobbyGearHintRef.Visible = (not hideForFocus) and lobbyTipsExpanded
 		if lobbyTipsToggleBtn then
 			lobbyTipsToggleBtn.Visible = not hideForFocus
@@ -1844,34 +1900,34 @@ local function refreshLobbyBottomHint()
 		local invName = getDisplayNameForRoom(inviteIdx)
 		if mode == "Touch" then
 			HudController.UpdateLobbyBottomHint(
-				string.format("Your party is in %s. Tap JOIN, or walk into a lift to queue.", invName),
+				string.format("Invite to %s. Tap JOIN to board.", invName),
 				UiTheme.Palette.Signal
 			)
 		elseif mode == "Gamepad" then
 			HudController.UpdateLobbyBottomHint(
-				string.format("Your party is in %s. [D-UP] Join, or walk into a lift to queue.", invName),
+				string.format("Invite to %s. [D-UP] Join to board.", invName),
 				UiTheme.Palette.Signal
 			)
 		else
 			HudController.UpdateLobbyBottomHint(
-				string.format("Your party is in %s. [%s] Join, or walk into a lift to queue.", invName, getKeyString(JOIN_INVITE_KEY, "J")),
+				string.format("Invite to %s. [%s] Join to board.", invName, getKeyString(JOIN_INVITE_KEY, "J")),
 				UiTheme.Palette.Signal
 			)
 		end
 	else
 		if mode == "Touch" then
 			HudController.UpdateLobbyBottomHint(
-				"Walk into a lift to queue. Use on-screen controls for Flashlight, Sprint, and Crouch.",
+				"Walk up to a lift to host or board. Use on-screen controls for Flashlight, Sprint, and Crouch.",
 				UiTheme.Palette.Muted
 			)
 		elseif mode == "Gamepad" then
 			HudController.UpdateLobbyBottomHint(
-				"Walk into a lift to queue. [Y] Flashlight, [L3] Sprint, [B] Crouch.",
+				"Walk up to a lift to host or board. [Y] Flashlight, [L3] Sprint, [B] Crouch.",
 				UiTheme.Palette.Muted
 			)
 		else
 			HudController.UpdateLobbyBottomHint(
-				"Walk into a lift to queue. [F] Flashlight, [SHIFT] Sprint, [C] Crouch, [E] Lockers.",
+				"Walk up to a lift to host or board. [F] Flashlight, [SHIFT] Sprint, [C] Crouch, [E] Lockers.",
 				UiTheme.Palette.Muted
 			)
 		end
@@ -2893,7 +2949,7 @@ refreshAllQueueUi = function()
 			if mode == "Solo" then
 				suffix = " // SOLO"
 			elseif mode == "Private" then
-				suffix = if difficulty == "Hardcore" then " // PRIVATE HC" else " // PRIVATE"
+				suffix = if difficulty == "Hardcore" then " // FRIENDS HC" else " // FRIENDS"
 			elseif difficulty == "Hardcore" then
 				suffix = " // HARDCORE"
 			end
@@ -2934,7 +2990,8 @@ refreshAllQueueUi = function()
 			or (pInfo ~= nil and pInfo.isHost == true)
 		local codeText = if pInfo and pInfo.code ~= "" then pInfo.code else ""
 		local effectiveDiff = if entry then difficulty elseif pInfo then pInfo.difficulty else "Standard"
-		local hasPrivateControls = isPrivate and (codeText ~= "" or isHost) and (state ~= "Teleporting")
+		-- Retired: access codes and the HUD difficulty toggle moved to the lift host console (LiftHostController)
+		local hasPrivateControls = false and isPrivate and (codeText ~= "" or isHost) and (state ~= "Teleporting")
 
 		if hudPrivateToggleBtn then
 			hudPrivateToggleBtn.Visible = hasPrivateControls
@@ -3032,6 +3089,8 @@ end
 -- === Server -> Client QueueInfo Handler (Item 9) ===
 local function handleQueueInfo(payload: any)
 	if typeof(payload) ~= "table" then return end
+	-- Host console traffic ({ kind = "HostResult" | "RoomInfo" }) belongs to LiftHostController
+	if payload.kind ~= nil then return end
 
 	local rIdx = math.floor(tonumber(payload.roomIndex) or 0)
 
@@ -3441,6 +3500,10 @@ local function wireLobbyGuiRuntimePolish(playerGui: PlayerGui)
 				UiTheme.ApplyBody(emptyLbl, 13, UiTheme.Palette.Muted)
 				lobbyEmptyLiftsLbl = emptyLbl
 			end
+			if not liftsCollapseDefaulted then
+				liftsCollapseDefaulted = true
+				liftsUserCollapsed = UiTheme.GetPreferredInput() == "Touch"
+			end
 			syncLobbyLiftsVisualState()
 		end
 
@@ -3574,6 +3637,9 @@ function QueueController.Init()
 
 	-- Bind lifts, optional StatusBoard, and Dressing asynchronously so Init never blocks
 	watchQueueHall(playerGui)
+
+	-- The lift console (touch) covers the bottom strip; the tips toggle steps aside meanwhile
+	localPlayer:GetAttributeChangedSignal("RZ_LiftConsoleOpen"):Connect(refreshLobbyBottomHint)
 
 	-- Adaptive input hints via PreferredInput (never TouchEnabled)
 	UiTheme.OnPreferredInputChanged(function()

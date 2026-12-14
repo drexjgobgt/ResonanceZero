@@ -394,7 +394,21 @@ function UiTheme.Pop(obj: GuiObject, scalePeak: number?, duration: number?)
 end
 
 -- Input mode detection per Roblox PreferredInput best practices
+-- Studio-only test hook: the MCP/automation mouse flips PreferredInput to KeyboardAndMouse, so a
+-- device-simulator pass sets LocalPlayer attribute RZ_ForceInput = "Touch" | "Gamepad" | "KeyboardAndMouse".
+local function forcedInput(): InputMode?
+	if not RunService:IsStudio() or not RunService:IsClient() then return nil end
+	local lp = Players.LocalPlayer
+	local v = if lp then lp:GetAttribute("RZ_ForceInput") else nil
+	if v == "Touch" or v == "Gamepad" or v == "KeyboardAndMouse" then
+		return v
+	end
+	return nil
+end
+
 function UiTheme.GetPreferredInput(): InputMode
+	local forced = forcedInput()
+	if forced then return forced end
 	local ok, pref = pcall(function()
 		return UserInputService.PreferredInput
 	end)
@@ -419,6 +433,12 @@ function UiTheme.OnPreferredInputChanged(fn: (mode: InputMode) -> (), fireImmedi
 			fn(UiTheme.GetPreferredInput())
 		end)
 	end)
+	local lp = Players.LocalPlayer
+	if RunService:IsStudio() and RunService:IsClient() and lp then
+		lp:GetAttributeChangedSignal("RZ_ForceInput"):Connect(function()
+			fn(UiTheme.GetPreferredInput())
+		end)
+	end
 	if ok then
 		return conn
 	end

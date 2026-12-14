@@ -5,6 +5,7 @@
 -- subtitles via RZ_SubtitleGui (HudController), AudioController keys (EchoSightAwaken,
 -- NarratorEchoCanSee, NarratorEchoFullSight), and Hold-Space (1.0s) skip for solo & multiplayer.
 
+local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -35,6 +36,7 @@ local skipPill: Frame? = nil
 local skipFill: Frame? = nil
 local skipLabel: TextLabel? = nil
 local skipInputHost: Frame? = nil
+local cutsceneTimecodeBadge: Frame? = nil
 local touchSkipHeld = false
 local cutsceneVignette: ImageLabel? = nil
 local startCutsceneRec: (() -> ())? = nil
@@ -60,14 +62,33 @@ local function cleanupTempProps()
 	tempPropsFolder = nil
 end
 
+local function syncCutsceneSafeMargins(mode: UiTheme.InputMode?)
+	local m = mode or UiTheme.GetPreferredInput()
+	local cam = workspace.CurrentCamera
+	local vp = if cam then cam.ViewportSize else Vector2.new(1280, 720)
+	local marginX = 24
+	local marginY = 20
+	if m == "Gamepad" then
+		marginX = math.max(32, math.ceil(vp.X * 0.05))
+		marginY = math.max(24, math.ceil(vp.Y * 0.05))
+	end
+	if skipPill then
+		skipPill.Position = UDim2.new(1, -marginX, 1, -marginY)
+	end
+	if cutsceneTimecodeBadge then
+		cutsceneTimecodeBadge.Position = UDim2.new(0, marginX, 1, -(marginY + 4))
+	end
+end
+
 local function refreshSkipInputMode(mode: UiTheme.InputMode)
+	syncCutsceneSafeMargins(mode)
 	if not (skipPill and skipInputHost and skipLabel) then return end
 	for _, c in ipairs(skipInputHost:GetChildren()) do
 		if c:IsA("GuiObject") then c:Destroy() end
 	end
 
 	if mode == "Touch" then
-		skipPill.Size = UDim2.fromOffset(216, 46)
+		skipPill.Size = UDim2.fromOffset(224, 46)
 		skipInputHost.Size = UDim2.fromOffset(30, 26)
 		local badge = Instance.new("Frame")
 		badge.Name = "TouchCap"
@@ -91,10 +112,10 @@ local function refreshSkipInputMode(mode: UiTheme.InputMode)
 		ic.BackgroundTransparency = 1
 		ic.Text = ">>"
 		ic.ZIndex = 11
-		UiTheme.ApplyMono(ic, 12, UiTheme.Palette.Signal)
+		UiTheme.ApplyMono(ic, 14, UiTheme.Palette.Signal)
 		ic.Parent = badge
 	elseif mode == "Gamepad" then
-		skipPill.Size = UDim2.fromOffset(224, 42)
+		skipPill.Size = UDim2.fromOffset(238, 44)
 		skipInputHost.Size = UDim2.fromOffset(32, 26)
 		local ok, imgId = pcall(function()
 			return UserInputService:GetImageForKeyCode(Enum.KeyCode.ButtonA)
@@ -119,7 +140,7 @@ local function refreshSkipInputMode(mode: UiTheme.InputMode)
 			if cl and cl:IsA("TextLabel") then cl.ZIndex = 11 end
 		end
 	else
-		skipPill.Size = UDim2.fromOffset(244, 42)
+		skipPill.Size = UDim2.fromOffset(256, 42)
 		skipInputHost.Size = UDim2.fromOffset(66, 26)
 		local cap = UiTheme.MakeKeycap(skipInputHost, UiTheme.GetKeyLabel(Enum.KeyCode.Space))
 		cap.AnchorPoint = Vector2.new(0, 0.5)
@@ -156,19 +177,26 @@ local function buildCutsceneGui()
 	sg.Name = "RZ_CutsceneGui"
 	sg.DisplayOrder = 40
 	sg.IgnoreGuiInset = true
-	sg.ScreenInsets = Enum.ScreenInsets.None
+	sg.ScreenInsets = Enum.ScreenInsets.DeviceSafeInsets
+	sg.ClipToDeviceSafeArea = false
 	sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	sg.ResetOnSpawn = false
 	sg.Enabled = false
 	sg.Parent = pg
 	cutsceneGui = sg
 
-	cutsceneVignette = UiTheme.AttachVignette(sg, "CutsceneVignette", 0.34, 1)
+	local v = UiTheme.AttachVignette(sg, "CutsceneVignette", 0.34, 1)
+	v.AnchorPoint = Vector2.new(0.5, 0.5)
+	v.Position = UDim2.fromScale(0.5, 0.5)
+	v.Size = UDim2.new(1, 320, 1, 120)
+	cutsceneVignette = v
 
 	-- Analog layer: faint scanlines on cutscene overlay only (never on panels)
 	local scan = Instance.new("ImageLabel")
 	scan.Name = "CutsceneScanlines"
-	scan.Size = UDim2.fromScale(1, 1)
+	scan.AnchorPoint = Vector2.new(0.5, 0.5)
+	scan.Position = UDim2.fromScale(0.5, 0.5)
+	scan.Size = UDim2.new(1, 320, 1, 120)
 	scan.BackgroundTransparency = 1
 	scan.BorderSizePixel = 0
 	scan.Image = UiTheme.Textures.Scanlines
@@ -183,8 +211,9 @@ local function buildCutsceneGui()
 
 	local tBar = Instance.new("Frame")
 	tBar.Name = "LetterboxTop"
-	tBar.Position = UDim2.fromScale(0, -0.14)
-	tBar.Size = UDim2.fromScale(1, 0.13)
+	tBar.AnchorPoint = Vector2.new(0.5, 0)
+	tBar.Position = UDim2.fromScale(0.5, -0.14)
+	tBar.Size = UDim2.new(1, 320, 0.13, 0)
 	tBar.BackgroundColor3 = UiTheme.Palette.Bg
 	tBar.BorderSizePixel = 0
 	tBar.Active = false
@@ -205,9 +234,9 @@ local function buildCutsceneGui()
 
 	local bBar = Instance.new("Frame")
 	bBar.Name = "LetterboxBottom"
-	bBar.AnchorPoint = Vector2.new(0, 1)
-	bBar.Position = UDim2.fromScale(0, 1.14)
-	bBar.Size = UDim2.fromScale(1, 0.13)
+	bBar.AnchorPoint = Vector2.new(0.5, 1)
+	bBar.Position = UDim2.fromScale(0.5, 1.14)
+	bBar.Size = UDim2.new(1, 320, 0.13, 0)
 	bBar.BackgroundColor3 = UiTheme.Palette.Bg
 	bBar.BorderSizePixel = 0
 	bBar.Active = false
@@ -231,6 +260,7 @@ local function buildCutsceneGui()
 	recBadge.AnchorPoint = Vector2.new(0, 1)
 	recBadge.Position = UDim2.new(0, 24, 1, -24)
 	recBadge.ZIndex = 9
+	cutsceneTimecodeBadge = recBadge
 	startCutsceneRec = startRec
 	stopCutsceneRec = stopRec
 
@@ -285,7 +315,7 @@ local function buildCutsceneGui()
 	lbl.Text = "HOLD TO SKIP"
 	lbl.TextXAlignment = Enum.TextXAlignment.Left
 	lbl.ZIndex = 10
-	UiTheme.ApplyMono(lbl, 12, UiTheme.Palette.Bone)
+	UiTheme.ApplyMono(lbl, 14, UiTheme.Palette.Bone)
 	lbl.Parent = contentRow
 	skipLabel = lbl
 
@@ -328,6 +358,12 @@ local function buildCutsceneGui()
 	end)
 
 	UiTheme.ApplySelectionStyle(sg)
+	sg:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+		syncCutsceneSafeMargins(nil)
+	end)
+	GuiService:GetPropertyChangedSignal("TopbarInset"):Connect(function()
+		syncCutsceneSafeMargins(nil)
+	end)
 	refreshSkipInputMode(UiTheme.GetPreferredInput())
 end
 
@@ -338,20 +374,20 @@ local function setLetterboxVisible(shown: boolean)
 		cutsceneGui.Enabled = true
 		if startCutsceneRec then startCutsceneRec() end
 		if topBar then
-			topBar.Position = UDim2.fromScale(0, -0.14)
-			TweenService:Create(topBar, ti, { Position = UDim2.fromScale(0, 0) }):Play()
+			topBar.Position = UDim2.fromScale(0.5, -0.14)
+			TweenService:Create(topBar, ti, { Position = UDim2.fromScale(0.5, 0) }):Play()
 		end
 		if bottomBar then
-			bottomBar.Position = UDim2.fromScale(0, 1.14)
-			TweenService:Create(bottomBar, ti, { Position = UDim2.fromScale(0, 1) }):Play()
+			bottomBar.Position = UDim2.fromScale(0.5, 1.14)
+			TweenService:Create(bottomBar, ti, { Position = UDim2.fromScale(0.5, 1) }):Play()
 		end
 	else
 		if stopCutsceneRec then stopCutsceneRec() end
 		if topBar then
-			TweenService:Create(topBar, ti, { Position = UDim2.fromScale(0, -0.14) }):Play()
+			TweenService:Create(topBar, ti, { Position = UDim2.fromScale(0.5, -0.14) }):Play()
 		end
 		if bottomBar then
-			local tw = TweenService:Create(bottomBar, ti, { Position = UDim2.fromScale(0, 1.14) })
+			local tw = TweenService:Create(bottomBar, ti, { Position = UDim2.fromScale(0.5, 1.14) })
 			tw:Play()
 			tw.Completed:Connect(function()
 				if not isPlaying and cutsceneGui then

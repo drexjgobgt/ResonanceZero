@@ -34,13 +34,30 @@ local gui: ScreenGui? = nil
 local dim: Frame? = nil
 local analogOverlay: Frame? = nil
 local downPanel: Frame? = nil
+local downPanelContent: Frame? = nil
+local downHeader: Frame? = nil
+local downKicker: TextLabel? = nil
+local downTitle: TextLabel? = nil
+local downSub: TextLabel? = nil
 local reviveCard: Frame? = nil
+local reviveCardConstraint: UISizeConstraint? = nil
+local reviveCardContent: Frame? = nil
+local reviveHeadLbl: TextLabel? = nil
+local reviveDescLbl: TextLabel? = nil
 local reviveBtn: TextButton? = nil
+local reviveTimerWrap: Frame? = nil
 local reviveTimer: TextLabel? = nil
 local reviveBarFill: Frame? = nil
 local reviveNote: TextLabel? = nil
+local downButtonRow: Frame? = nil
 local spectateBtn: TextButton? = nil
+local downExitBtn: TextButton? = nil
 local specBar: Frame? = nil
+local specTargetRow: Frame? = nil
+local specActionRow: Frame? = nil
+local specPrevBtn: TextButton? = nil
+local specNextBtn: TextButton? = nil
+local specActionExitBtn: TextButton? = nil
 local specKicker: TextLabel? = nil
 local specName: TextLabel? = nil
 local noTeammatesBanner: Frame? = nil
@@ -51,6 +68,7 @@ local startRecFn: (() -> ())? = nil
 local stopRecFn: (() -> ())? = nil
 local miniReviveBtn: TextButton? = nil
 local hauntBtn: TextButton? = nil
+local syncTopSafeOffsetFn: (() -> ())? = nil
 
 local currentTarget: Player? = nil
 local lastSentTargetId: number? = nil
@@ -381,9 +399,11 @@ local function buildGui()
 	pcon.MinSize = Vector2.new(340, 180)
 	pcon.MaxSize = Vector2.new(472, 500)
 	pcon.Parent = panel
+	panel:SetAttribute("RZ_FitSafeArea", true)
 	downPanel = panel
 
 	local panelContent = mkContentHost(panel, 6, 20, 18, 22, 22, 12)
+	downPanelContent = panelContent
 
 	-- Header block
 	local header = Instance.new("Frame")
@@ -392,15 +412,19 @@ local function buildGui()
 	header.Size = UDim2.new(1, 0, 0, 74)
 	header.LayoutOrder = 1
 	header.Parent = panelContent
+	downHeader = header
 
 	local kicker = mkLabel(header, "Kicker", "0.0 Hz // SIGNAL TERMINATED", UiTheme.FontFaces.Mono, 13, P.DangerText, 1, 16)
 	kicker.Position = UDim2.fromOffset(0, 0)
+	downKicker = kicker
 
 	local titleLbl = mkLabel(header, "Title", "SIGNAL LOST", UiTheme.FontFaces.Title, 32, P.Bone, 2, 36)
 	titleLbl.Position = UDim2.fromOffset(0, 18)
+	downTitle = titleLbl
 
 	local subLbl = mkLabel(header, "Sub", "You are out of lives.", UiTheme.FontFaces.Body, 14, P.Muted, 3, 18)
 	subLbl.Position = UDim2.fromOffset(0, 56)
+	downSub = subLbl
 
 	-- Hairline divider
 	local divider = Instance.new("Frame")
@@ -433,10 +457,12 @@ local function buildGui()
 	ccon.MaxSize = Vector2.new(500, 240)
 	ccon.Parent = card
 	reviveCard = card
+	reviveCardConstraint = ccon
 
 	local cardContent = mkContentHost(card, 8, 14, 14, 16, 16, 8)
-	mkLabel(cardContent, "Head", "SECOND WIND", UiTheme.FontFaces.Header, 18, P.Bone, 1, 22)
-	mkLabel(cardContent, "Desc", "Get back in with 1 life. Once per match.", UiTheme.FontFaces.Body, 14, P.Muted, 2, 18)
+	reviveCardContent = cardContent
+	reviveHeadLbl = mkLabel(cardContent, "Head", "SECOND WIND", UiTheme.FontFaces.Header, 18, P.Bone, 1, 22)
+	reviveDescLbl = mkLabel(cardContent, "Desc", "Get back in with 1 life. Once per match.", UiTheme.FontFaces.Body, 14, P.Muted, 2, 18)
 	local revBtn = mkButton(cardContent, "Btn_Revive", "REVIVE", nil, UDim2.new(1, 0, 0, 48), 3, {
 		variant = "primary",
 	})
@@ -449,6 +475,7 @@ local function buildGui()
 	timerWrap.Size = UDim2.new(1, 0, 0, 26)
 	timerWrap.LayoutOrder = 4
 	timerWrap.Parent = cardContent
+	reviveTimerWrap = timerWrap
 
 	local bar = Instance.new("Frame")
 	bar.Name = "TimerBar"
@@ -497,6 +524,7 @@ local function buildGui()
 	row.Size = UDim2.new(1, 0, 0, 46)
 	row.LayoutOrder = 5
 	row.Parent = panelContent
+	downButtonRow = row
 	local rlist = Instance.new("UIListLayout")
 	rlist.FillDirection = Enum.FillDirection.Horizontal
 	rlist.HorizontalAlignment = Enum.HorizontalAlignment.Center
@@ -505,6 +533,7 @@ local function buildGui()
 	rlist.Parent = row
 	spectateBtn = mkButton(row, "Btn_Spectate", "SPECTATE", nil, UDim2.new(0.5, -5, 1, 0), 1, { variant = "primary" })
 	local exitBtn = mkButton(row, "Btn_Exit", "EXIT TO LOBBY", nil, UDim2.new(0.5, -5, 1, 0), 2, { variant = "danger" })
+	downExitBtn = exitBtn
 
 	-- ===== Top-center hairline alert banner: "NO ALIVE TEAMMATES REMAINING" =====
 	local alert = Instance.new("Frame")
@@ -549,17 +578,49 @@ local function buildGui()
 	alertTxtCon.Parent = alertLbl
 
 	local function syncTopSafeOffset()
+		local sc = sg:FindFirstChild("RZ_DeviceScale")
+		local scale = if sc and sc:IsA("UIScale") and sc.Scale > 0.01 then sc.Scale else 1
+		local isGamepad = (UiTheme.GetPreferredInput() == "Gamepad")
+		local cam = workspace.CurrentCamera
+		local vp = if cam then cam.ViewportSize else Vector2.new(1280, 720)
 		local topInset = GuiService.TopbarInset
-		local topY = math.max(52, math.ceil(topInset.Max.Y)) + 10
+		local minTopPx = if isGamepad then math.max(54, math.ceil(vp.Y * 0.05)) else 52
+		local topPx = math.max(minTopPx, math.ceil(topInset.Max.Y)) + 8
+		local topY = math.ceil(topPx / scale)
+		local edgePx = if isGamepad then math.max(32, math.ceil(vp.X * 0.05)) else 22
+		local edgeX = math.ceil(edgePx / scale)
+		local botPx = if isGamepad then math.max(28, math.ceil(vp.Y * 0.05)) else 22
+		local botY = math.ceil(botPx / scale)
+
 		alert.Position = UDim2.new(0.5, 0, 0, topY)
-		fHeader.Position = UDim2.new(1, -34, 0, topY + 6)
+		fHeader.Position = UDim2.new(1, -(edgeX + 12), 0, topY + 4)
 		local tl = vf:FindFirstChild("TopLeft") :: Frame?
 		local tr = vf:FindFirstChild("TopRight") :: Frame?
-		if tl then tl.Position = UDim2.new(0, 22, 0, topY) end
-		if tr then tr.Position = UDim2.new(1, -22, 0, topY) end
+		local bl = vf:FindFirstChild("BottomLeft") :: Frame?
+		local br = vf:FindFirstChild("BottomRight") :: Frame?
+		if tl then tl.Position = UDim2.new(0, edgeX, 0, topY) end
+		if tr then tr.Position = UDim2.new(1, -edgeX, 0, topY) end
+		if bl then bl.Position = UDim2.new(0, edgeX, 1, -botY) end
+		if br then br.Position = UDim2.new(1, -edgeX, 1, -botY) end
+		if specBar then
+			local sbBot = if isGamepad then math.ceil(math.max(28, vp.Y * 0.05) / scale) elseif UiTheme.GetPreferredInput() == "Touch" then 10 else 20
+			specBar.Position = UDim2.new(0.5, 0, 1, -sbBot)
+		end
 	end
+	syncTopSafeOffsetFn = syncTopSafeOffset
 	syncTopSafeOffset()
 	GuiService:GetPropertyChangedSignal("TopbarInset"):Connect(syncTopSafeOffset)
+	sg.ChildAdded:Connect(function(ch)
+		if ch.Name == "RZ_DeviceScale" and ch:IsA("UIScale") then
+			ch:GetPropertyChangedSignal("Scale"):Connect(syncTopSafeOffset)
+			syncTopSafeOffset()
+		end
+	end)
+	local existingScale = sg:FindFirstChild("RZ_DeviceScale")
+	if existingScale and existingScale:IsA("UIScale") then
+		existingScale:GetPropertyChangedSignal("Scale"):Connect(syncTopSafeOffset)
+	end
+	sg:GetPropertyChangedSignal("AbsoluteSize"):Connect(syncTopSafeOffset)
 
 	-- ===== Spectator bar (bottom-center, flat facility terminal, no decorative icon tile) =====
 	local sb = Instance.new("Frame")
@@ -590,18 +651,21 @@ local function buildGui()
 	top.Size = UDim2.new(1, 0, 0, 48)
 	top.LayoutOrder = 1
 	top.Parent = sbContent
+	specTargetRow = top
 
 	local prevBtn = mkButton(top, "Btn_Prev", "<", nil, UDim2.fromOffset(46, 46), 1, { variant = "secondary" })
 	prevBtn.AnchorPoint = Vector2.new(0, 0.5)
 	prevBtn.Position = UDim2.fromScale(0, 0.5)
 	prevBtn.FontFace = UiTheme.FontFaces.Mono
 	prevBtn.TextSize = 16
+	specPrevBtn = prevBtn
 
 	local nextBtn = mkButton(top, "Btn_Next", ">", nil, UDim2.fromOffset(46, 46), 3, { variant = "secondary" })
 	nextBtn.AnchorPoint = Vector2.new(1, 0.5)
 	nextBtn.Position = UDim2.fromScale(1, 0.5)
 	nextBtn.FontFace = UiTheme.FontFaces.Mono
 	nextBtn.TextSize = 16
+	specNextBtn = nextBtn
 
 	-- Recessed mono camera readout (no decorative eye tile)
 	local mid = Instance.new("Frame")
@@ -628,7 +692,7 @@ local function buildGui()
 	kick.Position = UDim2.fromOffset(12, 5)
 	kick.Size = UDim2.new(1, -24, 0, 14)
 	kick.FontFace = UiTheme.FontFaces.Mono
-	kick.TextSize = 11
+	kick.TextSize = 12
 	kick.TextColor3 = P.Signal
 	kick.TextXAlignment = Enum.TextXAlignment.Left
 	kick.TextYAlignment = Enum.TextYAlignment.Center
@@ -671,6 +735,7 @@ local function buildGui()
 	bottom.Size = UDim2.new(1, 0, 0, 44)
 	bottom.LayoutOrder = 3
 	bottom.Parent = sbContent
+	specActionRow = bottom
 	local blist = Instance.new("UIListLayout")
 	blist.FillDirection = Enum.FillDirection.Horizontal
 	blist.HorizontalAlignment = Enum.HorizontalAlignment.Center
@@ -680,6 +745,7 @@ local function buildGui()
 	miniReviveBtn = mkButton(bottom, "Btn_MiniRevive", "REVIVE", nil, UDim2.new(0, 144, 1, 0), 1, { variant = "primary" })
 	hauntBtn = mkButton(bottom, "Btn_Haunt", "HAUNT", nil, UDim2.new(0, 130, 1, 0), 2, { variant = "secondary" })
 	local specExit = mkButton(bottom, "Btn_SpecExit", "EXIT TO LOBBY", nil, UDim2.new(0, 156, 1, 0), 3, { variant = "danger" })
+	specActionExitBtn = specExit
 	for _, b in ipairs({ miniReviveBtn :: TextButton, hauntBtn :: TextButton, specExit }) do
 		b.TextSize = 14
 	end
@@ -804,7 +870,115 @@ local function restoreOwnCamera()
 	lastSentTargetId = nil
 end
 
+-- ===================== input layout & focus =====================
+
+local function applyInputModeLayout(inputMode: UiTheme.InputMode)
+	local isTouch = (inputMode == "Touch")
+	if downPanelContent then
+		local pad = downPanelContent:FindFirstChildOfClass("UIPadding")
+		local list = downPanelContent:FindFirstChildOfClass("UIListLayout")
+		if pad then
+			pad.PaddingTop = UDim.new(0, if isTouch then 10 else 20)
+			pad.PaddingBottom = UDim.new(0, if isTouch then 10 else 18)
+			pad.PaddingLeft = UDim.new(0, if isTouch then 16 else 22)
+			pad.PaddingRight = UDim.new(0, if isTouch then 16 else 22)
+		end
+		if list then
+			list.Padding = UDim.new(0, if isTouch then 8 else 12)
+		end
+	end
+	if downHeader then
+		downHeader.Size = UDim2.new(1, 0, 0, if isTouch then 44 else 74)
+	end
+	if downKicker then
+		downKicker.Visible = not isTouch
+	end
+	if downTitle then
+		downTitle.Position = UDim2.fromOffset(0, if isTouch then 0 else 18)
+		downTitle.Size = UDim2.new(1, 0, 0, if isTouch then 26 else 36)
+		downTitle.TextSize = if isTouch then 24 else 32
+	end
+	if downSub then
+		downSub.Position = UDim2.fromOffset(0, if isTouch then 26 else 56)
+		downSub.Size = UDim2.new(1, 0, 0, if isTouch then 16 else 18)
+	end
+	if reviveCardConstraint then
+		reviveCardConstraint.MinSize = Vector2.new(0, if isTouch then 0 else 144)
+	end
+	if reviveCardContent then
+		local pad = reviveCardContent:FindFirstChildOfClass("UIPadding")
+		local list = reviveCardContent:FindFirstChildOfClass("UIListLayout")
+		if pad then
+			pad.PaddingTop = UDim.new(0, if isTouch then 8 else 14)
+			pad.PaddingBottom = UDim.new(0, if isTouch then 8 else 14)
+			pad.PaddingLeft = UDim.new(0, if isTouch then 12 else 16)
+			pad.PaddingRight = UDim.new(0, if isTouch then 12 else 16)
+		end
+		if list then
+			list.Padding = UDim.new(0, if isTouch then 6 else 8)
+		end
+	end
+	if reviveHeadLbl then
+		reviveHeadLbl.Size = UDim2.new(1, 0, 0, if isTouch then 20 else 22)
+	end
+	if reviveDescLbl then
+		reviveDescLbl.Size = UDim2.new(1, 0, 0, if isTouch then 16 else 18)
+	end
+	if reviveBtn then
+		reviveBtn.Size = UDim2.new(1, 0, 0, if isTouch then 52 else 48)
+	end
+	if reviveTimerWrap then
+		reviveTimerWrap.Size = UDim2.new(1, 0, 0, if isTouch then 22 else 26)
+	end
+	if reviveTimer then
+		reviveTimer.Position = UDim2.fromOffset(0, if isTouch then 6 else 10)
+	end
+	if downButtonRow then
+		downButtonRow.Size = UDim2.new(1, 0, 0, if isTouch then 52 else 46)
+	end
+	if specTargetRow then
+		specTargetRow.Size = UDim2.new(1, 0, 0, if isTouch then 52 else 48)
+	end
+	local navSz = if isTouch then 52 else 46
+	if specPrevBtn then specPrevBtn.Size = UDim2.fromOffset(navSz, navSz) end
+	if specNextBtn then specNextBtn.Size = UDim2.fromOffset(navSz, navSz) end
+	if specActionRow then
+		specActionRow.Size = UDim2.new(1, 0, 0, if isTouch then 52 else 44)
+	end
+	if syncTopSafeOffsetFn then
+		syncTopSafeOffsetFn()
+	end
+end
+
+local function updateGamepadSelection()
+	if UiTheme.GetPreferredInput() ~= "Gamepad" then return end
+	if mode == "Choice" then
+		if reviveCard and reviveCard.Visible and reviveBtn and reviveBtn.Active then
+			GuiService.SelectedObject = reviveBtn
+		elseif spectateBtn and spectateBtn.Visible and spectateBtn.Active then
+			GuiService.SelectedObject = spectateBtn
+		elseif downExitBtn then
+			GuiService.SelectedObject = downExitBtn
+		end
+	elseif mode == "Spectate" then
+		if miniReviveBtn and miniReviveBtn.Visible and miniReviveBtn.Active then
+			GuiService.SelectedObject = miniReviveBtn
+		elseif specNextBtn and specNextBtn.Visible then
+			GuiService.SelectedObject = specNextBtn
+		elseif specActionExitBtn then
+			GuiService.SelectedObject = specActionExitBtn
+		end
+	end
+end
+
 -- ===================== state =====================
+
+local function syncTopBusyAttr()
+	local topBusy = (mode == "Choice") or (mode == "Spectate" and noTeammatesBanner ~= nil and noTeammatesBanner.Visible)
+	if localPlayer:GetAttribute("RZ_SpectateTopBusy") ~= topBusy then
+		localPlayer:SetAttribute("RZ_SpectateTopBusy", topBusy)
+	end
+end
 
 local function applyVisibility()
 	if not gui then return end
@@ -819,11 +993,16 @@ local function applyVisibility()
 	if noTeammatesBanner and mode ~= "Spectate" then
 		noTeammatesBanner.Visible = false
 	end
+	syncTopBusyAttr()
 
 	if active then
 		if startRecFn then startRecFn() end
+		task.defer(updateGamepadSelection)
 	else
 		if stopRecFn then stopRecFn() end
+		if GuiService.SelectedObject and gui and GuiService.SelectedObject:IsDescendantOf(gui) then
+			GuiService.SelectedObject = nil
+		end
 	end
 end
 
@@ -965,6 +1144,7 @@ local function refresh()
 		if noTeammatesBanner then
 			noTeammatesBanner.Visible = noneLeft
 		end
+		syncTopBusyAttr()
 		if feedCamLabel then
 			if currentTarget then
 				feedCamLabel.Text = "CAM: " .. (currentTarget :: Player).DisplayName
@@ -996,6 +1176,12 @@ end
 
 function SpectateController.Init()
 	buildGui()
+	UiTheme.OnPreferredInputChanged(function(m: UiTheme.InputMode)
+		applyInputModeLayout(m)
+		if mode ~= "None" and m == "Gamepad" then
+			task.defer(updateGamepadSelection)
+		end
+	end, true)
 	applyVisibility()
 
 	UserInputService.InputBegan:Connect(function(input: InputObject, gp: boolean)
