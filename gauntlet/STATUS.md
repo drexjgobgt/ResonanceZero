@@ -7,7 +7,11 @@ Baseline: `captures/base_r1` (commit cc0371e, flashlight ON). `base_r0` had the 
 
 | Piece | Round | Builder | Ratchet (cand vs best) | Bar (best vs ref) | Shipped |
 |---|---|---|---|---|---|
-| P1 atmosphere | r1 | Gemini Neon, acct 2 (acct 1 out of quota) | building | pending | no |
-| P2 flashlight | r1 | Gemini Neon, acct 3 (f93cc54) | captured `p2_r1`, critic running | critic running | no |
-| P3 echo presence | r1 | Gemini Neon, acct 2 (acct 1 out of quota) | building | pending | no |
-| P4 encounter | r1 | Gemini Neon, acct 3 | pending | pending | no |
+| P1 atmosphere | r1 | Gemini Neon, acct 2 (27bf4f5) | LOST (best won, margin 3: core room black void, clipped fixtures) | lost (margin 5 vs SCP:SL) | no, restored best |
+| P1 atmosphere | r2 | same builder thread | building | pending | no |
+| P2 flashlight | r1 | Gemini Neon, acct 3 (f93cc54) | WON (B, margin 1) | lost (margin 5 vs Amnesia: The Bunker) | yes: 3bf7552, place v194 |
+| P2 flashlight | r2 | same builder thread (0984823) | staging (BasePart light host, 24 deg hot spot) | pending | no |
+| P3 echo presence | r1 | Gemini Neon, acct 2 (863ede1) | LOST (best won, margin 3: cyan outline and rings read as debug UI) | lost (margin 5 vs SCP:SL) | no, restored best |
+| P3 echo presence | r2 | same builder thread | building | pending | no |
+| P4 encounter | r1 | Gemini Neon, acct 3 (23e97ca) | WON (B, margin 4) | lost (margin 5 vs Alien: Isolation) | yes |
+| P4 encounter | r2 | same builder thread | building | pending | no |
