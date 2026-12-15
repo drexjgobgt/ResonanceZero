@@ -1,14 +1,16 @@
 --!strict
 -- StarterPlayerScripts.RZ_Client.EchoClientController
--- Client-side Echo presence (white-hot chest core bloom + moody teal rib/wall spill, tight sculptural
--- skull rim light, organic near-body acoustic motes & shadow vapor, sound-triangulation head cock),
--- procedural Motor6D locomotion, and player proximity/chase dread feedback (spotted stinger, looping
--- chase drone with 3s fade-out, proximity heartbeat, stride-synced 3D footsteps, high-contrast cold-to-crimson
--- ColorCorrection, radial + peripheral vignette; zero camera shake/sway/bob or FOV kicks; fully respects
--- ReduceFlashing and ReducedMotionEnabled).
+-- Client-side Echo presence (damp charcoal PBR shading, controlled chest/face waveform glow + moody
+-- teal anatomy spill, crown/shoulder rim separation, organic recessed dorsal spine shrouds, subtle
+-- near-body motes, sound-triangulation head cock), procedural Motor6D locomotion, and balanced
+-- proximity/chase dread feedback (spotted stinger, looping chase drone with 3s fade-out, proximity
+-- heartbeat, stride-synced 3D footsteps, controlled ColorCorrection & corner vignette that never crushes
+-- the upper-body silhouette; zero camera shake/sway/bob or FOV kicks; fully respects ReduceFlashing
+-- and ReducedMotionEnabled).
 
 local GuiService = game:GetService("GuiService")
 local Lighting = game:GetService("Lighting")
+local MaterialService = game:GetService("MaterialService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -175,23 +177,36 @@ local renderBound = false
 local RENDER_STEP_NAME = "RZ_EchoClientController"
 
 -- Palette constants (DESIGN.md: Ink #0B0C0D, Cyan #7FD6E8 sparingly, Danger #C8372D)
-local COL_CORE_HOT_LO = Color3.fromRGB(192, 248, 255) -- white-hot teal-cyan base (triggers soft Neon bloom)
-local COL_CORE_HOT_HI = Color3.fromRGB(238, 255, 255) -- white-hot flare on noise/alert
-local COL_CORE_CHASE_LO = Color3.fromRGB(255, 114, 108)
-local COL_CORE_CHASE_HI = Color3.fromRGB(255, 178, 170)
-local COL_CHEST_TEAL = Color3.fromRGB(70, 204, 224)
+-- Controlled Neon emissive values keep zigzag waveform teeth sharp inside a tight halo (no white smudge)
+local COL_CORE_CRISP_LO = Color3.fromRGB(116, 212, 224)
+local COL_CORE_CRISP_HI = Color3.fromRGB(152, 234, 246)
+local COL_CORE_CHASE_LO = Color3.fromRGB(220, 66, 60)
+local COL_CORE_CHASE_HI = Color3.fromRGB(246, 108, 102)
+local COL_CHEST_TEAL = Color3.fromRGB(78, 208, 224)
 local COL_CHEST_TEAL_HI = Config.Colors.CyanZero -- #7FD6E8
-local COL_AURA_TEAL = Color3.fromRGB(56, 182, 204)
-local COL_SKULL_RIM_COLD = Color3.fromRGB(168, 224, 236)
-local COL_SKULL_RIM_CHASE = Color3.fromRGB(232, 118, 114)
-local COL_BLIND_SCAR_SLATE = Color3.fromRGB(86, 96, 102)
+local COL_AURA_TEAL = Color3.fromRGB(48, 162, 184)
+local COL_FACE_GLOW_COLD = Color3.fromRGB(132, 224, 236)
+local COL_FACE_GLOW_CHASE = Color3.fromRGB(235, 96, 92)
+local COL_CROWN_RIM_COLD = Color3.fromRGB(142, 206, 222)
+local COL_CROWN_RIM_CHASE = Color3.fromRGB(212, 68, 64)
+local COL_BLIND_SCAR_SLATE = Color3.fromRGB(118, 148, 156)
 local COL_DANGER_RED = Config.Colors.DangerRed -- #C8372D
 local COL_CHASE_LIGHT = Color3.fromRGB(218, 54, 48)
-local COL_CC_COLD_TINT = Color3.fromRGB(200, 218, 226)
-local COL_CC_CHASE_TINT = Color3.fromRGB(255, 146, 140)
-local COL_EDGE_COLD = Color3.fromRGB(12, 16, 20)
+local COL_CC_COLD_TINT = Color3.fromRGB(206, 222, 230)
+local COL_CC_CHASE_TINT = Color3.fromRGB(255, 148, 142)
+local COL_EDGE_COLD = Color3.fromRGB(14, 18, 22)
 local COL_EDGE_ALERT = Color3.fromRGB(104, 22, 24)
 local COL_EDGE_CHASE = Color3.fromRGB(168, 22, 22)
+
+-- Damp charcoal / ash PBR tints (keeps Echo dark while unlocking room light, flashlight, and glow shading)
+local COL_FLESH_HEAD_MV = Color3.fromRGB(152, 158, 168)
+local COL_FLESH_BODY_MV = Color3.fromRGB(132, 138, 148)
+local COL_FLESH_SHIN_MV = Color3.fromRGB(108, 114, 124)
+local COL_FLESH_HEAD_RAW = Color3.fromRGB(92, 96, 104)
+local COL_FLESH_BODY_RAW = Color3.fromRGB(76, 80, 88)
+local COL_FLESH_SHIN_RAW = Color3.fromRGB(60, 64, 72)
+local COL_CABLES_METAL = Color3.fromRGB(92, 102, 112)
+local COL_CLAWS_CHITIN = Color3.fromRGB(76, 80, 88)
 
 -- Pre-allocated ColorSequences (zero per-frame allocations)
 local SEQ_MOTE_PATROL = ColorSequence.new({
@@ -228,11 +243,13 @@ local coreParts: { BasePart } = {}
 local blindEyeParts: { BasePart } = {}
 local visualFxInstances: { Instance } = {}
 local echoAuraLight: PointLight? = nil
-local echoAuraBaseBrightness = 1.65
-local echoAuraBaseRange = 12.5
+local echoAuraBaseBrightness = 1.15
+local echoAuraBaseRange = 9.5
 local echoChestAtt: Attachment? = nil
 local echoChestLight: PointLight? = nil
-local echoSkullRimLight: PointLight? = nil
+local echoFaceLight: PointLight? = nil
+local echoCrownAtt: Attachment? = nil
+local echoCrownRimLight: PointLight? = nil
 local echoMotesEmitter: ParticleEmitter? = nil
 local echoWispEmitter: ParticleEmitter? = nil
 local echoParticlesMode = ""
@@ -356,10 +373,10 @@ local function setupVignetteEdges()
 	end
 
 	local edgeSpecs = {
-		{ name = "EdgeTop", pos = UDim2.fromScale(0, 0), size = UDim2.fromScale(1, 0.30), rot = 90 },
-		{ name = "EdgeBottom", pos = UDim2.fromScale(0, 0.70), size = UDim2.fromScale(1, 0.30), rot = 270 },
-		{ name = "EdgeLeft", pos = UDim2.fromScale(0, 0), size = UDim2.fromScale(0.24, 1), rot = 0 },
-		{ name = "EdgeRight", pos = UDim2.fromScale(0.76, 0), size = UDim2.fromScale(0.24, 1), rot = 180 },
+		{ name = "EdgeTop", pos = UDim2.fromScale(0, 0), size = UDim2.fromScale(1, 0.18), rot = 90 },
+		{ name = "EdgeBottom", pos = UDim2.fromScale(0, 0.80), size = UDim2.fromScale(1, 0.20), rot = 270 },
+		{ name = "EdgeLeft", pos = UDim2.fromScale(0, 0), size = UDim2.fromScale(0.16, 1), rot = 0 },
+		{ name = "EdgeRight", pos = UDim2.fromScale(0.84, 0), size = UDim2.fromScale(0.16, 1), rot = 180 },
 	}
 
 	for _, spec in ipairs(edgeSpecs) do
@@ -457,7 +474,9 @@ local function detachEcho()
 	echoAuraLight = nil
 	echoChestAtt = nil
 	echoChestLight = nil
-	echoSkullRimLight = nil
+	echoFaceLight = nil
+	echoCrownAtt = nil
+	echoCrownRimLight = nil
 	echoMotesEmitter = nil
 	echoWispEmitter = nil
 	echoParticlesMode = ""
@@ -494,6 +513,122 @@ local function triggerSpottedStinger(echoRoot: BasePart)
 	AudioController.PlayOneShot("BassRumble", 0.78, if reduced then 0.45 else 0.65)
 end
 
+-- Client-side PBR shading pass on Echo visual meshes: replaces flat vantablack with dark damp
+-- charcoal / metallic cable / wet chitin roughness contrast so flashlight, chest glow, and rim light sculpt volume.
+local function applyEchoPartShading(part: BasePart, lowerName: string, bone: string, hasEchoFlesh: boolean)
+	if bone == "core" or string.find(lowerName, "eye") then
+		return
+	end
+	if string.find(lowerName, "cable") then
+		part.Material = Enum.Material.Metal
+		part.MaterialVariant = ""
+		part.Color = COL_CABLES_METAL
+	elseif string.find(lowerName, "claw") then
+		part.Material = Enum.Material.SmoothPlastic
+		part.MaterialVariant = ""
+		part.Color = COL_CLAWS_CHITIN
+	elseif bone == "head" then
+		part.Material = Enum.Material.Slate
+		if hasEchoFlesh then
+			part.MaterialVariant = "RZ_EchoFlesh"
+			part.Color = COL_FLESH_HEAD_MV
+		else
+			part.MaterialVariant = ""
+			part.Color = COL_FLESH_HEAD_RAW
+		end
+	elseif bone == "shin" then
+		part.Material = Enum.Material.Slate
+		if hasEchoFlesh then
+			part.MaterialVariant = "RZ_EchoFlesh"
+			part.Color = COL_FLESH_SHIN_MV
+		else
+			part.MaterialVariant = ""
+			part.Color = COL_FLESH_SHIN_RAW
+		end
+	else
+		part.Material = Enum.Material.Slate
+		if hasEchoFlesh then
+			part.MaterialVariant = "RZ_EchoFlesh"
+			part.Color = COL_FLESH_BODY_MV
+		else
+			part.MaterialVariant = ""
+			part.Color = COL_FLESH_BODY_RAW
+		end
+	end
+end
+
+-- Irregular dark damp-flesh dorsal shrouds along the back of echo_core (+Z) so the 8 evenly spaced
+-- circular spine nodes read as recessed, asymmetrical organic anatomy instead of debug joint dots.
+local SPINE_SHROUD_SPECS = {
+	{ frac = 0.06, x = -0.02, zOff = -0.05, size = Vector3.new(0.46, 0.56, 0.36), rx = 12, ry = -8, rz = 6 },
+	{ frac = 0.22, x = 0.05, zOff = -0.14, size = Vector3.new(0.36, 0.34, 0.26), rx = -16, ry = 14, rz = -9 },
+	{ frac = 0.40, x = -0.03, zOff = -0.06, size = Vector3.new(0.48, 0.60, 0.38), rx = 14, ry = 10, rz = -7 },
+	{ frac = 0.58, x = -0.05, zOff = -0.15, size = Vector3.new(0.34, 0.32, 0.25), rx = -12, ry = -16, rz = 11 },
+	{ frac = 0.76, x = 0.02, zOff = -0.06, size = Vector3.new(0.44, 0.54, 0.36), rx = 16, ry = -10, rz = -5 },
+	{ frac = 0.92, x = 0.04, zOff = -0.14, size = Vector3.new(0.36, 0.36, 0.26), rx = -18, ry = 12, rz = 8 },
+}
+
+local function createSpineShrouds(visual: Instance, root: BasePart, corePart: BasePart, hasEchoFlesh: boolean)
+	-- Measure exact back (+Z) and vertical extent of echo_core in root local space
+	local relCF = root.CFrame:ToObjectSpace(corePart.CFrame)
+	local half = corePart.Size * 0.5
+	local rY = math.abs(relCF.RightVector.Y) * half.X + math.abs(relCF.UpVector.Y) * half.Y + math.abs(relCF.LookVector.Y) * half.Z
+	local rZ = math.abs(relCF.RightVector.Z) * half.X + math.abs(relCF.UpVector.Z) * half.Y + math.abs(relCF.LookVector.Z) * half.Z
+	local coreBackZ = math.clamp(relCF.Position.Z + rZ, 0.38, 1.05)
+	local coreMinY = math.clamp(relCF.Position.Y - rY, 1.15, 2.15)
+	local coreMaxY = math.clamp(relCF.Position.Y + rY, 3.65, 4.55)
+	local spanY = math.max(1.4, coreMaxY - coreMinY)
+
+	for i, sp in ipairs(SPINE_SHROUD_SPECS) do
+		local name = "RZ_EchoSpineShroud_" .. tostring(i)
+		local old = visual:FindFirstChild(name)
+		if old then
+			old:Destroy()
+		end
+		local y = coreMinY + spanY * sp.frac
+		local restLocal = CFrame.new(sp.x, y, coreBackZ + sp.zOff)
+			* CFrame.Angles(math.rad(sp.rx), math.rad(sp.ry), math.rad(sp.rz))
+
+		local p = Instance.new("Part")
+		p.Name = name
+		p.Shape = Enum.PartType.Ball
+		p.Size = sp.size
+		p.Anchored = false
+		p.Massless = true
+		p.CanCollide = false
+		p.CanQuery = false
+		p.CanTouch = false
+		p.CastShadow = false
+		p.Material = Enum.Material.Slate
+		if hasEchoFlesh then
+			p.MaterialVariant = "RZ_EchoFlesh"
+			p.Color = COL_FLESH_BODY_MV
+		else
+			p.MaterialVariant = ""
+			p.Color = COL_FLESH_BODY_RAW
+		end
+		p.CFrame = root.CFrame * restLocal
+		p.Parent = visual
+
+		local motor = Instance.new("Motor6D")
+		motor.Name = "RZ_EchoAnimMotor"
+		motor.Part0 = root
+		motor.Part1 = p
+		motor.C0 = restLocal
+		motor.C1 = CFrame.new()
+		motor.Parent = p
+
+		table.insert(visualJoints, {
+			part = p,
+			motor = motor,
+			restLocal = restLocal,
+			bone = "torso",
+			side = "",
+		})
+		table.insert(visualFxInstances, p)
+	end
+end
+
 local function rigEchoVisual(echoModel: Model)
 	detachEcho()
 	local root = echoModel.PrimaryPart or echoModel:WaitForChild("HumanoidRootPart", 5)
@@ -505,6 +640,7 @@ local function rigEchoVisual(echoModel: Model)
 	prevRootPos = root.Position
 	lastEchoState = tostring(echoModel:GetAttribute("EchoState") or "Patrol")
 
+	local hasEchoFlesh = MaterialService:FindFirstChild("RZ_EchoFlesh", true) ~= nil
 	local visual = echoModel:FindFirstChild("RZ_Visual") or echoModel:WaitForChild("RZ_Visual", 5)
 	local headPart: BasePart? = nil
 	if visual and echoModel.Parent then
@@ -517,6 +653,10 @@ local function rigEchoVisual(echoModel: Model)
 		end
 		for _, desc in ipairs(visual:GetDescendants()) do
 			if desc:IsA("BasePart") then
+				if string.sub(desc.Name, 1, 18) == "RZ_EchoSpineShroud" then
+					desc:Destroy()
+					continue
+				end
 				local restLocal = root.CFrame:ToObjectSpace(desc.CFrame)
 				for _, child in ipairs(desc:GetChildren()) do
 					if child:IsA("WeldConstraint") then
@@ -565,6 +705,8 @@ local function rigEchoVisual(echoModel: Model)
 					bone = "uarm" -- legacy single-piece arm
 				end
 
+				applyEchoPartShading(desc, lowerName, bone, hasEchoFlesh)
+
 				table.insert(visualJoints, {
 					part = desc,
 					motor = motor,
@@ -574,9 +716,14 @@ local function rigEchoVisual(echoModel: Model)
 				})
 			elseif desc:IsA("PointLight") and desc.Name == "EchoAura" then
 				echoAuraLight = desc
-				echoAuraBaseBrightness = math.max(desc.Brightness, 1.65)
-				echoAuraBaseRange = math.clamp(desc.Range, 11.5, 14.0)
+				echoAuraBaseBrightness = math.clamp(desc.Brightness, 1.0, 1.35)
+				echoAuraBaseRange = math.clamp(desc.Range, 8.5, 11.0)
 			end
+		end
+
+		-- Recessed organic dorsal spine plates to break up the uniform circular back dots
+		if coreParts[1] then
+			createSpineShrouds(visual, root, coreParts[1], hasEchoFlesh)
 		end
 
 		-- Fallback chest aura light if template lacked EchoAura
@@ -585,26 +732,25 @@ local function rigEchoVisual(echoModel: Model)
 			local coreLight = Instance.new("PointLight")
 			coreLight.Name = "RZ_EchoCoreLight"
 			coreLight.Color = COL_AURA_TEAL
-			coreLight.Brightness = 1.65
-			coreLight.Range = 12.5
+			coreLight.Brightness = 1.15
+			coreLight.Range = 9.5
 			coreLight.Shadows = false
 			coreLight.Parent = coreHost
 			echoAuraLight = coreLight
-			echoAuraBaseBrightness = 1.65
-			echoAuraBaseRange = 12.5
+			echoAuraBaseBrightness = 1.15
+			echoAuraBaseRange = 9.5
 			table.insert(visualFxInstances, coreLight)
 		end
 	end
 
-	-- 1) Hero chest forward spill: positioned ~1.3 studs ahead of chest waveform (-Z = front)
-	-- Paints the Echo's own curved ribs, neck cables, underside of jaw, and immediate wall in moody teal
+	-- 1) Chest waveform anatomy spill (-Z = front): lights rib spikes, sternum, inner arms, neck cables, underside of jaw
 	local oldChestAtt = root:FindFirstChild("RZ_EchoChestAtt")
 	if oldChestAtt then
 		oldChestAtt:Destroy()
 	end
 	local chestAtt = Instance.new("Attachment")
 	chestAtt.Name = "RZ_EchoChestAtt"
-	chestAtt.Position = Vector3.new(0, 2.85, -1.35)
+	chestAtt.Position = Vector3.new(0, 2.95, -1.25)
 	chestAtt.Parent = root
 	echoChestAtt = chestAtt
 	table.insert(visualFxInstances, chestAtt)
@@ -612,44 +758,70 @@ local function rigEchoVisual(echoModel: Model)
 	local chestLight = Instance.new("PointLight")
 	chestLight.Name = "RZ_EchoChestLight"
 	chestLight.Color = COL_CHEST_TEAL
-	chestLight.Brightness = 2.15
-	chestLight.Range = 11.5
+	chestLight.Brightness = 2.0
+	chestLight.Range = 11.0
 	chestLight.Shadows = false
 	chestLight.Parent = chestAtt
 	echoChestLight = chestLight
 	table.insert(visualFxInstances, chestLight)
 
-	-- 2) Razor-tight sculptural skull rim (Range 4.6): makes skull/jaw readable in shadow without spilling onto walls
-	local rimHost: BasePart = headPart or root
-	local oldSkullAtt = rimHost:FindFirstChild("RZ_EchoSkullRimAtt")
+	-- 2) Tight face-waveform glow (Range 4.2): illuminates chin, cheekbones, brow overhang, and upper neck cables
+	local faceHost: BasePart = headPart or root
+	local oldFaceAtt = faceHost:FindFirstChild("RZ_EchoFaceLightAtt")
+	if oldFaceAtt then
+		oldFaceAtt:Destroy()
+	end
+	local oldSkullAtt = faceHost:FindFirstChild("RZ_EchoSkullRimAtt")
 	if oldSkullAtt then
 		oldSkullAtt:Destroy()
 	end
-	local skullAtt = Instance.new("Attachment")
-	skullAtt.Name = "RZ_EchoSkullRimAtt"
-	local desiredRimWorld = root.CFrame:PointToWorldSpace(joints.Neck + Vector3.new(0.85, 2.05, -1.55))
-	skullAtt.Position = rimHost.CFrame:PointToObjectSpace(desiredRimWorld)
-	skullAtt.Parent = rimHost
-	table.insert(visualFxInstances, skullAtt)
+	local faceAtt = Instance.new("Attachment")
+	faceAtt.Name = "RZ_EchoFaceLightAtt"
+	local desiredFaceWorld = root.CFrame:PointToWorldSpace(joints.Neck + Vector3.new(0, 1.05, -1.25))
+	faceAtt.Position = faceHost.CFrame:PointToObjectSpace(desiredFaceWorld)
+	faceAtt.Parent = faceHost
+	table.insert(visualFxInstances, faceAtt)
 
-	local skullRim = Instance.new("PointLight")
-	skullRim.Name = "RZ_EchoSkullRim"
-	skullRim.Color = COL_SKULL_RIM_COLD
-	skullRim.Brightness = 1.60
-	skullRim.Range = 4.6
-	skullRim.Shadows = false
-	skullRim.Parent = skullAtt
-	echoSkullRimLight = skullRim
-	table.insert(visualFxInstances, skullRim)
+	local faceLight = Instance.new("PointLight")
+	faceLight.Name = "RZ_EchoFaceLight"
+	faceLight.Color = COL_FACE_GLOW_COLD
+	faceLight.Brightness = 1.45
+	faceLight.Range = 4.2
+	faceLight.Shadows = false
+	faceLight.Parent = faceAtt
+	echoFaceLight = faceLight
+	table.insert(visualFxInstances, faceLight)
 
-	-- 3) Organic near-body acoustic motes (tiny pale-teal specks drifting off chest core; never rings/outlines)
+	-- 3) Upper-dorsal crown/shoulder rim light (+Z = behind): separates skull & shoulders from dark ceiling
+	local oldCrownAtt = root:FindFirstChild("RZ_EchoCrownRimAtt")
+	if oldCrownAtt then
+		oldCrownAtt:Destroy()
+	end
+	local crownAtt = Instance.new("Attachment")
+	crownAtt.Name = "RZ_EchoCrownRimAtt"
+	crownAtt.Position = Vector3.new(0.45, 6.2, 1.35)
+	crownAtt.Parent = root
+	echoCrownAtt = crownAtt
+	table.insert(visualFxInstances, crownAtt)
+
+	local crownRim = Instance.new("PointLight")
+	crownRim.Name = "RZ_EchoCrownRim"
+	crownRim.Color = COL_CROWN_RIM_COLD
+	crownRim.Brightness = 1.45
+	crownRim.Range = 8.5
+	crownRim.Shadows = false
+	crownRim.Parent = crownAtt
+	echoCrownRimLight = crownRim
+	table.insert(visualFxInstances, crownRim)
+
+	-- 4) Organic near-body acoustic motes (tiny pale-teal specks drifting off chest core; never rings/outlines)
 	local oldMotesAtt = root:FindFirstChild("RZ_EchoMotesAtt")
 	if oldMotesAtt then
 		oldMotesAtt:Destroy()
 	end
 	local motesAtt = Instance.new("Attachment")
 	motesAtt.Name = "RZ_EchoMotesAtt"
-	motesAtt.Position = Vector3.new(0, 2.7, -0.4)
+	motesAtt.Position = Vector3.new(0, 2.8, -0.4)
 	motesAtt.Parent = root
 	table.insert(visualFxInstances, motesAtt)
 
@@ -663,30 +835,30 @@ local function rigEchoVisual(echoModel: Model)
 	})
 	motes.Transparency = NumberSequence.new({
 		NumberSequenceKeypoint.new(0, 1),
-		NumberSequenceKeypoint.new(0.2, 0.32),
-		NumberSequenceKeypoint.new(0.75, 0.58),
+		NumberSequenceKeypoint.new(0.2, 0.34),
+		NumberSequenceKeypoint.new(0.75, 0.60),
 		NumberSequenceKeypoint.new(1, 1),
 	})
 	motes.Lifetime = NumberRange.new(1.0, 2.0)
-	motes.Speed = NumberRange.new(0.22, 0.80)
+	motes.Speed = NumberRange.new(0.22, 0.78)
 	motes.SpreadAngle = Vector2.new(180, 180)
 	motes.Drag = 2.0
-	motes.LightEmission = 0.65
-	motes.LightInfluence = 0.35
+	motes.LightEmission = 0.60
+	motes.LightInfluence = 0.40
 	motes.Rate = 7
 	motes.Enabled = false
 	motes.Parent = motesAtt
 	echoMotesEmitter = motes
 	table.insert(visualFxInstances, motes)
 
-	-- 4) Faint dark shadow-vapor clinging around torso for organic dark falloff pockets against bright tiles
+	-- 5) Ultra-subtle lower-back shadow vapor (kept low & faint so it never obscures the upper-body silhouette)
 	local oldWispAtt = root:FindFirstChild("RZ_EchoWispAtt")
 	if oldWispAtt then
 		oldWispAtt:Destroy()
 	end
 	local wispAtt = Instance.new("Attachment")
 	wispAtt.Name = "RZ_EchoWispAtt"
-	wispAtt.Position = Vector3.new(0, 2.2, 0.1)
+	wispAtt.Position = Vector3.new(0, 1.6, 0.35)
 	wispAtt.Parent = root
 	table.insert(visualFxInstances, wispAtt)
 
@@ -694,24 +866,24 @@ local function rigEchoVisual(echoModel: Model)
 	wisp.Name = "RZ_EchoVoidWisp"
 	wisp.Color = SEQ_WISP_COLD
 	wisp.Size = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 1.35),
-		NumberSequenceKeypoint.new(0.5, 2.25),
-		NumberSequenceKeypoint.new(1, 2.65),
+		NumberSequenceKeypoint.new(0, 1.1),
+		NumberSequenceKeypoint.new(0.5, 1.75),
+		NumberSequenceKeypoint.new(1, 2.1),
 	})
 	wisp.Transparency = NumberSequence.new({
 		NumberSequenceKeypoint.new(0, 1),
-		NumberSequenceKeypoint.new(0.28, 0.85),
-		NumberSequenceKeypoint.new(0.72, 0.88),
+		NumberSequenceKeypoint.new(0.28, 0.90),
+		NumberSequenceKeypoint.new(0.72, 0.92),
 		NumberSequenceKeypoint.new(1, 1),
 	})
-	wisp.Lifetime = NumberRange.new(1.6, 2.8)
-	wisp.Speed = NumberRange.new(0.12, 0.42)
+	wisp.Lifetime = NumberRange.new(1.5, 2.5)
+	wisp.Speed = NumberRange.new(0.10, 0.36)
 	wisp.SpreadAngle = Vector2.new(180, 180)
-	wisp.RotSpeed = NumberRange.new(-18, 18)
-	wisp.Drag = 1.4
+	wisp.RotSpeed = NumberRange.new(-16, 16)
+	wisp.Drag = 1.5
 	wisp.LightEmission = 0
 	wisp.LightInfluence = 0.45
-	wisp.Rate = 4
+	wisp.Rate = 3
 	wisp.Enabled = false
 	wisp.Parent = wispAtt
 	echoWispEmitter = wisp
@@ -862,14 +1034,14 @@ local function updateEchoPresence(
 	local pulseWave = if reduced then 0.45 else (0.5 + 0.5 * math.sin(coreBreathPhase * math.pi * 2))
 	local noiseFlare = math.clamp(heardNoise * 1.15, 0, 1)
 
-	-- 1) Hero chest/spine Neon emissive: keep white-hot so Roblox Bloom pops strongly in shadow
+	-- 1) Chest/spine Neon emissive: controlled cyan-teal so zigzag teeth stay sharp inside a tight halo
 	local coreColor: Color3
 	if isHostile then
 		local t = if reduced then 0.5 else (0.25 + 0.75 * pulseWave)
 		coreColor = COL_CORE_CHASE_LO:Lerp(COL_CORE_CHASE_HI, t)
 	else
-		local hot = math.clamp(0.25 + pulseWave * 0.38 + noiseFlare * 0.55 + (if isInvestigate then 0.25 else 0), 0, 1)
-		coreColor = COL_CORE_HOT_LO:Lerp(COL_CORE_HOT_HI, hot)
+		local hot = math.clamp(0.25 + pulseWave * 0.35 + noiseFlare * 0.50 + (if isInvestigate then 0.25 else 0), 0, 1)
+		coreColor = COL_CORE_CRISP_LO:Lerp(COL_CORE_CRISP_HI, hot)
 	end
 	for _, part in ipairs(coreParts) do
 		if part.Parent then
@@ -877,67 +1049,87 @@ local function updateEchoPresence(
 		end
 	end
 
-	-- 2) Hero forward chest spill: lights the Echo's own ribs, neck cables, underside of jaw, and adjacent wall
-	-- Short range (11.5-14.5 studs) preserves steep dark falloff pockets rather than flatly lighting the room
-	local lightsVisible = viewerDist < 76
+	-- 2) Chest waveform anatomy spill: lights rib spikes, sternum, inner arms, neck cables, underside of jaw
+	local lightsVisible = viewerDist < 74
 	if echoChestAtt and echoChestAtt.Parent then
-		echoChestAtt.Position = Vector3.new(0, 2.85 - pose.crouch * 0.85, -1.35 - pose.lean * 0.65)
+		echoChestAtt.Position = Vector3.new(0, 2.95 - pose.crouch * 0.85, -1.25 - pose.lean * 0.65)
 	end
 	if echoChestLight and echoChestLight.Parent then
 		echoChestLight.Enabled = lightsVisible
 		if lightsVisible then
 			if isHostile then
 				echoChestLight.Color = COL_CHASE_LIGHT
-				echoChestLight.Brightness = if reduced then 3.1 else (2.9 + pulseWave * 0.75)
-				echoChestLight.Range = 14.5
+				echoChestLight.Brightness = if reduced then 2.85 else (2.70 + pulseWave * 0.65)
+				echoChestLight.Range = 13.5
 			else
-				local alertBoost = noiseFlare * 0.85 + (if isInvestigate then 0.35 else 0)
-				local breath = if reduced then 0.08 else (pulseWave * 0.36 - 0.14)
-				echoChestLight.Color = COL_CHEST_TEAL:Lerp(COL_CHEST_TEAL_HI, math.clamp(noiseFlare * 0.75, 0, 1))
-				echoChestLight.Brightness = 2.15 + alertBoost + breath
-				echoChestLight.Range = 11.5 + noiseFlare * 2.0 + (if isInvestigate then 1.0 else 0)
+				local alertBoost = noiseFlare * 0.75 + (if isInvestigate then 0.30 else 0)
+				local breath = if reduced then 0.05 else (pulseWave * 0.28 - 0.10)
+				echoChestLight.Color = COL_CHEST_TEAL:Lerp(COL_CHEST_TEAL_HI, math.clamp(noiseFlare * 0.70, 0, 1))
+				echoChestLight.Brightness = 2.0 + alertBoost + breath
+				echoChestLight.Range = 11.0 + noiseFlare * 1.8 + (if isInvestigate then 0.8 else 0)
 			end
 		end
 	end
 
-	-- 3) Core / dorsal spine EchoAura light: deep moody teal on spine and nearby wall with tight falloff
+	-- 3) Core / recessed dorsal spine EchoAura light: restrained deep teal so spine reads as recessed anatomy
 	if echoAuraLight and echoAuraLight.Parent then
 		echoAuraLight.Enabled = lightsVisible
 		if lightsVisible then
-			local baseB = math.max(echoAuraBaseBrightness, 1.65)
-			local baseR = math.clamp(echoAuraBaseRange, 11.5, 13.5)
+			local baseB = math.clamp(echoAuraBaseBrightness, 1.0, 1.35)
+			local baseR = math.clamp(echoAuraBaseRange, 8.5, 11.0)
 			if isHostile then
 				echoAuraLight.Color = COL_DANGER_RED
-				echoAuraLight.Brightness = if reduced then (baseB * 1.45) else (baseB * (1.35 + pulseWave * 0.55))
+				echoAuraLight.Brightness = if reduced then (baseB * 1.55) else (baseB * (1.45 + pulseWave * 0.45))
 				echoAuraLight.Range = baseR + 2.5
 			else
-				local breath = if reduced then 0.06 else (pulseWave * 0.24 - 0.08)
-				echoAuraLight.Color = COL_AURA_TEAL:Lerp(COL_CHEST_TEAL_HI, math.clamp(noiseFlare * 0.65, 0, 1))
-				echoAuraLight.Brightness = baseB + noiseFlare * 0.75 + (if isInvestigate then 0.25 else 0) + breath
-				echoAuraLight.Range = baseR + noiseFlare * 1.8
+				local breath = if reduced then 0.04 else (pulseWave * 0.18 - 0.06)
+				echoAuraLight.Color = COL_AURA_TEAL:Lerp(COL_CHEST_TEAL_HI, math.clamp(noiseFlare * 0.55, 0, 1))
+				echoAuraLight.Brightness = baseB + noiseFlare * 0.55 + (if isInvestigate then 0.20 else 0) + breath
+				echoAuraLight.Range = baseR + noiseFlare * 1.4
 			end
 		end
 	end
 
-	-- 4) Razor-tight skull/jaw rim light (Range 4.6): sculpts head & face in shadow without lighting walls/tiles
-	if echoSkullRimLight and echoSkullRimLight.Parent then
-		local rimOn = viewerDist < 68
-		echoSkullRimLight.Enabled = rimOn
+	-- 4) Tight face-waveform glow (Range 4.2): visibly illuminates chin, jaw, cheekbones, and upper neck cables
+	if echoFaceLight and echoFaceLight.Parent then
+		local faceOn = viewerDist < 68
+		echoFaceLight.Enabled = faceOn
+		if faceOn then
+			if isHostile then
+				echoFaceLight.Color = COL_FACE_GLOW_CHASE
+				echoFaceLight.Brightness = if reduced then 2.05 else (1.95 + pulseWave * 0.40)
+				echoFaceLight.Range = 4.8
+			else
+				local breath = if reduced then 0.0 else (pulseWave * 0.18 - 0.06)
+				echoFaceLight.Color = COL_FACE_GLOW_COLD
+				echoFaceLight.Brightness = 1.45 + noiseFlare * 0.45 + (if isInvestigate then 0.20 else 0) + breath
+				echoFaceLight.Range = 4.2 + noiseFlare * 0.4
+			end
+		end
+	end
+
+	-- 5) Upper-dorsal crown/shoulder rim light (+Z behind skull): separates skull & shoulders from dark ceiling
+	if echoCrownAtt and echoCrownAtt.Parent then
+		echoCrownAtt.Position = Vector3.new(0.45, 6.2 - pose.crouch * 0.85, 1.35)
+	end
+	if echoCrownRimLight and echoCrownRimLight.Parent then
+		local rimOn = viewerDist < 72
+		echoCrownRimLight.Enabled = rimOn
 		if rimOn then
 			if isHostile then
-				echoSkullRimLight.Color = COL_SKULL_RIM_CHASE
-				echoSkullRimLight.Brightness = if reduced then 2.25 else (2.15 + pulseWave * 0.45)
-				echoSkullRimLight.Range = 5.2
+				echoCrownRimLight.Color = COL_CROWN_RIM_CHASE
+				echoCrownRimLight.Brightness = if reduced then 2.05 else (1.95 + pulseWave * 0.45)
+				echoCrownRimLight.Range = 10.0
 			else
-				local breath = if reduced then 0.0 else (pulseWave * 0.22 - 0.08)
-				echoSkullRimLight.Color = COL_SKULL_RIM_COLD
-				echoSkullRimLight.Brightness = 1.60 + noiseFlare * 0.50 + (if isInvestigate then 0.25 else 0) + breath
-				echoSkullRimLight.Range = 4.6 + noiseFlare * 0.4
+				local breath = if reduced then 0.0 else (pulseWave * 0.16 - 0.06)
+				echoCrownRimLight.Color = COL_CROWN_RIM_COLD
+				echoCrownRimLight.Brightness = 1.45 + noiseFlare * 0.40 + (if isInvestigate then 0.22 else 0) + breath
+				echoCrownRimLight.Range = 8.5 + noiseFlare * 1.2
 			end
 		end
 	end
 
-	-- Act 1 blind face scar catch: keep matte Slate (never glowing eyes), lightly lifted so skull rim reads the slit
+	-- Act 1 blind face scar catch: matte Slate (never glowing eyes), lifted so face glow reads the slit cleanly
 	if sightStage <= 0 then
 		for _, eyePart in ipairs(blindEyeParts) do
 			if eyePart.Parent and eyePart.Material ~= Enum.Material.Neon then
@@ -946,7 +1138,7 @@ local function updateEchoPresence(
 		end
 	end
 
-	-- 5) Organic near-body acoustic motes & dark shadow-vapor (zero geometric rings or selection outlines)
+	-- 6) Organic near-body acoustic motes & faint lower-back shadow vapor (zero geometric rings or outlines)
 	local particlesOn = viewerDist < 66
 	local mode = if isHostile then "chase" elseif isAlert then "alert" else "patrol"
 	local modeChanged = (mode ~= echoParticlesMode)
@@ -977,8 +1169,8 @@ local function updateEchoPresence(
 			if modeChanged then
 				echoWispEmitter.Color = if mode == "chase" then SEQ_WISP_CHASE else SEQ_WISP_COLD
 			end
-			local wispRate = if isHostile or isAlert then 7 else 4
-			echoWispEmitter.Rate = if reduced then 2 else wispRate
+			local wispRate = if isHostile or isAlert then 5 else 3
+			echoWispEmitter.Rate = if reduced then 1 else wispRate
 		end
 	end
 end
@@ -1340,7 +1532,7 @@ local function stepChasePlayerFeedback(dt: number)
 		AudioController.UpdateHeartbeat(0, false)
 	end
 
-	-- 3) Combined dread scalar + chase-color blend (deeper contrast & shadow falloff near Echo; zero camera motion)
+	-- 3) Combined dread scalar + chase-color blend (preserves close-range upper-body readability; zero camera motion)
 	local targetThreat = 0
 	local targetChaseBlend = 0
 	if inMatch and echoPresent then
@@ -1348,12 +1540,12 @@ local function stepChasePlayerFeedback(dt: number)
 			targetThreat = math.clamp(0.45 + closeProx * 0.55, 0, 1)
 			targetChaseBlend = 1
 		elseif isInvestigating then
-			targetThreat = math.clamp(closeProx * 0.80 + chaseDroneLevel * 0.25 + localNoiseNorm * 0.14, 0, 0.92)
-			targetChaseBlend = math.clamp(0.30 + chaseDroneLevel * 0.5, 0, 0.78)
+			targetThreat = math.clamp(closeProx * 0.68 + chaseDroneLevel * 0.25 + localNoiseNorm * 0.14, 0, 0.85)
+			targetChaseBlend = math.clamp(0.28 + chaseDroneLevel * 0.5, 0, 0.78)
 		else
-			local proximityCurve = math.pow(closeProx, 1.1)
-			targetThreat = math.clamp(proximityCurve * (0.70 + localNoiseNorm * 0.22) + echoIntensity * 0.18, 0, 0.80)
-			targetChaseBlend = math.clamp(chaseDroneLevel * 0.65 + localNoiseNorm * closeProx * 0.22, 0, 0.40)
+			local proximityCurve = math.pow(closeProx, 1.2)
+			targetThreat = math.clamp(proximityCurve * (0.52 + localNoiseNorm * 0.20) + echoIntensity * 0.15, 0, 0.62)
+			targetChaseBlend = math.clamp(chaseDroneLevel * 0.65 + localNoiseNorm * closeProx * 0.20, 0, 0.36)
 		end
 	end
 
@@ -1370,19 +1562,19 @@ local function stepChasePlayerFeedback(dt: number)
 	local hbHz = 1.05 + prox * 1.35 + (if isChasing then 0.50 else 0)
 	hbPulsePhase += dt * hbHz * math.pi * 2
 
-	-- 4) High-contrast dread ColorCorrection: deepens shadow pockets around Echo -> crimson panic in Chase
+	-- 4) Balanced dread ColorCorrection: subtle cold mood in Patrol (never crushes head/shoulders) -> crimson panic in Chase
 	local cc = ensureChaseColorCorrection()
 	if currentThreat > 0.01 then
-		local tintScale = if reduced then 0.50 else 0.80
-		local pulseBoost = if reduced then 0 else (0.5 + 0.5 * math.sin(hbPulsePhase)) * (0.03 + 0.07 * currentChaseBlend) * currentThreat
+		local tintScale = if reduced then 0.46 else (0.55 + 0.28 * currentChaseBlend)
+		local pulseBoost = if reduced then 0 else (0.5 + 0.5 * math.sin(hbPulsePhase)) * (0.02 + 0.06 * currentChaseBlend) * currentThreat
 		local targetTint = COL_CC_COLD_TINT:Lerp(COL_CC_CHASE_TINT, currentChaseBlend)
 		cc.Enabled = true
-		cc.Saturation = -(0.34 + 0.18 * currentChaseBlend) * currentThreat
-		cc.Contrast = (0.22 + 0.08 * currentChaseBlend) * currentThreat
-		cc.Brightness = -(0.065 + 0.015 * currentChaseBlend) * currentThreat
+		cc.Saturation = -(0.24 + 0.22 * currentChaseBlend) * currentThreat
+		cc.Contrast = (0.10 + 0.10 * currentChaseBlend) * currentThreat
+		cc.Brightness = -(0.015 + 0.022 * currentChaseBlend) * currentThreat
 		cc.TintColor = Color3.new(1, 1, 1):Lerp(
 			targetTint,
-			math.clamp(currentThreat * tintScale + pulseBoost, 0, 0.90)
+			math.clamp(currentThreat * tintScale + pulseBoost, 0, 0.88)
 		)
 	else
 		if cc.Enabled then
@@ -1394,22 +1586,20 @@ local function stepChasePlayerFeedback(dt: number)
 		end
 	end
 
-	-- 5) Layered Radial Tunnel-Vision + Dynamic Edge Vignette (steady & softer under ReduceFlashing)
+	-- 5) Layered Corner Vignette: light enough in Patrol that looming upper-body silhouette survives at 9 studs
 	if not vignetteFrame then
 		setupVignetteEdges()
 	end
 	if #vignetteEdges > 0 or radialVignetteImage then
 		local pulseWave = if reduced then 0.35 else (0.5 + 0.5 * math.sin(hbPulsePhase))
 
-		-- Organic radial dark vignette carves deep dark corners even against brighter tiled walls
 		if radialVignetteImage and radialVignetteImage.Parent then
-			local maxRadAlpha = if reduced then 0.54 else (0.74 + 0.14 * currentChaseBlend)
+			local maxRadAlpha = if reduced then 0.36 else (0.32 + 0.38 * currentChaseBlend)
 			local radPulse = if reduced then 0.92 else (0.88 + 0.12 * pulseWave)
 			local radAlpha = currentThreat * maxRadAlpha * radPulse
-			radialVignetteImage.ImageTransparency = math.clamp(1 - radAlpha, 0.12, 1)
+			radialVignetteImage.ImageTransparency = math.clamp(1 - radAlpha, 0.28, 1)
 		end
 
-		-- Peripheral edges: cold ink-black in Patrol -> dark blood-slate in Investigate -> crimson in Chase
 		local edgeColor: Color3
 		if currentChaseBlend < 0.45 then
 			edgeColor = COL_EDGE_COLD:Lerp(COL_EDGE_ALERT, currentChaseBlend / 0.45)
@@ -1417,9 +1607,9 @@ local function stepChasePlayerFeedback(dt: number)
 			edgeColor = COL_EDGE_ALERT:Lerp(COL_EDGE_CHASE, (currentChaseBlend - 0.45) / 0.55)
 		end
 
-		local maxEdgeAlpha = if reduced then 0.38 else (0.42 + 0.32 * currentChaseBlend)
+		local maxEdgeAlpha = if reduced then 0.32 else (0.16 + 0.48 * currentChaseBlend)
 		local vigStrength = currentThreat * (0.74 + 0.26 * pulseWave) * maxEdgeAlpha
-		local edgeTrans = math.clamp(1 - vigStrength, 0.24, 1)
+		local edgeTrans = math.clamp(1 - vigStrength, 0.32, 1)
 		for _, f in ipairs(vignetteEdges) do
 			if f.Parent then
 				f.BackgroundColor3 = edgeColor
@@ -1428,11 +1618,10 @@ local function stepChasePlayerFeedback(dt: number)
 		end
 
 		if vignetteFrame and vignetteFrame.Parent then
-			-- Keep center wash minimal so the Echo silhouette & hero chest bloom stay crisp
-			local centerWash = if currentThreat > 0.42 and currentChaseBlend > 0.35
-				then (currentThreat - 0.42) * currentChaseBlend * (if reduced then 0.10 else 0.16)
+			local centerWash = if currentThreat > 0.48 and currentChaseBlend > 0.45
+				then (currentThreat - 0.48) * currentChaseBlend * (if reduced then 0.08 else 0.14)
 				else 0
-			vignetteFrame.BackgroundTransparency = math.clamp(1 - centerWash, 0.86, 1)
+			vignetteFrame.BackgroundTransparency = math.clamp(1 - centerWash, 0.88, 1)
 		end
 	end
 
