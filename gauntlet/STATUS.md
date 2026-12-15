@@ -10,6 +10,7 @@ Baseline: `captures/base_r1` (commit cc0371e, flashlight ON). `base_r0` had the 
 | P1 atmosphere | r1 | Gemini Neon, acct 2 (27bf4f5) | LOST, margin 3 (haze and fill washed frames flat) | lost 5 | no |
 | P1 atmosphere | r2 | same (75c15d0) | LOST, margin 3 (overcorrected: crushed black, neon killed) | lost 5 | no |
 | P1 atmosphere | r3 | same (e4f27ac) | WON, margin 2 (cooler grade, deeper shadows, still readable) | lost 5 vs Alien: Isolation | yes: 75127fd |
+| P1 atmosphere | r8 | same (3012718) | WON, margin 3 (keeps walls, shelving and corridor readable where r7 crushed 03/04 to black; 00 black in both) | lost 5 vs Alien: Isolation (flat fill in 02, floating fixtures) | yes: see log |
 | P1 atmosphere | r7 | same (3475445) | WON, margin 3 (warm pools carve the hall vista out of black; signs no longer sticker-white; 02/03 ties; beam shafts never rendered) | lost 5 vs Alien: Isolation (no haze) | yes: 71318b7 |
 | P1 atmosphere | r6 | same (8cf3f46) | WON, margin 2 (sconce bloom in 01, red/cyan bounce in core 03; 00/02/04 near ties) | lost 5 vs Alien: Isolation (no haze, blown slabs) | yes: 7c18830 |
 | P1 atmosphere | r5 | same (e1b8ff9) | WON, margin 3 (less flat fill, warm amber pendants vs cool fluorescents, fuse lantern pool) | lost 5 vs Alien: Isolation (no haze or light shafts) | yes: 862091b |
@@ -22,7 +23,7 @@ Baseline: `captures/base_r1` (commit cc0371e, flashlight ON). `base_r0` had the 
 | P2 flashlight | r4 | same (aa3ee18) | WON, margin 2 (brighter defined hot spot, better material reveal, darker edges) | lost 5 vs Amnesia: The Bunker | yes: 3f45b88 |
 | P3 echo presence | r1 | Gemini Neon, acct 2 (863ede1) | LOST, margin 3 (outline and rings read as debug UI) | lost 5 | no |
 | P3 echo presence | r2 | same (803ab4b) | WON, margin 2 (glowing face, bloom, darker contrast) | lost 4 vs SCP: SL | yes: 81f6af6 |
-| P3 echo presence | r6 | same (4e01caa) | WON, margin 4 (r3 look with r5 pose reads in the dark; shipped Echo vanished to black in 00/01) | lost 4 vs SCP: SL (neon decals, stiff stance) | yes: see log |
+| P3 echo presence | r6 | same (4e01caa) | WON, margin 4 (r3 look with r5 pose reads in the dark; shipped Echo vanished to black in 00/01) | lost 4 vs SCP: SL (neon decals, stiff stance) | yes: bf9a702 |
 | P3 echo presence | r5 | same (61c2957) | LOST, margin 3 (pose now shows, but plain Leather read as smooth clay mannequin; r3's mottled ribs and claws won) | lost 5 vs SCP: SL | no |
 | P3 echo presence | r4 | same (0152ef7) | LOST, margin 2 (dark flesh read as grey clay, face slit lost its menace, hunch pose never showed) | lost 5 | no |
 | P3 echo presence | r3 | same (453aae3) | WON, margin 2 (light sculpts the body; albedo now too pale) | lost 5 vs SCP: SL | yes: 39dd803 |
