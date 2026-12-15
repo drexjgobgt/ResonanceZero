@@ -10,6 +10,7 @@ Baseline: `captures/base_r1` (commit cc0371e, flashlight ON). `base_r0` had the 
 | P1 atmosphere | r1 | Gemini Neon, acct 2 (27bf4f5) | LOST, margin 3 (haze and fill washed frames flat) | lost 5 | no |
 | P1 atmosphere | r2 | same (75c15d0) | LOST, margin 3 (overcorrected: crushed black, neon killed) | lost 5 | no |
 | P1 atmosphere | r3 | same (e4f27ac) | WON, margin 2 (cooler grade, deeper shadows, still readable) | lost 5 vs Alien: Isolation | yes: 75127fd |
+| P1 atmosphere | r6 | same (8cf3f46) | WON, margin 2 (sconce bloom in 01, red/cyan bounce in core 03; 00/02/04 near ties) | lost 5 vs Alien: Isolation (no haze, blown slabs) | yes: 7c18830 |
 | P1 atmosphere | r5 | same (e1b8ff9) | WON, margin 3 (less flat fill, warm amber pendants vs cool fluorescents, fuse lantern pool) | lost 5 vs Alien: Isolation (no haze or light shafts) | yes: 862091b |
 | P1 atmosphere | r4 | same (7a52815) | LOST, margin 3 (crushed the dampener room to black; other shots only barely ahead; shot 05 not comparable) | lost 5 | no |
 | P2 flashlight | r1 | Gemini Neon, acct 3 (f93cc54) | WON, margin 1 | lost 5 | yes: 3bf7552 |
@@ -19,6 +20,7 @@ Baseline: `captures/base_r1` (commit cc0371e, flashlight ON). `base_r0` had the 
 | P2 flashlight | r4 | same (aa3ee18) | WON, margin 2 (brighter defined hot spot, better material reveal, darker edges) | lost 5 vs Amnesia: The Bunker | yes: 3f45b88 |
 | P3 echo presence | r1 | Gemini Neon, acct 2 (863ede1) | LOST, margin 3 (outline and rings read as debug UI) | lost 5 | no |
 | P3 echo presence | r2 | same (803ab4b) | WON, margin 2 (glowing face, bloom, darker contrast) | lost 4 vs SCP: SL | yes: 81f6af6 |
+| P3 echo presence | r4 | same (0152ef7) | LOST, margin 2 (dark flesh read as grey clay, face slit lost its menace, hunch pose never showed) | lost 5 | no |
 | P3 echo presence | r3 | same (453aae3) | WON, margin 2 (light sculpts the body; albedo now too pale) | lost 5 vs SCP: SL | yes: 39dd803 |
 | P4 encounter | r1 | Gemini Neon, acct 3 (23e97ca) | WON, margin 4 | lost 5 vs Alien: Isolation | yes: 68edca7 |
 | P4 encounter | r2 | same (d86c5a6) | LOST, margin 4 (3D head read as a toy in the dark) | lost 5 | no |
