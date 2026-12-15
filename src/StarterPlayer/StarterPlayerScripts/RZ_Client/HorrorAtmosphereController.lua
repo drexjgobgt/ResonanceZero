@@ -30,7 +30,7 @@ local currentMatchState = ""
 -- Fear peripheral vignette (dedicated frame inside OverlayFxGui, never collides with ChaseVignette)
 local fearVignetteEdges: { Frame } = {}
 
--- Cached facility ceiling lights for flicker, buzz, Echo drain, and Act 2/3 escalation
+-- Cached facility ceiling lights for flicker, buzz, Echo drain, directional lamp cones, dynamic shadows, and Act 2/3 escalation
 type LightEntry = {
 	light: Light,
 	part: BasePart,
@@ -44,8 +44,26 @@ type LightEntry = {
 	glowOrig: number?,
 	bulb: BasePart?,
 	bulbColor: Color3?,
+	coneTop: ParticleEmitter?,
+	coneMid: ParticleEmitter?,
+	coneColorSeq: ColorSequence?,
+	coneEnabled: boolean,
+	coneWasAct3: boolean,
 }
 local facilityLights: { LightEntry } = {}
+local act3ConeColorSeq = ColorSequence.new(Color3.fromRGB(220, 56, 48))
+
+-- Cached CoreChamber idle red corner blocks / AlarmBeacons (toned down in Act 1/2, full crimson in Act 3; never touches core_orb)
+type CoreRedEntry = {
+	part: BasePart,
+	origColor: Color3,
+	light: PointLight?,
+	origBrightness: number?,
+}
+local coreRedEntries: { CoreRedEntry } = {}
+local coreRedWasAct3: boolean? = nil
+
+local SHADOW_LAMP_RANGE = 28
 
 -- Mimic v2 client tracking
 local trackedMimic: Model? = nil
@@ -144,14 +162,308 @@ local function setupFearVignette()
 	end
 end
 
+local function isInteractiveGuiHost(inst: Instance): boolean
+	local n = string.lower(inst.Name)
+	return string.find(n, "screen", 1, true) ~= nil
+		or string.find(n, "monitor", 1, true) ~= nil
+		or string.find(n, "display", 1, true) ~= nil
+		or string.find(n, "terminal", 1, true) ~= nil
+		or string.find(n, "console", 1, true) ~= nil
+		or string.find(n, "status", 1, true) ~= nil
+		or string.find(n, "tuner", 1, true) ~= nil
+end
+
+local function isBacklitSign(sg: SurfaceGui): boolean
+	local host = sg.Parent
+	if host then
+		local hn = string.lower(host.Name)
+		if string.find(hn, "exit", 1, true) ~= nil
+			or string.find(hn, "sublevel", 1, true) ~= nil
+			or string.find(hn, "sub_level", 1, true) ~= nil
+			or string.find(hn, "deck", 1, true) ~= nil
+			or string.find(hn, "backlit", 1, true) ~= nil
+		then
+			return true
+		end
+	end
+	for _, d in ipairs(sg:GetDescendants()) do
+		if d:IsA("TextLabel") then
+			local txt = string.upper(d.Text)
+			if string.find(txt, "SUB-LEVEL", 1, true) ~= nil
+				or string.find(txt, "EMERGENCY EXIT", 1, true) ~= nil
+				or txt == "EXIT"
+			then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+local function tuneWallSignsAndPosters(mapFolder: Instance)
+	local interactiveFolder = mapFolder:FindFirstChild("Interactive")
+	local lampsFolder = mapFolder:FindFirstChild("HorrorLamps")
+
+	for _, desc in ipairs(mapFolder:GetDescendants()) do
+		if interactiveFolder and desc:IsDescendantOf(interactiveFolder) then continue end
+		if lampsFolder and desc:IsDescendantOf(lampsFolder) then continue end
+
+		if desc:IsA("SurfaceGui") then
+			local host = desc.Parent
+			if host and isInteractiveGuiHost(host) then continue end
+
+			local rawB = tonumber(desc:GetAttribute("RZ_OrigGuiBrightness"))
+			if not rawB then
+				rawB = desc.Brightness
+				desc:SetAttribute("RZ_OrigGuiBrightness", rawB)
+			end
+			local rawLI = tonumber(desc:GetAttribute("RZ_OrigGuiLightInf"))
+			if not rawLI then
+				rawLI = desc.LightInfluence
+				desc:SetAttribute("RZ_OrigGuiLightInf", rawLI)
+			end
+
+			if isBacklitSign(desc) then
+				-- Real backlit signs (e.g. SUB-LEVEL ZERO) keep a restrained internal glow
+				desc.Brightness = math.min(rawB :: number, 0.88)
+				desc.LightInfluence = math.max(rawLI :: number, 0.25)
+			else
+				-- Painted graffiti and non-backlit wall signs obey room lighting (no self-illumination)
+				desc.LightInfluence = 1.0
+				desc.Brightness = math.min(rawB :: number, 0.68)
+			end
+		elseif desc:IsA("Decal") and desc.Parent and desc.Parent:IsA("BasePart") then
+			local pn = string.lower(desc.Parent.Name)
+			local dn = string.lower(desc.Name)
+			local isPosterOrSign = string.find(pn, "poster", 1, true) ~= nil
+				or string.find(pn, "sign", 1, true) ~= nil
+				or string.find(pn, "warn", 1, true) ~= nil
+				or string.find(pn, "notice", 1, true) ~= nil
+				or string.find(dn, "poster", 1, true) ~= nil
+				or string.find(dn, "sign", 1, true) ~= nil
+				or string.find(dn, "warn", 1, true) ~= nil
+			if isPosterOrSign then
+				local rawColAttr = desc:GetAttribute("RZ_OrigDecalColor")
+				local rawCol: Color3 = if typeof(rawColAttr) == "Color3" then rawColAttr else desc.Color3
+				if typeof(rawColAttr) ~= "Color3" then
+					desc:SetAttribute("RZ_OrigDecalColor", rawCol)
+				end
+				-- Weather pure-white posters to aged bone-paper so the flashlight beam never blows them out into white bloom
+				if rawCol.R > 0.90 and rawCol.G > 0.90 and rawCol.B > 0.90 then
+					desc.Color3 = Color3.fromRGB(178, 182, 186)
+				end
+			end
+		end
+	end
+end
+
+local function ensureConeEmitter(
+	bulb: BasePart,
+	attName: string,
+	emitName: string,
+	offsetDist: number,
+	emitDir: Enum.NormalId,
+	colorSeq: ColorSequence,
+	sizeSeq: NumberSequence,
+	transSeq: NumberSequence,
+	lifeRange: NumberRange,
+	speedRange: NumberRange,
+	rate: number,
+	spreadDeg: number
+): ParticleEmitter
+	local att = bulb:FindFirstChild(attName)
+	if not (att and att:IsA("Attachment")) then
+		local newAtt = Instance.new("Attachment")
+		newAtt.Name = attName
+		newAtt.Parent = bulb
+		att = newAtt
+	end
+	(att :: Attachment).Position = Vector3.FromNormalId(emitDir) * offsetDist
+
+	local existing = (att :: Attachment):FindFirstChild(emitName)
+	if existing and existing:IsA("ParticleEmitter") then
+		existing.Color = colorSeq
+		existing.EmissionDirection = emitDir
+		existing.Enabled = false
+		return existing
+	end
+
+	local pe = Instance.new("ParticleEmitter")
+	pe.Name = emitName
+	pe.Color = colorSeq
+	pe.Size = sizeSeq
+	pe.Transparency = transSeq
+	pe.Lifetime = lifeRange
+	pe.Rate = rate
+	pe.Speed = speedRange
+	pe.SpreadAngle = Vector2.new(spreadDeg, spreadDeg)
+	pe.EmissionDirection = emitDir
+	pe.LightInfluence = 0
+	pe.LightEmission = 1
+	pe.ZOffset = -0.2
+	pe.Enabled = false
+	pe.Parent = att
+	return pe
+end
+
+local function ensureDualLampCone(bulb: BasePart, colorSeq: ColorSequence, emitDir: Enum.NormalId): (ParticleEmitter, ParticleEmitter)
+	local top = ensureConeEmitter(
+		bulb,
+		"RZ_LampConeTopAtt",
+		"RZ_LampConeTop",
+		0.35,
+		emitDir,
+		colorSeq,
+		NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 1.3),
+			NumberSequenceKeypoint.new(0.5, 2.3),
+			NumberSequenceKeypoint.new(1, 2.8),
+		}),
+		NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 1),
+			NumberSequenceKeypoint.new(0.22, 0.85),
+			NumberSequenceKeypoint.new(0.70, 0.92),
+			NumberSequenceKeypoint.new(1, 1),
+		}),
+		NumberRange.new(1.8, 2.5),
+		NumberRange.new(1.0, 1.8),
+		4.5,
+		15
+	)
+	local mid = ensureConeEmitter(
+		bulb,
+		"RZ_LampConeMidAtt",
+		"RZ_LampConeMid",
+		2.2,
+		emitDir,
+		colorSeq,
+		NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 2.4),
+			NumberSequenceKeypoint.new(0.5, 3.2),
+			NumberSequenceKeypoint.new(1, 3.8),
+		}),
+		NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 1),
+			NumberSequenceKeypoint.new(0.25, 0.89),
+			NumberSequenceKeypoint.new(0.72, 0.95),
+			NumberSequenceKeypoint.new(1, 1),
+		}),
+		NumberRange.new(1.5, 2.1),
+		NumberRange.new(0.7, 1.3),
+		2.5,
+		18
+	)
+	return top, mid
+end
+
+local function boostFuseCellLanterns(mapFolder: Instance)
+	local inter = mapFolder:FindFirstChild("Interactive")
+	local fuses = if inter then inter:FindFirstChild("FuseCells") else nil
+	if not fuses then return end
+
+	for _, cell in ipairs(fuses:GetChildren()) do
+		local host: BasePart? = nil
+		if cell:IsA("Model") then
+			host = cell.PrimaryPart or cell:FindFirstChildWhichIsA("BasePart", true)
+		elseif cell:IsA("BasePart") then
+			host = cell
+		end
+		if not host then continue end
+
+		local existing = host:FindFirstChild("RZ_FuseWarmGlow")
+		if existing and existing:IsA("PointLight") then
+			existing.Brightness = 2.8
+			existing.Range = 15
+			existing.Color = Color3.fromRGB(255, 168, 76)
+			continue
+		end
+
+		local pl = Instance.new("PointLight")
+		pl.Name = "RZ_FuseWarmGlow"
+		pl.Color = Color3.fromRGB(255, 168, 76)
+		pl.Brightness = 2.8
+		pl.Range = 15
+		pl.Shadows = false
+		pl.Parent = host
+	end
+end
+
+local function bindCoreRedAccents(coreChamber: Instance?)
+	table.clear(coreRedEntries)
+	coreRedWasAct3 = nil
+	if not coreChamber then return end
+
+	for _, desc in ipairs(coreChamber:GetDescendants()) do
+		if not desc:IsA("BasePart") then continue end
+		local ln = string.lower(desc.Name)
+		-- Never touch core_orb or any core sphere part (owned by map)
+		if string.find(ln, "core_orb", 1, true) ~= nil or string.find(ln, "orb", 1, true) ~= nil then
+			continue
+		end
+		local isRedNeon = desc.Material == Enum.Material.Neon and desc.Color.R > 0.78 and desc.Color.G < 0.30 and desc.Color.B < 0.30
+		local isBeacon = desc.Name == "AlarmBeacon"
+		if isBeacon or isRedNeon then
+			local rawColAttr = desc:GetAttribute("RZ_OrigCoreRedColor")
+			local rawCol: Color3 = if typeof(rawColAttr) == "Color3" then rawColAttr else desc.Color
+			if typeof(rawColAttr) ~= "Color3" then
+				desc:SetAttribute("RZ_OrigCoreRedColor", rawCol)
+			end
+			local pl = desc:FindFirstChildOfClass("PointLight")
+			local rawPlB: number? = nil
+			if pl then
+				local bAttr = tonumber(pl:GetAttribute("RZ_OrigCoreRedB"))
+				if not bAttr then
+					bAttr = pl.Brightness
+					pl:SetAttribute("RZ_OrigCoreRedB", bAttr)
+				end
+				rawPlB = bAttr
+			end
+			table.insert(coreRedEntries, {
+				part = desc,
+				origColor = rawCol,
+				light = pl,
+				origBrightness = rawPlB,
+			})
+		end
+	end
+end
+
+local function syncCoreRedAccents(isAct3: boolean)
+	if coreRedWasAct3 == isAct3 then return end
+	coreRedWasAct3 = isAct3
+	for _, item in ipairs(coreRedEntries) do
+		if not item.part.Parent then continue end
+		if isAct3 then
+			item.part.Color = item.origColor
+			if item.light and item.light.Parent and item.origBrightness then
+				item.light.Brightness = item.origBrightness
+			end
+		else
+			-- Restrained deep crimson in Act 1/2 so corner blocks stop smearing neon-red
+			item.part.Color = item.origColor:Lerp(Color3.fromRGB(168, 42, 42), 0.65)
+			if item.light and item.light.Parent and item.origBrightness then
+				item.light.Brightness = math.min(item.origBrightness * 0.45, 0.95)
+			end
+		end
+	end
+end
+
 local function clearFacilityLights()
 	for _, entry in ipairs(facilityLights) do
 		if entry.buzzSound and entry.buzzSound.Parent then
 			entry.buzzSound:Stop()
 			entry.buzzSound:Destroy()
 		end
+		if entry.coneTop and entry.coneTop.Parent then
+			entry.coneTop.Enabled = false
+		end
+		if entry.coneMid and entry.coneMid.Parent then
+			entry.coneMid.Enabled = false
+		end
 	end
 	table.clear(facilityLights)
+	table.clear(coreRedEntries)
+	coreRedWasAct3 = nil
 end
 
 local function bindMapLights(mapFolder: Instance)
@@ -159,19 +471,36 @@ local function bindMapLights(mapFolder: Instance)
 	local arch = mapFolder:FindFirstChild("Architecture")
 	if not arch then return end
 
+	tuneWallSignsAndPosters(mapFolder)
+	boostFuseCellLanterns(mapFolder)
+
+	local coreChamber = arch:FindFirstChild("CoreChamber")
+	bindCoreRedAccents(coreChamber)
+	syncCoreRedAccents(tostring(Shared:GetAttribute("MatchState") or "Act1") == "Act3")
+
 	local soundService = game:GetService("SoundService")
 	local audioFolder = soundService:FindFirstChild("RZ_Audio")
 	local buzzTpl = if audioFolder then audioFolder:FindFirstChild("FluorescentBuzz") else nil
 
 	local idx = 0
 	for _, desc in ipairs(arch:GetDescendants()) do
+		if desc:IsA("SurfaceLight") and desc.Parent and desc.Parent:IsA("BasePart") then
+			if desc.Parent.Name == "AlarmBeacon" then continue end
+			local rawSB = tonumber(desc:GetAttribute("RZ_OrigBrightness"))
+			if not rawSB then
+				rawSB = desc.Brightness
+				desc:SetAttribute("RZ_OrigBrightness", rawSB)
+			end
+			desc.Brightness = math.clamp((rawSB :: number) * 0.65, 0.40, 1.05)
+			continue
+		end
+
 		if desc:IsA("PointLight") and desc.Parent and desc.Parent:IsA("BasePart") then
 			if desc.Parent.Name == "AlarmBeacon" then continue end
 			if desc.Parent:IsDescendantOf(arch:FindFirstChild("LiftArrival") or arch) and desc.Parent.Name ~= "CeilingLight" then
 				continue
 			end
 			idx += 1
-			local flickers = (idx % 3 == 0)
 
 			-- Record original map values once so re-binding never double-scales
 			local rawB = tonumber(desc:GetAttribute("RZ_OrigBrightness"))
@@ -184,16 +513,53 @@ local function bindMapLights(mapFolder: Instance)
 			if typeof(rawColAttr) ~= "Color3" then
 				desc:SetAttribute("RZ_OrigColor", rawCol)
 			end
+			local rawRange = tonumber(desc:GetAttribute("RZ_OrigRange"))
+			if not rawRange then
+				rawRange = desc.Range
+				desc:SetAttribute("RZ_OrigRange", rawRange)
+			end
 
-			-- Modestly pull down flat overhead wash (helps Workshop & bright wall signs) without darkening corridors or killing Neon glow
-			local tunedOrig = math.clamp((rawB :: number) * 0.76, 0.54, 1.32)
+			local hostPart = desc.Parent
+			local isRed = rawCol.R > 0.75 and rawCol.G < 0.45
+			local isWarmPractical = (not isRed) and (rawCol.R - rawCol.B) > 0.10
+			local isCeilingTube = hostPart.Name == "CeilingLight"
+
+			-- Protect warm bulkhead sconces & non-ceiling practicals (preserves Engine Room Dampener enclosure & bloom);
+			-- tighten only broad overhead CeilingLight washes (Workshop walls, mid-corridor concrete)
+			local tunedOrig: number
+			local flickers: boolean
+			if isCeilingTube and not isWarmPractical then
+				tunedOrig = math.clamp((rawB :: number) * 0.66, 0.45, 1.12)
+				if (rawRange :: number) > 24 then
+					desc.Range = 24
+				end
+				flickers = (idx % 3 == 0)
+			else
+				tunedOrig = math.clamp((rawB :: number) * 1.05, 0.85, 2.2)
+				flickers = false
+			end
 			desc.Brightness = tunedOrig
 
-			local isRed = rawCol.R > 0.75 and rawCol.G < 0.45
-			local tunedCol: Color3 = if (not isRed) and (rawCol.R - rawCol.B) < 0.12
-				then rawCol:Lerp(Color3.fromRGB(206, 220, 228), 0.20)
-				else rawCol
+			local tunedCol: Color3 = if isRed
+				then rawCol
+				elseif isWarmPractical then rawCol:Lerp(Color3.fromRGB(255, 184, 114), 0.35)
+				else rawCol:Lerp(Color3.fromRGB(204, 218, 232), 0.45)
 			desc.Color = tunedCol
+
+			-- Hue-only tidy on harsh cyan CeilingLight Neon bars (outside CoreChamber): keeps bright native emission & bloom
+			if isCeilingTube and hostPart.Material == Enum.Material.Neon then
+				local inCore = coreChamber ~= nil and hostPart:IsDescendantOf(coreChamber)
+				if not inCore then
+					local rawPartColAttr = hostPart:GetAttribute("RZ_OrigPartColor")
+					local rawPartCol: Color3 = if typeof(rawPartColAttr) == "Color3" then rawPartColAttr else hostPart.Color
+					if typeof(rawPartColAttr) ~= "Color3" then
+						hostPart:SetAttribute("RZ_OrigPartColor", rawPartCol)
+					end
+					if rawPartCol.B > rawPartCol.R + 0.08 or rawPartCol.G > rawPartCol.R + 0.08 then
+						hostPart.Color = Color3.fromRGB(222, 226, 232)
+					end
+				end
+			end
 
 			local buzz: Sound? = nil
 			if flickers and buzzTpl and buzzTpl:IsA("Sound") and buzzTpl.SoundId ~= "" and (idx % 6 == 0) then
@@ -205,26 +571,28 @@ local function bindMapLights(mapFolder: Instance)
 				s.RollOffMaxDistance = 26
 				s.Volume = 0.16
 				s.PlaybackSpeed = 0.94 + (idx % 5) * 0.03
-				s.Parent = desc.Parent
+				s.Parent = hostPart
 				s:Play()
 				buzz = s
 			end
 
 			table.insert(facilityLights, {
 				light = desc,
-				part = desc.Parent,
+				part = hostPart,
 				origBrightness = tunedOrig,
 				origColor = tunedCol,
 				flickers = flickers,
 				phaseOffset = idx * 1.73,
 				isHorrorLamp = false,
 				buzzSound = buzz,
+				coneEnabled = false,
+				coneWasAct3 = false,
 			})
 		end
 	end
 
 	-- RZ_PRP_HorrorLamp_01 pendants (Map.HorrorLamps): LampMode = Steady | Flicker | Dead
-	-- Gently boost warm tungsten pools and warm yellow-green bulbs while keeping full emission & bloom
+	-- Deep warm amber tungsten pools (kills jaundiced green-yellow tint in 00/04) + staggered directional volumetric cones
 	local lamps = mapFolder:FindFirstChild("HorrorLamps")
 	if lamps then
 		for _, lamp in ipairs(lamps:GetChildren()) do
@@ -246,12 +614,15 @@ local function bindMapLights(mapFolder: Instance)
 			end
 
 			local isSpecialCol = (rawSpotCol.R > 0.78 and rawSpotCol.G < 0.38) or (rawSpotCol.B > 0.75 and rawSpotCol.R < 0.45)
-			local tunedSpotB = math.clamp((rawSpotB :: number) * 1.15, 1.4, 3.2)
+			local tunedSpotB = math.clamp((rawSpotB :: number) * 1.32, 1.8, 3.6)
 			local tunedSpotCol = if isSpecialCol
 				then rawSpotCol
-				else rawSpotCol:Lerp(Color3.fromRGB(255, 196, 128), 0.42)
+				else rawSpotCol:Lerp(Color3.fromRGB(255, 154, 76), 0.88)
 			spot.Brightness = tunedSpotB
 			spot.Color = tunedSpotCol
+			if spot:IsA("SpotLight") then
+				spot.Angle = math.clamp(spot.Angle, 70, 92)
+			end
 
 			local glow = bulb:FindFirstChild("LampGlow")
 			local glowLight: PointLight? = if glow and glow:IsA("PointLight") then glow else nil
@@ -262,7 +633,7 @@ local function bindMapLights(mapFolder: Instance)
 					rawGlowB = glowLight.Brightness
 					glowLight:SetAttribute("RZ_OrigBrightness", rawGlowB)
 				end
-				local gb = math.max(0.25, (rawGlowB :: number) * 0.92)
+				local gb = math.max(0.25, (rawGlowB :: number) * 0.85)
 				glowLight.Brightness = gb
 				glowLight.Color = tunedSpotCol
 				tunedGlowB = gb
@@ -273,10 +644,15 @@ local function bindMapLights(mapFolder: Instance)
 			if typeof(rawBulbColAttr) ~= "Color3" then
 				bulb:SetAttribute("RZ_OrigColor", rawBulbCol)
 			end
+			-- Deep warm amber (R=255, G=138, B=62) keeps full bright Neon emission while completely eliminating green-yellow shift
 			local tunedBulbCol = if isSpecialCol
 				then rawBulbCol
-				else rawBulbCol:Lerp(Color3.fromRGB(255, 206, 144), 0.42)
+				else rawBulbCol:Lerp(Color3.fromRGB(255, 138, 62), 0.92)
 			bulb.Color = tunedBulbCol
+
+			local emitDir = if spot:IsA("SpotLight") then spot.Face else Enum.NormalId.Bottom
+			local coneColorSeq = ColorSequence.new(if isSpecialCol then tunedSpotCol else Color3.fromRGB(255, 154, 72))
+			local coneTop, coneMid = ensureDualLampCone(bulb, coneColorSeq, emitDir)
 
 			table.insert(facilityLights, {
 				light = spot,
@@ -291,6 +667,11 @@ local function bindMapLights(mapFolder: Instance)
 				glowOrig = tunedGlowB,
 				bulb = bulb,
 				bulbColor = tunedBulbCol,
+				coneTop = coneTop,
+				coneMid = coneMid,
+				coneColorSeq = coneColorSeq,
+				coneEnabled = false,
+				coneWasAct3 = false,
 			})
 		end
 	end
@@ -548,6 +929,20 @@ function HorrorAtmosphereController.Init()
 			if not isPlayerInGameplay() then
 				currentAreaKey = ""
 				currentMatchState = ""
+				for _, entry in ipairs(facilityLights) do
+					if entry.coneEnabled then
+						if entry.coneTop and entry.coneTop.Parent then
+							entry.coneTop.Enabled = false
+						end
+						if entry.coneMid and entry.coneMid.Parent then
+							entry.coneMid.Enabled = false
+						end
+						entry.coneEnabled = false
+					end
+					if entry.isHorrorLamp and entry.light.Parent then
+						entry.light.Shadows = false
+					end
+				end
 				continue
 			end
 
@@ -557,6 +952,7 @@ function HorrorAtmosphereController.Init()
 			local pPos = hrp.Position
 			local matchState = tostring(Shared:GetAttribute("MatchState") or "Act1")
 			local reduced = isReduced()
+			local lowGfx = LightingProfiles.IsGraphicsLow()
 
 			-- 1) Area & Act detection -> lighting profile escalation + layered audio + reverb zone
 			local areaKey = detectAreaKey(pPos)
@@ -641,14 +1037,54 @@ function HorrorAtmosphereController.Init()
 				end
 			end
 
-			-- 5) Facility ceiling lights: fluorescent flicker, Act 2 dim, Echo proximity light-drain, Act 3 red emergency pulse
+			-- 5) Facility ceiling lights: fluorescent flicker, Act 2 dim, Echo proximity light-drain, Act 3 red pulse,
+			-- directional volumetric lamp cones, and mobile-safe nearest-2 shadow budget
 			local isAct2 = (matchState == "Act2")
 			local isAct3 = (matchState == "Act3")
+			syncCoreRedAccents(isAct3)
+
+			-- Pick up to MAX_SHADOW_LAMPS nearest active HorrorLamps within SHADOW_LAMP_RANGE (0 on low graphics)
+			local shadowLamp1: LightEntry? = nil
+			local shadowDist1 = SHADOW_LAMP_RANGE
+			local shadowLamp2: LightEntry? = nil
+			local shadowDist2 = SHADOW_LAMP_RANGE
+			if not lowGfx then
+				for _, entry in ipairs(facilityLights) do
+					if entry.isHorrorLamp and entry.light.Parent and entry.part.Parent then
+						local d = (entry.part.Position - pPos).Magnitude
+						if d < shadowDist1 then
+							shadowLamp2 = shadowLamp1
+							shadowDist2 = shadowDist1
+							shadowLamp1 = entry
+							shadowDist1 = d
+						elseif d < shadowDist2 then
+							shadowLamp2 = entry
+							shadowDist2 = d
+						end
+					end
+				end
+			end
+
 			for _, entry in ipairs(facilityLights) do
 				if not (entry.light.Parent and entry.part.Parent) then continue end
 				local lPos = entry.part.Position
-				-- Skip lights very far from player to stay super fast
-				if (lPos - pPos).Magnitude > 110 then continue end
+				local distToPlayer = (lPos - pPos).Magnitude
+				-- Skip lights very far from player to stay super fast (disable distant cones & shadows first)
+				if distToPlayer > 110 then
+					if entry.coneEnabled then
+						if entry.coneTop and entry.coneTop.Parent then
+							entry.coneTop.Enabled = false
+						end
+						if entry.coneMid and entry.coneMid.Parent then
+							entry.coneMid.Enabled = false
+						end
+						entry.coneEnabled = false
+					end
+					if entry.isHorrorLamp and entry.light.Shadows then
+						entry.light.Shadows = false
+					end
+					continue
+				end
 
 				local actScale = if isAct2 then (if entry.isHorrorLamp then 0.94 else 0.90) else 1.0
 				local baseB = entry.origBrightness * actScale
@@ -693,14 +1129,41 @@ function HorrorAtmosphereController.Init()
 
 				entry.light.Brightness = targetB
 				entry.light.Color = targetCol
+				local ratio = math.clamp(targetB / math.max(entry.origBrightness, 0.01), 0, 1)
+
+				if entry.isHorrorLamp then
+					local wantShadow = (not lowGfx) and (ratio > 0.25) and (entry == shadowLamp1 or entry == shadowLamp2)
+					if entry.light.Shadows ~= wantShadow then
+						entry.light.Shadows = wantShadow
+					end
+				end
+
 				if entry.bulb then
-					local ratio = math.clamp(targetB / math.max(entry.origBrightness, 0.01), 0, 1)
 					if entry.glow and entry.glowOrig then
 						entry.glow.Brightness = entry.glowOrig * ratio
 						entry.glow.Color = targetCol
 					end
 					local bulbCol = if isAct3 then targetCol else (entry.bulbColor or targetCol)
 					entry.bulb.Color = Color3.fromRGB(26, 22, 18):Lerp(bulbCol, ratio)
+				end
+
+				if entry.coneTop and entry.coneMid and entry.coneTop.Parent and entry.coneMid.Parent then
+					local wantCone = (not lowGfx) and (distToPlayer <= 64) and (ratio > 0.25)
+					if entry.coneWasAct3 ~= isAct3 then
+						entry.coneWasAct3 = isAct3
+						local cseq = if isAct3 then act3ConeColorSeq else (entry.coneColorSeq or act3ConeColorSeq)
+						entry.coneTop.Color = cseq
+						entry.coneMid.Color = cseq
+					end
+					if wantCone ~= entry.coneEnabled then
+						entry.coneEnabled = wantCone
+						entry.coneTop.Enabled = wantCone
+						entry.coneMid.Enabled = wantCone
+						if wantCone then
+							entry.coneTop:Emit(3)
+							entry.coneMid:Emit(2)
+						end
+					end
 				end
 			end
 

@@ -10,10 +10,12 @@ Baseline: `captures/base_r1` (commit cc0371e, flashlight ON). `base_r0` had the 
 | P1 atmosphere | r1 | Gemini Neon, acct 2 (27bf4f5) | LOST, margin 3 (haze and fill washed frames flat) | lost 5 | no |
 | P1 atmosphere | r2 | same (75c15d0) | LOST, margin 3 (overcorrected: crushed black, neon killed) | lost 5 | no |
 | P1 atmosphere | r3 | same (e4f27ac) | WON, margin 2 (cooler grade, deeper shadows, still readable) | lost 5 vs Alien: Isolation | yes: 75127fd |
+| P1 atmosphere | r5 | same (e1b8ff9) | WON, margin 3 (less flat fill, warm amber pendants vs cool fluorescents, fuse lantern pool) | lost 5 vs Alien: Isolation (no haze or light shafts) | yes |
 | P1 atmosphere | r4 | same (7a52815) | LOST, margin 3 (crushed the dampener room to black; other shots only barely ahead; shot 05 not comparable) | lost 5 | no |
 | P2 flashlight | r1 | Gemini Neon, acct 3 (f93cc54) | WON, margin 1 | lost 5 | yes: 3bf7552 |
 | P2 flashlight | r2 | same (0984823) | WON, margin 4 (BasePart host, core room readable) | lost 5 | yes: e9b5148 |
 | P2 flashlight | r3 | same (8393527) | LOST, margin 2 (18 deg disc read weaker at range) | n/a | no |
+| P2 flashlight | r5 | same (a89fa17) | LOST, margin 1 (indistinguishable: SpotLight Brightness clamps at 40) | lost 5 | no |
 | P2 flashlight | r4 | same (aa3ee18) | WON, margin 2 (brighter defined hot spot, better material reveal, darker edges) | lost 5 vs Amnesia: The Bunker | yes: 3f45b88 |
 | P3 echo presence | r1 | Gemini Neon, acct 2 (863ede1) | LOST, margin 3 (outline and rings read as debug UI) | lost 5 | no |
 | P3 echo presence | r2 | same (803ab4b) | WON, margin 2 (glowing face, bloom, darker contrast) | lost 4 vs SCP: SL | yes: 81f6af6 |
