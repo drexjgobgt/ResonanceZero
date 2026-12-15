@@ -30,6 +30,7 @@ Baseline: `captures/base_r1` (commit cc0371e, flashlight ON). `base_r0` had the 
 | P3 echo presence | r3 | same (453aae3) | WON, margin 2 (light sculpts the body; albedo now too pale) | lost 5 vs SCP: SL | yes: 39dd803 |
 | P4 encounter | r1 | Gemini Neon, acct 3 (23e97ca) | WON, margin 4 | lost 5 vs Alien: Isolation | yes: 68edca7 |
 | P4 encounter | r2 | same (d86c5a6) | LOST, margin 4 (3D head read as a toy in the dark) | lost 5 | no |
+| P4 encounter | r6 | same (6b1db2d) | LOST, margin 3 (zoom cap froze the motion 02-04; first trigger rendered no skull) | lost 5 | no |
 | P4 encounter | r5 | same (9b1804f) | WON, margin 3 (face lands at 200 ms, tighter canted peak; static hold 200-350 ms, over-zoom crops an eye at 950+) | lost 4 vs Alien: Isolation (flat 2D skull) | yes: d967898 |
 | P4 encounter | r4 | same (f0d6580) | LOST, margin 4 (flat geometric face overlays read as cartoon; r3's red/cyan bloom kept) | lost 5 | no |
 | P4 encounter | r3 | same (9c0c436) | WON, margin 4 (red lunge flash, full bleed, closer push, clean aftermath) | lost 4 vs Alien: Isolation (reads as 2D overlay) | yes: 2e05e86 |
@@ -37,6 +38,8 @@ Baseline: `captures/base_r1` (commit cc0371e, flashlight ON). `base_r0` had the 
 Render note (2026-12-15): in Studio play, local lights barely render. A Brightness 10 SpotLight 3 studs in front of the camera adds under 1 luma to a wall 10 studs away, and disabling all three flashlight lights changes nothing. Lighting carries RBX_LightingTechnologyUnifiedMigration; MCP cannot read Lighting.Technology. Flashlight rounds are paused until the render path is confirmed.
 
 Capture switch (2026-12-15): Studio was reopened maximised, so frames from base8 / p3_best8 on are 1550x654 via PrintWindow (works when Studio is covered). Do not mix with older sets.
+
+Render quality: Studio resets QualityLevel to Automatic on restart (no bloom, weak local lights). Set Level21 on Edit and on Client each session before capturing. Sets base8, p1_r8, p3_best9, p3_r7, p4_best6, p4_r6 were taken at Automatic (fair within each round).
 
 Shot 05 (echo_close) frames the Echo wherever it roams, so it is not comparable between sessions; drop it from P1/P2 packets.
 
