@@ -10,6 +10,7 @@ Baseline: `captures/base_r1` (commit cc0371e, flashlight ON). `base_r0` had the 
 | P1 atmosphere | r1 | Gemini Neon, acct 2 (27bf4f5) | LOST, margin 3 (haze and fill washed frames flat) | lost 5 | no |
 | P1 atmosphere | r2 | same (75c15d0) | LOST, margin 3 (overcorrected: crushed black, neon killed) | lost 5 | no |
 | P1 atmosphere | r3 | same (e4f27ac) | WON, margin 2 (cooler grade, deeper shadows, still readable) | lost 5 vs Alien: Isolation | yes: 75127fd |
+| P1 atmosphere | r9 | same (2ed9190) | LOST, margin 3 (global ambient lift washed walls and corridors into flat midtones, worst in 00/03/04) | lost 5 | no |
 | P1 atmosphere | r8 | same (3012718) | WON, margin 3 (keeps walls, shelving and corridor readable where r7 crushed 03/04 to black; 00 black in both) | lost 5 vs Alien: Isolation (flat fill in 02, floating fixtures) | yes: 9019640 |
 | P1 atmosphere | r7 | same (3475445) | WON, margin 3 (warm pools carve the hall vista out of black; signs no longer sticker-white; 02/03 ties; beam shafts never rendered) | lost 5 vs Alien: Isolation (no haze) | yes: 71318b7 |
 | P1 atmosphere | r6 | same (8cf3f46) | WON, margin 2 (sconce bloom in 01, red/cyan bounce in core 03; 00/02/04 near ties) | lost 5 vs Alien: Isolation (no haze, blown slabs) | yes: 7c18830 |
@@ -23,6 +24,8 @@ Baseline: `captures/base_r1` (commit cc0371e, flashlight ON). `base_r0` had the 
 | P2 flashlight | r4 | same (aa3ee18) | WON, margin 2 (brighter defined hot spot, better material reveal, darker edges) | lost 5 vs Amnesia: The Bunker | yes: 3f45b88 |
 | P3 echo presence | r1 | Gemini Neon, acct 2 (863ede1) | LOST, margin 3 (outline and rings read as debug UI) | lost 5 | no |
 | P3 echo presence | r2 | same (803ab4b) | WON, margin 2 (glowing face, bloom, darker contrast) | lost 4 vs SCP: SL | yes: 81f6af6 |
+| P3 echo presence | r9 | same (3b373eb) | LOST, margin 4 (dark matte leather vanished into crushed black; unreadable grey smudge) | lost 5 | no |
+| P3 echo presence | r8 | same (babed2a) | WON, margin 3 (recessed emissives, darker body, organic stalking pose; 90 degree elbow and bright claws still rigid) | lost 4 vs SCP: SL (neon decals, mist halo, marbled wrap) | yes: 958a38e |
 | P3 echo presence | r7 | same (f3acfd8) | LOST, margin 4 (new anatomy parts floated loose: horseshoe head, scattered spheres) | lost 5 | no |
 | P3 echo presence | r6 | same (4e01caa) | WON, margin 4 (r3 look with r5 pose reads in the dark; shipped Echo vanished to black in 00/01) | lost 4 vs SCP: SL (neon decals, stiff stance) | yes: bf9a702 |
 | P3 echo presence | r5 | same (61c2957) | LOST, margin 3 (pose now shows, but plain Leather read as smooth clay mannequin; r3's mottled ribs and claws won) | lost 5 vs SCP: SL | no |
@@ -30,6 +33,7 @@ Baseline: `captures/base_r1` (commit cc0371e, flashlight ON). `base_r0` had the 
 | P3 echo presence | r3 | same (453aae3) | WON, margin 2 (light sculpts the body; albedo now too pale) | lost 5 vs SCP: SL | yes: 39dd803 |
 | P4 encounter | r1 | Gemini Neon, acct 3 (23e97ca) | WON, margin 4 | lost 5 vs Alien: Isolation | yes: 68edca7 |
 | P4 encounter | r2 | same (d86c5a6) | LOST, margin 4 (3D head read as a toy in the dark) | lost 5 | no |
+| P4 encounter | r7 | same (dbc0173) | not judged: capture tool too slow at Level 21 (see note) | - | no |
 | P4 encounter | r6 | same (6b1db2d) | LOST, margin 3 (zoom cap froze the motion 02-04; first trigger rendered no skull) | lost 5 | no |
 | P4 encounter | r5 | same (9b1804f) | WON, margin 3 (face lands at 200 ms, tighter canted peak; static hold 200-350 ms, over-zoom crops an eye at 950+) | lost 4 vs Alien: Isolation (flat 2D skull) | yes: d967898 |
 | P4 encounter | r4 | same (f0d6580) | LOST, margin 4 (flat geometric face overlays read as cartoon; r3's red/cyan bloom kept) | lost 5 | no |
@@ -40,6 +44,8 @@ Render note (2026-12-15): in Studio play, local lights barely render. A Brightne
 Capture switch (2026-12-15): Studio was reopened maximised, so frames from base8 / p3_best8 on are 1550x654 via PrintWindow (works when Studio is covered). Do not mix with older sets.
 
 Render quality: Studio resets QualityLevel to Automatic on restart (no bloom, weak local lights). Set Level21 on Edit and on Client each session before capturing. Sets base8, p1_r8, p3_best9, p3_r7, p4_best6, p4_r6 were taken at Automatic (fair within each round).
+
+Scare capture (2026-12-15): PrintWindow gets about 2 fps of Studio at Level 21, so it cannot resolve the 200 to 950 ms scare beats. P4 r6 lost on "frozen motion 02-04", which was most likely this artifact. Fix: a Studio-only `RZ_ScareTimeScale` attribute on the LocalPlayer slows the whole sequence (r5 hook 64c60b1, r7 hook 6ce2a73); capture at scale 5 and pick at 5x offsets. `capture_timed.ps1 -Fast` (screen copy) only keeps frames while Studio is the foreground window and saves nothing otherwise.
 
 Shot 05 (echo_close) frames the Echo wherever it roams, so it is not comparable between sessions; drop it from P1/P2 packets.
 
