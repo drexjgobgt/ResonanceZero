@@ -7,12 +7,20 @@ Baseline: `captures/base_r1` (commit cc0371e, flashlight ON). `base_r0` had the 
 
 | Piece | Round | Builder | Ratchet (cand vs best) | Bar (best vs ref) | Shipped |
 |---|---|---|---|---|---|
-| P1 atmosphere | r1 | Gemini Neon, acct 2 (27bf4f5) | LOST (best won, margin 3: core room black void, clipped fixtures) | lost (margin 5 vs SCP:SL) | no, restored best |
-| P1 atmosphere | r2 | same builder thread | building | pending | no |
-| P2 flashlight | r1 | Gemini Neon, acct 3 (f93cc54) | WON (B, margin 1) | lost (margin 5 vs Amnesia: The Bunker) | yes: 3bf7552, place v194 |
-| P2 flashlight | r2 | same builder thread (0984823) | WON (B, margin 4: core room readable, beam carves the dark) | lost (margin 5 vs Alien: Isolation) | yes |
-| P2 flashlight | r3 | same builder thread | building | pending | no |
-| P3 echo presence | r1 | Gemini Neon, acct 2 (863ede1) | LOST (best won, margin 3: cyan outline and rings read as debug UI) | lost (margin 5 vs SCP:SL) | no, restored best |
-| P3 echo presence | r2 | same builder thread | building | pending | no |
-| P4 encounter | r1 | Gemini Neon, acct 3 (23e97ca) | WON (B, margin 4) | lost (margin 5 vs Alien: Isolation) | yes |
-| P4 encounter | r2 | same builder thread | building | pending | no |
+| P1 atmosphere | r1 | Gemini Neon, acct 2 (27bf4f5) | LOST, margin 3 (haze and fill washed frames flat) | lost 5 | no |
+| P1 atmosphere | r2 | same (75c15d0) | LOST, margin 3 (overcorrected: crushed black, neon killed) | lost 5 | no |
+| P1 atmosphere | r3 | same (e4f27ac) | WON, margin 2 (cooler grade, deeper shadows, still readable) | lost 5 vs Alien: Isolation | yes |
+| P2 flashlight | r1 | Gemini Neon, acct 3 (f93cc54) | WON, margin 1 | lost 5 | yes: 3bf7552 |
+| P2 flashlight | r2 | same (0984823) | WON, margin 4 (BasePart host, core room readable) | lost 5 | yes: e9b5148 |
+| P2 flashlight | r3 | same (8393527) | LOST, margin 2 (18 deg disc read weaker at range) | n/a | no |
+| P2 flashlight | r4 | same | building (visible cast shadows) | pending | no |
+| P3 echo presence | r1 | Gemini Neon, acct 2 (863ede1) | LOST, margin 3 (outline and rings read as debug UI) | lost 5 | no |
+| P3 echo presence | r2 | same (803ab4b) | critic running (fixed hall stage, flashlight on) | pending | no |
+| P4 encounter | r1 | Gemini Neon, acct 3 (23e97ca) | WON, margin 4 | lost 5 vs Alien: Isolation | yes: 68edca7 |
+| P4 encounter | r2 | same (d86c5a6) | LOST, margin 4 (3D head read as a toy in the dark) | lost 5 | no |
+| P4 encounter | r3 | same | building | pending | no |
+
+Capture method since P1 r2: `tools/capture_timed.ps1` records timestamped frames while the Studio rig
+(`ServerStorage.RZ_Gauntlet.ShotsServer` / `ShotsEcho`) logs when each shot goes live; `tools/pick_timed.py`
+and `tools/pick_scare.py` pick the matching frames. Each arm is captured in a fresh Play session with a full
+flashlight battery, after the act title card fades. Best and candidate always differ only in the piece judged.

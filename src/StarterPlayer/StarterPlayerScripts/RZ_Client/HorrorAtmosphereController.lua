@@ -25,11 +25,12 @@ local localPlayer = Players.LocalPlayer
 local reduceFlashing = false
 local fear = 0
 local currentAreaKey = ""
+local currentMatchState = ""
 
 -- Fear peripheral vignette (dedicated frame inside OverlayFxGui, never collides with ChaseVignette)
 local fearVignetteEdges: { Frame } = {}
 
--- Cached facility ceiling lights for flicker, buzz, Echo drain, and Act 3 red pulse
+-- Cached facility ceiling lights for flicker, buzz, Echo drain, and Act 2/3 escalation
 type LightEntry = {
 	light: Light,
 	part: BasePart,
@@ -37,6 +38,7 @@ type LightEntry = {
 	origColor: Color3,
 	flickers: boolean,
 	phaseOffset: number,
+	isHorrorLamp: boolean,
 	buzzSound: Sound?,
 	glow: PointLight?,
 	glowOrig: number?,
@@ -170,9 +172,28 @@ local function bindMapLights(mapFolder: Instance)
 			end
 			idx += 1
 			local flickers = (idx % 3 == 0)
-			-- Balanced horror baseline ceiling light so walls & silhouettes read without flashlight while keeping mood
-			local tunedOrig = math.clamp(desc.Brightness * 0.88, 0.65, 1.65)
+
+			-- Record original map values once so re-binding never double-scales
+			local rawB = tonumber(desc:GetAttribute("RZ_OrigBrightness"))
+			if not rawB then
+				rawB = desc.Brightness
+				desc:SetAttribute("RZ_OrigBrightness", rawB)
+			end
+			local rawColAttr = desc:GetAttribute("RZ_OrigColor")
+			local rawCol: Color3 = if typeof(rawColAttr) == "Color3" then rawColAttr else desc.Color
+			if typeof(rawColAttr) ~= "Color3" then
+				desc:SetAttribute("RZ_OrigColor", rawCol)
+			end
+
+			-- Modestly pull down flat overhead wash (helps Workshop & bright wall signs) without darkening corridors or killing Neon glow
+			local tunedOrig = math.clamp((rawB :: number) * 0.76, 0.54, 1.32)
 			desc.Brightness = tunedOrig
+
+			local isRed = rawCol.R > 0.75 and rawCol.G < 0.45
+			local tunedCol: Color3 = if (not isRed) and (rawCol.R - rawCol.B) < 0.12
+				then rawCol:Lerp(Color3.fromRGB(206, 220, 228), 0.20)
+				else rawCol
+			desc.Color = tunedCol
 
 			local buzz: Sound? = nil
 			if flickers and buzzTpl and buzzTpl:IsA("Sound") and buzzTpl.SoundId ~= "" and (idx % 6 == 0) then
@@ -193,15 +214,17 @@ local function bindMapLights(mapFolder: Instance)
 				light = desc,
 				part = desc.Parent,
 				origBrightness = tunedOrig,
-				origColor = desc.Color,
+				origColor = tunedCol,
 				flickers = flickers,
 				phaseOffset = idx * 1.73,
+				isHorrorLamp = false,
 				buzzSound = buzz,
 			})
 		end
 	end
 
 	-- RZ_PRP_HorrorLamp_01 pendants (Map.HorrorLamps): LampMode = Steady | Flicker | Dead
+	-- Gently boost warm tungsten pools and warm yellow-green bulbs while keeping full emission & bloom
 	local lamps = mapFolder:FindFirstChild("HorrorLamps")
 	if lamps then
 		for _, lamp in ipairs(lamps:GetChildren()) do
@@ -210,19 +233,64 @@ local function bindMapLights(mapFolder: Instance)
 			if not (bulb and bulb:IsA("BasePart") and spot and spot:IsA("Light")) then continue end
 			if lamp:GetAttribute("LampMode") == "Dead" then continue end
 			idx += 1
+
+			local rawSpotB = tonumber(spot:GetAttribute("RZ_OrigBrightness"))
+			if not rawSpotB then
+				rawSpotB = spot.Brightness
+				spot:SetAttribute("RZ_OrigBrightness", rawSpotB)
+			end
+			local rawSpotColAttr = spot:GetAttribute("RZ_OrigColor")
+			local rawSpotCol: Color3 = if typeof(rawSpotColAttr) == "Color3" then rawSpotColAttr else spot.Color
+			if typeof(rawSpotColAttr) ~= "Color3" then
+				spot:SetAttribute("RZ_OrigColor", rawSpotCol)
+			end
+
+			local isSpecialCol = (rawSpotCol.R > 0.78 and rawSpotCol.G < 0.38) or (rawSpotCol.B > 0.75 and rawSpotCol.R < 0.45)
+			local tunedSpotB = math.clamp((rawSpotB :: number) * 1.15, 1.4, 3.2)
+			local tunedSpotCol = if isSpecialCol
+				then rawSpotCol
+				else rawSpotCol:Lerp(Color3.fromRGB(255, 196, 128), 0.42)
+			spot.Brightness = tunedSpotB
+			spot.Color = tunedSpotCol
+
 			local glow = bulb:FindFirstChild("LampGlow")
+			local glowLight: PointLight? = if glow and glow:IsA("PointLight") then glow else nil
+			local tunedGlowB: number? = nil
+			if glowLight then
+				local rawGlowB = tonumber(glowLight:GetAttribute("RZ_OrigBrightness"))
+				if not rawGlowB then
+					rawGlowB = glowLight.Brightness
+					glowLight:SetAttribute("RZ_OrigBrightness", rawGlowB)
+				end
+				local gb = math.max(0.25, (rawGlowB :: number) * 0.92)
+				glowLight.Brightness = gb
+				glowLight.Color = tunedSpotCol
+				tunedGlowB = gb
+			end
+
+			local rawBulbColAttr = bulb:GetAttribute("RZ_OrigColor")
+			local rawBulbCol: Color3 = if typeof(rawBulbColAttr) == "Color3" then rawBulbColAttr else bulb.Color
+			if typeof(rawBulbColAttr) ~= "Color3" then
+				bulb:SetAttribute("RZ_OrigColor", rawBulbCol)
+			end
+			local tunedBulbCol = if isSpecialCol
+				then rawBulbCol
+				else rawBulbCol:Lerp(Color3.fromRGB(255, 206, 144), 0.42)
+			bulb.Color = tunedBulbCol
+
 			table.insert(facilityLights, {
 				light = spot,
 				part = bulb,
-				origBrightness = spot.Brightness,
-				origColor = spot.Color,
+				origBrightness = tunedSpotB,
+				origColor = tunedSpotCol,
 				flickers = lamp:GetAttribute("LampMode") == "Flicker",
 				phaseOffset = idx * 1.73,
+				isHorrorLamp = true,
 				buzzSound = nil,
-				glow = if glow and glow:IsA("PointLight") then glow else nil,
-				glowOrig = if glow and glow:IsA("PointLight") then glow.Brightness else nil,
+				glow = glowLight,
+				glowOrig = tunedGlowB,
 				bulb = bulb,
-				bulbColor = bulb.Color,
+				bulbColor = tunedBulbCol,
 			})
 		end
 	end
@@ -479,6 +547,7 @@ function HorrorAtmosphereController.Init()
 			local now = os.clock()
 			if not isPlayerInGameplay() then
 				currentAreaKey = ""
+				currentMatchState = ""
 				continue
 			end
 
@@ -489,14 +558,17 @@ function HorrorAtmosphereController.Init()
 			local matchState = tostring(Shared:GetAttribute("MatchState") or "Act1")
 			local reduced = isReduced()
 
-			-- 1) Area detection -> lighting profile + layered audio + reverb zone
+			-- 1) Area & Act detection -> lighting profile escalation + layered audio + reverb zone
 			local areaKey = detectAreaKey(pPos)
-			if areaKey ~= currentAreaKey then
+			local areaChanged = (areaKey ~= currentAreaKey)
+			local actChanged = (matchState ~= currentMatchState)
+			if areaChanged or actChanged then
 				currentAreaKey = areaKey
-				if matchState ~= "Act3" then
-					LightingProfiles.Apply(areaKey, false)
+				currentMatchState = matchState
+				LightingProfiles.ApplyForAct(areaKey, matchState, false)
+				if areaChanged then
+					AudioController.SetAreaAmbience(areaKey)
 				end
-				AudioController.SetAreaAmbience(areaKey)
 			end
 
 			-- 2) Entity distances (Echo & Mimic)
@@ -569,7 +641,8 @@ function HorrorAtmosphereController.Init()
 				end
 			end
 
-			-- 5) Facility ceiling lights: fluorescent flicker, Echo proximity light-drain, Act 3 red emergency pulse
+			-- 5) Facility ceiling lights: fluorescent flicker, Act 2 dim, Echo proximity light-drain, Act 3 red emergency pulse
+			local isAct2 = (matchState == "Act2")
 			local isAct3 = (matchState == "Act3")
 			for _, entry in ipairs(facilityLights) do
 				if not (entry.light.Parent and entry.part.Parent) then continue end
@@ -577,7 +650,9 @@ function HorrorAtmosphereController.Init()
 				-- Skip lights very far from player to stay super fast
 				if (lPos - pPos).Magnitude > 110 then continue end
 
-				local targetB = entry.origBrightness
+				local actScale = if isAct2 then (if entry.isHorrorLamp then 0.94 else 0.90) else 1.0
+				local baseB = entry.origBrightness * actScale
+				local targetB = baseB
 				local targetCol = entry.origColor
 
 				if isAct3 then
@@ -590,13 +665,15 @@ function HorrorAtmosphereController.Init()
 					end
 				elseif entry.flickers then
 					if reduced then
-						targetB = entry.origBrightness * 0.72
+						targetB = baseB * 0.72
 					else
 						local s = math.sin(now * 19 + entry.phaseOffset) * math.cos(now * 7.3 + entry.phaseOffset)
-						if s > 0.62 then
-							targetB = entry.origBrightness * 0.08
-						elseif s > 0.40 then
-							targetB = entry.origBrightness * 0.42
+						local dipHi = if isAct2 then 0.58 else 0.62
+						local dipLo = if isAct2 then 0.36 else 0.40
+						if s > dipHi then
+							targetB = baseB * 0.08
+						elseif s > dipLo then
+							targetB = baseB * 0.42
 						end
 					end
 				end
