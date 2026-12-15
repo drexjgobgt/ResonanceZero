@@ -33,7 +33,7 @@ Baseline: `captures/base_r1` (commit cc0371e, flashlight ON). `base_r0` had the 
 | P3 echo presence | r3 | same (453aae3) | WON, margin 2 (light sculpts the body; albedo now too pale) | lost 5 vs SCP: SL | yes: 39dd803 |
 | P4 encounter | r1 | Gemini Neon, acct 3 (23e97ca) | WON, margin 4 | lost 5 vs Alien: Isolation | yes: 68edca7 |
 | P4 encounter | r2 | same (d86c5a6) | LOST, margin 4 (3D head read as a toy in the dark) | lost 5 | no |
-| P4 encounter | r7 | same (dbc0173) | not judged: capture tool too slow at Level 21 (see note) | - | no |
+| P4 encounter | r7 | same (dbc0173, hook 6ce2a73) | WON, margin 3 (both eyes stay framed at 950 ms, clean ember-eye aftermath card; first captured at 5x time scale) | lost 5 vs Alien: Isolation (flat 2D skull, neon veins) | yes: see git log |
 | P4 encounter | r6 | same (6b1db2d) | LOST, margin 3 (zoom cap froze the motion 02-04; first trigger rendered no skull) | lost 5 | no |
 | P4 encounter | r5 | same (9b1804f) | WON, margin 3 (face lands at 200 ms, tighter canted peak; static hold 200-350 ms, over-zoom crops an eye at 950+) | lost 4 vs Alien: Isolation (flat 2D skull) | yes: d967898 |
 | P4 encounter | r4 | same (f0d6580) | LOST, margin 4 (flat geometric face overlays read as cartoon; r3's red/cyan bloom kept) | lost 5 | no |
