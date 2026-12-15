@@ -1,12 +1,13 @@
 --!strict
 -- StarterPlayerScripts.RZ_Client.EchoClientController
--- Client-side Echo presence (damp charcoal PBR shading, controlled chest/face waveform glow + moody
--- teal anatomy spill, crown/shoulder rim separation, organic recessed dorsal spine shrouds, subtle
--- near-body motes, sound-triangulation head cock), procedural Motor6D locomotion, and balanced
--- proximity/chase dread feedback (spotted stinger, looping chase drone with 3s fade-out, proximity
--- heartbeat, stride-synced 3D footsteps, controlled ColorCorrection & corner vignette that never crushes
--- the upper-body silhouette; zero camera shake/sway/bob or FOV kicks; fully respects ReduceFlashing
--- and ReducedMotionEnabled).
+-- Client-side Echo presence (darkened fissured RZ_EchoFlesh shading with top-to-bottom shadow falloff,
+-- brooding dark crown, recessed jaw-scar face slit, recessed chest waveform glow with moody local cyan
+-- rib bounce, crown/shoulder rim light, organic recessed dorsal spine shrouds, dark sinewy neck over
+-- matte-dark tendons, subtle near-chest motes, coiled asymmetric predatory idle/patrol posture with
+-- unobstructed splayed claws + procedural Motor6D locomotion), and balanced proximity/chase dread feedback
+-- (spotted stinger, looping chase drone with 3s fade-out, proximity heartbeat, stride-synced 3D footsteps,
+-- controlled ColorCorrection & corner vignette; zero camera shake/sway/bob or FOV kicks; fully respects
+-- ReduceFlashing and ReducedMotionEnabled).
 
 local GuiService = game:GetService("GuiService")
 local Lighting = game:GetService("Lighting")
@@ -49,15 +50,75 @@ local DEFAULT_JOINTS: { [string]: Vector3 } = {
 }
 local joints: { [string]: Vector3 } = table.clone(DEFAULT_JOINTS)
 
+-- Idle stalking baseline (held immediately from frame 1, even when anchored/staged at zero velocity).
+-- Both arms coil forward-and-downward outside the torso (no chest clipping, no rear-arm jutting in side view,
+-- long splayed claws clearly silhouetted).
+local IDLE_CROUCH = 0.48
+local IDLE_LEAN = 0.38
+local IDLE_HEAD_PITCH = 0.06
+local IDLE_HEAD_YAW = 0.22
+local IDLE_HEAD_ROLL = 0.26
+local IDLE_TORSO_YAW = -math.rad(12)
+local IDLE_TORSO_ROLL = math.rad(5.5)
+local IDLE_SWAY = -0.07
+local IDLE_ARM_FWD = 0.08
+local IDLE_ARM_OUT_L = -0.06
+local IDLE_ARM_OUT_R = -0.02
+local IDLE_ARM_L = -0.04
+local IDLE_ARM_R = 0.16
+local IDLE_ELBOW = 0.42
+local IDLE_ELB_L = -0.04
+local IDLE_ELB_R = 0.26
+local IDLE_ELB_ROLL_L = -0.08
+local IDLE_ELB_ROLL_R = 0.10
+local IDLE_STANCE_L = -0.20
+local IDLE_STANCE_R = 0.20
+
 -- Smoothed pose parameters (radians / studs), blended toward per-state targets every frame
 local pose = {
-	crouch = 0.15, lean = 0.12, headPitch = 0.1, headYaw = 0, headRoll = 0,
-	armFwd = 0.05, armOut = 0.06, elbow = 0.25, armSwing = 0.3, gaitAmp = 0.35,
+	crouch = IDLE_CROUCH, lean = IDLE_LEAN,
+	headPitch = IDLE_HEAD_PITCH, headYaw = IDLE_HEAD_YAW, headRoll = IDLE_HEAD_ROLL,
+	armFwd = IDLE_ARM_FWD, armOutL = IDLE_ARM_OUT_L, armOutR = IDLE_ARM_OUT_R,
+	elbow = IDLE_ELBOW, armSwing = 0.3, gaitAmp = 0.35,
 	lunge = 0, reachR = 0,
-	-- per-limb idle-act offsets (radians) + torso yaw, lateral weight shift, breathing amount
-	armL = 0, armR = 0, elbL = 0, elbR = 0, legL = 0, legR = 0,
-	torsoYaw = 0, sway = 0, breathAmt = 1,
+	-- per-limb offsets (radians) + torso twist/roll, lateral weight shift, staggered stance, breathing amount
+	armL = IDLE_ARM_L, armR = IDLE_ARM_R,
+	elbL = IDLE_ELB_L, elbR = IDLE_ELB_R,
+	elbRollL = IDLE_ELB_ROLL_L, elbRollR = IDLE_ELB_ROLL_R,
+	legL = 0, legR = 0,
+	stanceL = IDLE_STANCE_L, stanceR = IDLE_STANCE_R,
+	torsoYaw = IDLE_TORSO_YAW, torsoRoll = IDLE_TORSO_ROLL, sway = IDLE_SWAY, breathAmt = 1,
 }
+
+local function resetPoseToPredatoryIdle()
+	pose.crouch = IDLE_CROUCH
+	pose.lean = IDLE_LEAN
+	pose.headPitch = IDLE_HEAD_PITCH
+	pose.headYaw = IDLE_HEAD_YAW
+	pose.headRoll = IDLE_HEAD_ROLL
+	pose.armFwd = IDLE_ARM_FWD
+	pose.armOutL = IDLE_ARM_OUT_L
+	pose.armOutR = IDLE_ARM_OUT_R
+	pose.elbow = IDLE_ELBOW
+	pose.armSwing = 0.3
+	pose.gaitAmp = 0.35
+	pose.lunge = 0
+	pose.reachR = 0
+	pose.armL = IDLE_ARM_L
+	pose.armR = IDLE_ARM_R
+	pose.elbL = IDLE_ELB_L
+	pose.elbR = IDLE_ELB_R
+	pose.elbRollL = IDLE_ELB_ROLL_L
+	pose.elbRollR = IDLE_ELB_ROLL_R
+	pose.legL = 0
+	pose.legR = 0
+	pose.stanceL = IDLE_STANCE_L
+	pose.stanceR = IDLE_STANCE_R
+	pose.torsoYaw = IDLE_TORSO_YAW
+	pose.torsoRoll = IDLE_TORSO_ROLL
+	pose.sway = IDLE_SWAY
+	pose.breathAmt = 1
+end
 local lastDigBeat = -1
 
 -- Deterministic pseudo-random in [-1, 1] per integer slot, so every client picks the same jerk
@@ -177,19 +238,20 @@ local renderBound = false
 local RENDER_STEP_NAME = "RZ_EchoClientController"
 
 -- Palette constants (DESIGN.md: Ink #0B0C0D, Cyan #7FD6E8 sparingly, Danger #C8372D)
--- Controlled Neon emissive values keep zigzag waveform teeth sharp inside a tight halo (no white smudge)
-local COL_CORE_CRISP_LO = Color3.fromRGB(116, 212, 224)
-local COL_CORE_CRISP_HI = Color3.fromRGB(152, 234, 246)
-local COL_CORE_CHASE_LO = Color3.fromRGB(220, 66, 60)
-local COL_CORE_CHASE_HI = Color3.fromRGB(246, 108, 102)
-local COL_CHEST_TEAL = Color3.fromRGB(78, 208, 224)
+-- Recessed bioluminescent teal on echo_core (no flat HUD-equalizer glare; local chest light supplies rib bounce)
+local COL_CORE_CRISP_LO = Color3.fromRGB(58, 134, 148)
+local COL_CORE_CRISP_HI = Color3.fromRGB(88, 174, 190)
+local COL_CORE_CHASE_LO = Color3.fromRGB(205, 58, 52)
+local COL_CORE_CHASE_HI = Color3.fromRGB(238, 96, 90)
+local COL_CHEST_TEAL = Color3.fromRGB(68, 192, 210)
 local COL_CHEST_TEAL_HI = Config.Colors.CyanZero -- #7FD6E8
-local COL_AURA_TEAL = Color3.fromRGB(48, 162, 184)
-local COL_FACE_GLOW_COLD = Color3.fromRGB(132, 224, 236)
-local COL_FACE_GLOW_CHASE = Color3.fromRGB(235, 96, 92)
-local COL_CROWN_RIM_COLD = Color3.fromRGB(142, 206, 222)
+local COL_AURA_TEAL = Color3.fromRGB(40, 142, 164)
+local COL_FACE_GLOW_COLD = Color3.fromRGB(108, 196, 212)
+local COL_FACE_GLOW_CHASE = Color3.fromRGB(224, 86, 82)
+local COL_CROWN_RIM_COLD = Color3.fromRGB(142, 198, 214)
 local COL_CROWN_RIM_CHASE = Color3.fromRGB(212, 68, 64)
-local COL_BLIND_SCAR_SLATE = Color3.fromRGB(118, 148, 156)
+local COL_BLIND_SCAR_SLATE = Color3.fromRGB(68, 92, 98)
+local COL_BLIND_SCAR_ALERT = Color3.fromRGB(98, 136, 146)
 local COL_DANGER_RED = Config.Colors.DangerRed -- #C8372D
 local COL_CHASE_LIGHT = Color3.fromRGB(218, 54, 48)
 local COL_CC_COLD_TINT = Color3.fromRGB(206, 222, 230)
@@ -198,15 +260,22 @@ local COL_EDGE_COLD = Color3.fromRGB(14, 18, 22)
 local COL_EDGE_ALERT = Color3.fromRGB(104, 22, 24)
 local COL_EDGE_CHASE = Color3.fromRGB(168, 22, 22)
 
--- Damp charcoal / ash PBR tints (keeps Echo dark while unlocking room light, flashlight, and glow shading)
-local COL_FLESH_HEAD_MV = Color3.fromRGB(152, 158, 168)
-local COL_FLESH_BODY_MV = Color3.fromRGB(132, 138, 148)
-local COL_FLESH_SHIN_MV = Color3.fromRGB(108, 114, 124)
-local COL_FLESH_HEAD_RAW = Color3.fromRGB(92, 96, 104)
-local COL_FLESH_BODY_RAW = Color3.fromRGB(76, 80, 88)
-local COL_FLESH_SHIN_RAW = Color3.fromRGB(60, 64, 72)
-local COL_CABLES_METAL = Color3.fromRGB(92, 102, 112)
-local COL_CLAWS_CHITIN = Color3.fromRGB(76, 80, 88)
+-- Darkened fissured RZ_EchoFlesh tints with top-to-bottom shadow falloff:
+-- upper torso/ribs catch corridor + rim + cyan bounce, brooding dark crown, legs dissolve into gloom,
+-- matte-dark neck tendons, slick specular splayed claws.
+local COL_FLESH_HEAD_MV = Color3.fromRGB(86, 90, 93)
+local COL_FLESH_BODY_MV = Color3.fromRGB(102, 106, 109)
+local COL_FLESH_NECK_MV = Color3.fromRGB(64, 67, 70)
+local COL_FLESH_SHROUD_MV = Color3.fromRGB(82, 86, 89)
+local COL_FLESH_THIGH_MV = Color3.fromRGB(72, 75, 79)
+local COL_FLESH_SHIN_MV = Color3.fromRGB(50, 52, 56)
+local COL_FLESH_HEAD_RAW = Color3.fromRGB(54, 57, 60)
+local COL_FLESH_BODY_RAW = Color3.fromRGB(66, 69, 72)
+local COL_FLESH_NECK_RAW = Color3.fromRGB(42, 44, 46)
+local COL_FLESH_THIGH_RAW = Color3.fromRGB(48, 50, 54)
+local COL_FLESH_SHIN_RAW = Color3.fromRGB(34, 36, 39)
+local COL_CABLES_DARK = Color3.fromRGB(18, 19, 20)
+local COL_CLAWS_CHITIN = Color3.fromRGB(76, 80, 84)
 
 -- Pre-allocated ColorSequences (zero per-frame allocations)
 local SEQ_MOTE_PATROL = ColorSequence.new({
@@ -224,16 +293,6 @@ local SEQ_MOTE_CHASE = ColorSequence.new({
 	ColorSequenceKeypoint.new(0.5, COL_DANGER_RED),
 	ColorSequenceKeypoint.new(1, Color3.fromRGB(14, 10, 12)),
 })
-local SEQ_WISP_COLD = ColorSequence.new({
-	ColorSequenceKeypoint.new(0, Color3.fromRGB(6, 10, 12)),
-	ColorSequenceKeypoint.new(0.6, Color3.fromRGB(18, 42, 48)),
-	ColorSequenceKeypoint.new(1, Color3.fromRGB(5, 7, 9)),
-})
-local SEQ_WISP_CHASE = ColorSequence.new({
-	ColorSequenceKeypoint.new(0, Color3.fromRGB(10, 6, 8)),
-	ColorSequenceKeypoint.new(0.6, Color3.fromRGB(48, 14, 16)),
-	ColorSequenceKeypoint.new(1, Color3.fromRGB(6, 5, 6)),
-})
 
 -- Active Echo rig & locomotion state
 local activeEcho: Model? = nil
@@ -243,15 +302,14 @@ local coreParts: { BasePart } = {}
 local blindEyeParts: { BasePart } = {}
 local visualFxInstances: { Instance } = {}
 local echoAuraLight: PointLight? = nil
-local echoAuraBaseBrightness = 1.15
-local echoAuraBaseRange = 9.5
+local echoAuraBaseBrightness = 0.72
+local echoAuraBaseRange = 7.0
 local echoChestAtt: Attachment? = nil
 local echoChestLight: PointLight? = nil
 local echoFaceLight: PointLight? = nil
 local echoCrownAtt: Attachment? = nil
 local echoCrownRimLight: PointLight? = nil
 local echoMotesEmitter: ParticleEmitter? = nil
-local echoWispEmitter: ParticleEmitter? = nil
 local echoParticlesMode = ""
 local coreBreathPhase = 0.25
 local smoothHeardNoise = 0
@@ -266,7 +324,6 @@ local smoothSpeed = 0
 local smoothVelDir = Vector3.new(0, 0, -1)
 local visualYaw = 0
 local visualYawInit = false
-local currentLean = 0
 local stridePhase = 0
 local lastStepHalfCycle = 0
 
@@ -277,7 +334,6 @@ local twitchCurrent = CFrame.new()
 
 -- Player chase feedback state
 local BASE_FOV = 70
-local currentFov = BASE_FOV
 local chaseDroneLevel = 0
 local currentThreat = 0
 local currentChaseBlend = 0
@@ -444,7 +500,6 @@ local function clearVisualEffectsImmediate()
 	if cam and not JumpscareController.IsFovPunchActive() then
 		cam.FieldOfView = BASE_FOV
 	end
-	currentFov = BASE_FOV
 end
 
 local function detachEcho()
@@ -478,7 +533,6 @@ local function detachEcho()
 	echoCrownAtt = nil
 	echoCrownRimLight = nil
 	echoMotesEmitter = nil
-	echoWispEmitter = nil
 	echoParticlesMode = ""
 	smoothHeardNoise = 0
 	listenTargetYaw = 0
@@ -486,7 +540,6 @@ local function detachEcho()
 	prevRootPos = nil
 	smoothSpeed = 0
 	visualYawInit = false
-	currentLean = 0
 	stridePhase = 0
 	lastStepHalfCycle = 0
 	lastEchoState = "Patrol"
@@ -513,22 +566,26 @@ local function triggerSpottedStinger(echoRoot: BasePart)
 	AudioController.PlayOneShot("BassRumble", 0.78, if reduced then 0.45 else 0.65)
 end
 
--- Client-side PBR shading pass on Echo visual meshes: replaces flat vantablack with dark damp
--- charcoal / metallic cable / wet chitin roughness contrast so flashlight, chest glow, and rim light sculpt volume.
+-- Client-side PBR shading pass on Echo visual meshes: restores fissured RZ_EchoFlesh surface breakup at
+-- darker, lower-contrast tissue values with top-to-bottom shadow falloff (skull/ribs/claws catch light,
+-- thighs/shins sink into corridor gloom), keeps head crown dark, kills bright mechanical neck rods.
 local function applyEchoPartShading(part: BasePart, lowerName: string, bone: string, hasEchoFlesh: boolean)
 	if bone == "core" or string.find(lowerName, "eye") then
 		return
 	end
 	if string.find(lowerName, "cable") then
-		part.Material = Enum.Material.Metal
+		part.Material = Enum.Material.Slate
 		part.MaterialVariant = ""
-		part.Color = COL_CABLES_METAL
+		part.Color = COL_CABLES_DARK
+		part.Reflectance = 0
 	elseif string.find(lowerName, "claw") then
 		part.Material = Enum.Material.SmoothPlastic
 		part.MaterialVariant = ""
 		part.Color = COL_CLAWS_CHITIN
+		part.Reflectance = 0.08
 	elseif bone == "head" then
 		part.Material = Enum.Material.Slate
+		part.Reflectance = 0
 		if hasEchoFlesh then
 			part.MaterialVariant = "RZ_EchoFlesh"
 			part.Color = COL_FLESH_HEAD_MV
@@ -536,8 +593,19 @@ local function applyEchoPartShading(part: BasePart, lowerName: string, bone: str
 			part.MaterialVariant = ""
 			part.Color = COL_FLESH_HEAD_RAW
 		end
+	elseif bone == "thigh" then
+		part.Material = Enum.Material.Slate
+		part.Reflectance = 0
+		if hasEchoFlesh then
+			part.MaterialVariant = "RZ_EchoFlesh"
+			part.Color = COL_FLESH_THIGH_MV
+		else
+			part.MaterialVariant = ""
+			part.Color = COL_FLESH_THIGH_RAW
+		end
 	elseif bone == "shin" then
 		part.Material = Enum.Material.Slate
+		part.Reflectance = 0
 		if hasEchoFlesh then
 			part.MaterialVariant = "RZ_EchoFlesh"
 			part.Color = COL_FLESH_SHIN_MV
@@ -547,6 +615,7 @@ local function applyEchoPartShading(part: BasePart, lowerName: string, bone: str
 		end
 	else
 		part.Material = Enum.Material.Slate
+		part.Reflectance = 0
 		if hasEchoFlesh then
 			part.MaterialVariant = "RZ_EchoFlesh"
 			part.Color = COL_FLESH_BODY_MV
@@ -557,15 +626,65 @@ local function applyEchoPartShading(part: BasePart, lowerName: string, bone: str
 	end
 end
 
--- Irregular dark damp-flesh dorsal shrouds along the back of echo_core (+Z) so the 8 evenly spaced
--- circular spine nodes read as recessed, asymmetrical organic anatomy instead of debug joint dots.
+-- Slim fissured dark-flesh cervical mass bridging skull base to collarbone so the 4 dark neck cables read as
+-- sinewy tendons clinging to a gaunt neck rather than mechanical rods spanning an empty gap.
+local function createNeckMass(visual: Instance, root: BasePart, hasEchoFlesh: boolean)
+	local old = visual:FindFirstChild("RZ_EchoNeckMass")
+	if old then
+		old:Destroy()
+	end
+	local neckPos = joints.Neck + Vector3.new(0, -0.34, 0.05)
+	local restLocal = CFrame.new(neckPos) * CFrame.Angles(math.rad(-10), 0, 0)
+
+	local p = Instance.new("Part")
+	p.Name = "RZ_EchoNeckMass"
+	p.Shape = Enum.PartType.Ball
+	p.Size = Vector3.new(0.44, 0.88, 0.40)
+	p.Anchored = false
+	p.Massless = true
+	p.CanCollide = false
+	p.CanQuery = false
+	p.CanTouch = false
+	p.CastShadow = false
+	p.Material = Enum.Material.Slate
+	p.Reflectance = 0
+	if hasEchoFlesh then
+		p.MaterialVariant = "RZ_EchoFlesh"
+		p.Color = COL_FLESH_NECK_MV
+	else
+		p.MaterialVariant = ""
+		p.Color = COL_FLESH_NECK_RAW
+	end
+	p.CFrame = root.CFrame * restLocal
+	p.Parent = visual
+
+	local motor = Instance.new("Motor6D")
+	motor.Name = "RZ_EchoAnimMotor"
+	motor.Part0 = root
+	motor.Part1 = p
+	motor.C0 = restLocal
+	motor.C1 = CFrame.new()
+	motor.Parent = p
+
+	table.insert(visualJoints, {
+		part = p,
+		motor = motor,
+		restLocal = restLocal,
+		bone = "torso",
+		side = "",
+	})
+	table.insert(visualFxInstances, p)
+end
+
+-- Irregular fissured-flesh dorsal shrouds along the back of echo_core (+Z) so the 8 evenly spaced
+-- circular spine nodes read as deeply recessed, asymmetrical organic fissures instead of debug dots.
 local SPINE_SHROUD_SPECS = {
-	{ frac = 0.06, x = -0.02, zOff = -0.05, size = Vector3.new(0.46, 0.56, 0.36), rx = 12, ry = -8, rz = 6 },
-	{ frac = 0.22, x = 0.05, zOff = -0.14, size = Vector3.new(0.36, 0.34, 0.26), rx = -16, ry = 14, rz = -9 },
-	{ frac = 0.40, x = -0.03, zOff = -0.06, size = Vector3.new(0.48, 0.60, 0.38), rx = 14, ry = 10, rz = -7 },
-	{ frac = 0.58, x = -0.05, zOff = -0.15, size = Vector3.new(0.34, 0.32, 0.25), rx = -12, ry = -16, rz = 11 },
-	{ frac = 0.76, x = 0.02, zOff = -0.06, size = Vector3.new(0.44, 0.54, 0.36), rx = 16, ry = -10, rz = -5 },
-	{ frac = 0.92, x = 0.04, zOff = -0.14, size = Vector3.new(0.36, 0.36, 0.26), rx = -18, ry = 12, rz = 8 },
+	{ frac = 0.06, x = -0.02, zOff = 0.01, size = Vector3.new(0.48, 0.58, 0.38), rx = 12, ry = -8, rz = 6 },
+	{ frac = 0.22, x = 0.05, zOff = -0.07, size = Vector3.new(0.38, 0.36, 0.28), rx = -16, ry = 14, rz = -9 },
+	{ frac = 0.40, x = -0.03, zOff = 0.00, size = Vector3.new(0.50, 0.62, 0.40), rx = 14, ry = 10, rz = -7 },
+	{ frac = 0.58, x = -0.05, zOff = -0.08, size = Vector3.new(0.36, 0.34, 0.27), rx = -12, ry = -16, rz = 11 },
+	{ frac = 0.76, x = 0.02, zOff = 0.00, size = Vector3.new(0.46, 0.56, 0.38), rx = 16, ry = -10, rz = -5 },
+	{ frac = 0.92, x = 0.04, zOff = -0.07, size = Vector3.new(0.38, 0.38, 0.28), rx = -18, ry = 12, rz = 8 },
 }
 
 local function createSpineShrouds(visual: Instance, root: BasePart, corePart: BasePart, hasEchoFlesh: boolean)
@@ -600,9 +719,10 @@ local function createSpineShrouds(visual: Instance, root: BasePart, corePart: Ba
 		p.CanTouch = false
 		p.CastShadow = false
 		p.Material = Enum.Material.Slate
+		p.Reflectance = 0
 		if hasEchoFlesh then
 			p.MaterialVariant = "RZ_EchoFlesh"
-			p.Color = COL_FLESH_BODY_MV
+			p.Color = COL_FLESH_SHROUD_MV
 		else
 			p.MaterialVariant = ""
 			p.Color = COL_FLESH_BODY_RAW
@@ -639,6 +759,7 @@ local function rigEchoVisual(echoModel: Model)
 	activeRoot = root
 	prevRootPos = root.Position
 	lastEchoState = tostring(echoModel:GetAttribute("EchoState") or "Patrol")
+	resetPoseToPredatoryIdle()
 
 	local hasEchoFlesh = MaterialService:FindFirstChild("RZ_EchoFlesh", true) ~= nil
 	local visual = echoModel:FindFirstChild("RZ_Visual") or echoModel:WaitForChild("RZ_Visual", 5)
@@ -651,18 +772,24 @@ local function rigEchoVisual(echoModel: Model)
 				joints[name] = v
 			end
 		end
+		-- Disable any WeldConstraint attached to visual parts (even if parented to root/model)
+		for _, inst in ipairs(echoModel:GetDescendants()) do
+			if inst:IsA("WeldConstraint") then
+				local p0 = inst.Part0
+				local p1 = inst.Part1
+				if (p0 and p0:IsDescendantOf(visual)) or (p1 and p1:IsDescendantOf(visual)) then
+					inst.Enabled = false
+				end
+			end
+		end
 		for _, desc in ipairs(visual:GetDescendants()) do
 			if desc:IsA("BasePart") then
-				if string.sub(desc.Name, 1, 18) == "RZ_EchoSpineShroud" then
+				if string.sub(desc.Name, 1, 18) == "RZ_EchoSpineShroud" or desc.Name == "RZ_EchoNeckMass" then
 					desc:Destroy()
 					continue
 				end
 				local restLocal = root.CFrame:ToObjectSpace(desc.CFrame)
-				for _, child in ipairs(desc:GetChildren()) do
-					if child:IsA("WeldConstraint") then
-						child.Enabled = false
-					end
-				end
+				desc.Anchored = false
 
 				local existingMotor = desc:FindFirstChild("RZ_EchoAnimMotor")
 				if existingMotor then
@@ -693,16 +820,14 @@ local function rigEchoVisual(echoModel: Model)
 				elseif string.find(lowerName, "core") then
 					bone = "core"
 					table.insert(coreParts, desc)
-				elseif side ~= "" and string.find(lowerName, "uarm") then
-					bone = "uarm"
 				elseif side ~= "" and (string.find(lowerName, "farm") or string.find(lowerName, "claws")) then
 					bone = "farm"
+				elseif side ~= "" and (string.find(lowerName, "uarm") or string.find(lowerName, "arm")) then
+					bone = "uarm" -- uarm or legacy single-piece arm
 				elseif side ~= "" and string.find(lowerName, "thigh") then
 					bone = "thigh"
 				elseif side ~= "" and string.find(lowerName, "shin") then
 					bone = "shin"
-				elseif side ~= "" and string.find(lowerName, "arm") then
-					bone = "uarm" -- legacy single-piece arm
 				end
 
 				applyEchoPartShading(desc, lowerName, bone, hasEchoFlesh)
@@ -716,10 +841,13 @@ local function rigEchoVisual(echoModel: Model)
 				})
 			elseif desc:IsA("PointLight") and desc.Name == "EchoAura" then
 				echoAuraLight = desc
-				echoAuraBaseBrightness = math.clamp(desc.Brightness, 1.0, 1.35)
-				echoAuraBaseRange = math.clamp(desc.Range, 8.5, 11.0)
+				echoAuraBaseBrightness = math.clamp(desc.Brightness * 0.65, 0.65, 0.85)
+				echoAuraBaseRange = math.clamp(desc.Range * 0.72, 6.5, 7.6)
 			end
 		end
+
+		-- Gaunt fissured neck core so the 4 dark cables read as tendons rather than floating sticks
+		createNeckMass(visual, root, hasEchoFlesh)
 
 		-- Recessed organic dorsal spine plates to break up the uniform circular back dots
 		if coreParts[1] then
@@ -732,25 +860,25 @@ local function rigEchoVisual(echoModel: Model)
 			local coreLight = Instance.new("PointLight")
 			coreLight.Name = "RZ_EchoCoreLight"
 			coreLight.Color = COL_AURA_TEAL
-			coreLight.Brightness = 1.15
-			coreLight.Range = 9.5
+			coreLight.Brightness = 0.72
+			coreLight.Range = 7.0
 			coreLight.Shadows = false
 			coreLight.Parent = coreHost
 			echoAuraLight = coreLight
-			echoAuraBaseBrightness = 1.15
-			echoAuraBaseRange = 9.5
+			echoAuraBaseBrightness = 0.72
+			echoAuraBaseRange = 7.0
 			table.insert(visualFxInstances, coreLight)
 		end
 	end
 
-	-- 1) Chest waveform anatomy spill (-Z = front): lights rib spikes, sternum, inner arms, neck cables, underside of jaw
+	-- 1) Tight chest-cavity cyan bounce (-Z = front): lights adjacent ribs, sternum, and coiled inner forearms without washing legs
 	local oldChestAtt = root:FindFirstChild("RZ_EchoChestAtt")
 	if oldChestAtt then
 		oldChestAtt:Destroy()
 	end
 	local chestAtt = Instance.new("Attachment")
 	chestAtt.Name = "RZ_EchoChestAtt"
-	chestAtt.Position = Vector3.new(0, 2.95, -1.25)
+	chestAtt.Position = Vector3.new(-IDLE_TORSO_ROLL * 2.0, 2.90 - IDLE_CROUCH * 0.85, -1.05 - IDLE_LEAN * 1.45)
 	chestAtt.Parent = root
 	echoChestAtt = chestAtt
 	table.insert(visualFxInstances, chestAtt)
@@ -758,14 +886,14 @@ local function rigEchoVisual(echoModel: Model)
 	local chestLight = Instance.new("PointLight")
 	chestLight.Name = "RZ_EchoChestLight"
 	chestLight.Color = COL_CHEST_TEAL
-	chestLight.Brightness = 2.0
-	chestLight.Range = 11.0
+	chestLight.Brightness = 1.75
+	chestLight.Range = 7.6
 	chestLight.Shadows = false
 	chestLight.Parent = chestAtt
 	echoChestLight = chestLight
 	table.insert(visualFxInstances, chestLight)
 
-	-- 2) Tight face-waveform glow (Range 4.2): illuminates chin, cheekbones, brow overhang, and upper neck cables
+	-- 2) Soft lower-jaw acoustic bounce (Range 3.2): subtly catches fissured chin/jaw without brightening the dark crown or slit
 	local faceHost: BasePart = headPart or root
 	local oldFaceAtt = faceHost:FindFirstChild("RZ_EchoFaceLightAtt")
 	if oldFaceAtt then
@@ -777,7 +905,7 @@ local function rigEchoVisual(echoModel: Model)
 	end
 	local faceAtt = Instance.new("Attachment")
 	faceAtt.Name = "RZ_EchoFaceLightAtt"
-	local desiredFaceWorld = root.CFrame:PointToWorldSpace(joints.Neck + Vector3.new(0, 1.05, -1.25))
+	local desiredFaceWorld = root.CFrame:PointToWorldSpace(joints.Neck + Vector3.new(0, 0.72, -1.05))
 	faceAtt.Position = faceHost.CFrame:PointToObjectSpace(desiredFaceWorld)
 	faceAtt.Parent = faceHost
 	table.insert(visualFxInstances, faceAtt)
@@ -785,21 +913,21 @@ local function rigEchoVisual(echoModel: Model)
 	local faceLight = Instance.new("PointLight")
 	faceLight.Name = "RZ_EchoFaceLight"
 	faceLight.Color = COL_FACE_GLOW_COLD
-	faceLight.Brightness = 1.45
-	faceLight.Range = 4.2
+	faceLight.Brightness = 0.85
+	faceLight.Range = 3.2
 	faceLight.Shadows = false
 	faceLight.Parent = faceAtt
 	echoFaceLight = faceLight
 	table.insert(visualFxInstances, faceLight)
 
-	-- 3) Upper-dorsal crown/shoulder rim light (+Z = behind): separates skull & shoulders from dark ceiling
+	-- 3) Upper-dorsal crown/shoulder rim light (+Z = behind/above): sculpts top planes (skull/shoulders) while lower body stays in shadow
 	local oldCrownAtt = root:FindFirstChild("RZ_EchoCrownRimAtt")
 	if oldCrownAtt then
 		oldCrownAtt:Destroy()
 	end
 	local crownAtt = Instance.new("Attachment")
 	crownAtt.Name = "RZ_EchoCrownRimAtt"
-	crownAtt.Position = Vector3.new(0.45, 6.2, 1.35)
+	crownAtt.Position = Vector3.new(0.35 - IDLE_TORSO_ROLL * 2.5, 5.9 - IDLE_CROUCH * 0.85, 1.25 - IDLE_LEAN * 2.0)
 	crownAtt.Parent = root
 	echoCrownAtt = crownAtt
 	table.insert(visualFxInstances, crownAtt)
@@ -807,21 +935,25 @@ local function rigEchoVisual(echoModel: Model)
 	local crownRim = Instance.new("PointLight")
 	crownRim.Name = "RZ_EchoCrownRim"
 	crownRim.Color = COL_CROWN_RIM_COLD
-	crownRim.Brightness = 1.45
-	crownRim.Range = 8.5
+	crownRim.Brightness = 1.55
+	crownRim.Range = 7.4
 	crownRim.Shadows = false
 	crownRim.Parent = crownAtt
 	echoCrownRimLight = crownRim
 	table.insert(visualFxInstances, crownRim)
 
-	-- 4) Organic near-body acoustic motes (tiny pale-teal specks drifting off chest core; never rings/outlines)
+	-- 4) Organic near-chest acoustic motes (tiny pale-teal specks drifting off chest core; zero leg haze, never rings/outlines)
 	local oldMotesAtt = root:FindFirstChild("RZ_EchoMotesAtt")
 	if oldMotesAtt then
 		oldMotesAtt:Destroy()
 	end
+	local oldWispAtt = root:FindFirstChild("RZ_EchoWispAtt")
+	if oldWispAtt then
+		oldWispAtt:Destroy()
+	end
 	local motesAtt = Instance.new("Attachment")
 	motesAtt.Name = "RZ_EchoMotesAtt"
-	motesAtt.Position = Vector3.new(0, 2.8, -0.4)
+	motesAtt.Position = Vector3.new(0, 2.8 - IDLE_CROUCH * 0.85, -0.45 - IDLE_LEAN * 0.55)
 	motesAtt.Parent = root
 	table.insert(visualFxInstances, motesAtt)
 
@@ -829,66 +961,28 @@ local function rigEchoVisual(echoModel: Model)
 	motes.Name = "RZ_EchoCoreMotes"
 	motes.Color = SEQ_MOTE_PATROL
 	motes.Size = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.03),
-		NumberSequenceKeypoint.new(0.45, 0.07),
+		NumberSequenceKeypoint.new(0, 0.025),
+		NumberSequenceKeypoint.new(0.45, 0.055),
 		NumberSequenceKeypoint.new(1, 0),
 	})
 	motes.Transparency = NumberSequence.new({
 		NumberSequenceKeypoint.new(0, 1),
-		NumberSequenceKeypoint.new(0.2, 0.34),
-		NumberSequenceKeypoint.new(0.75, 0.60),
+		NumberSequenceKeypoint.new(0.2, 0.36),
+		NumberSequenceKeypoint.new(0.75, 0.64),
 		NumberSequenceKeypoint.new(1, 1),
 	})
-	motes.Lifetime = NumberRange.new(1.0, 2.0)
-	motes.Speed = NumberRange.new(0.22, 0.78)
+	motes.Lifetime = NumberRange.new(0.9, 1.7)
+	motes.Speed = NumberRange.new(0.18, 0.55)
 	motes.SpreadAngle = Vector2.new(180, 180)
-	motes.Drag = 2.0
-	motes.LightEmission = 0.60
-	motes.LightInfluence = 0.40
-	motes.Rate = 7
+	motes.Drag = 2.4
+	motes.LightEmission = 0.58
+	motes.LightInfluence = 0.42
+	motes.Rate = 5
 	motes.Enabled = false
 	motes.Parent = motesAtt
 	echoMotesEmitter = motes
-	table.insert(visualFxInstances, motes)
-
-	-- 5) Ultra-subtle lower-back shadow vapor (kept low & faint so it never obscures the upper-body silhouette)
-	local oldWispAtt = root:FindFirstChild("RZ_EchoWispAtt")
-	if oldWispAtt then
-		oldWispAtt:Destroy()
-	end
-	local wispAtt = Instance.new("Attachment")
-	wispAtt.Name = "RZ_EchoWispAtt"
-	wispAtt.Position = Vector3.new(0, 1.6, 0.35)
-	wispAtt.Parent = root
-	table.insert(visualFxInstances, wispAtt)
-
-	local wisp = Instance.new("ParticleEmitter")
-	wisp.Name = "RZ_EchoVoidWisp"
-	wisp.Color = SEQ_WISP_COLD
-	wisp.Size = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 1.1),
-		NumberSequenceKeypoint.new(0.5, 1.75),
-		NumberSequenceKeypoint.new(1, 2.1),
-	})
-	wisp.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 1),
-		NumberSequenceKeypoint.new(0.28, 0.90),
-		NumberSequenceKeypoint.new(0.72, 0.92),
-		NumberSequenceKeypoint.new(1, 1),
-	})
-	wisp.Lifetime = NumberRange.new(1.5, 2.5)
-	wisp.Speed = NumberRange.new(0.10, 0.36)
-	wisp.SpreadAngle = Vector2.new(180, 180)
-	wisp.RotSpeed = NumberRange.new(-16, 16)
-	wisp.Drag = 1.5
-	wisp.LightEmission = 0
-	wisp.LightInfluence = 0.45
-	wisp.Rate = 3
-	wisp.Enabled = false
-	wisp.Parent = wispAtt
-	echoWispEmitter = wisp
 	echoParticlesMode = "patrol"
-	table.insert(visualFxInstances, wisp)
+	table.insert(visualFxInstances, motes)
 
 	table.insert(echoConns, echoModel:GetAttributeChangedSignal("EchoState"):Connect(function()
 		if activeEcho ~= echoModel then return end
@@ -1049,24 +1143,24 @@ local function updateEchoPresence(
 		end
 	end
 
-	-- 2) Chest waveform anatomy spill: lights rib spikes, sternum, inner arms, neck cables, underside of jaw
+	-- 2) Tight chest-cavity cyan bounce: lights adjacent protruding ribs, sternum, and coiled inner forearms (no leg wash)
 	local lightsVisible = viewerDist < 74
 	if echoChestAtt and echoChestAtt.Parent then
-		echoChestAtt.Position = Vector3.new(0, 2.95 - pose.crouch * 0.85, -1.25 - pose.lean * 0.65)
+		echoChestAtt.Position = Vector3.new(-pose.torsoRoll * 2.0, 2.90 - pose.crouch * 0.85, -1.05 - pose.lean * 1.45)
 	end
 	if echoChestLight and echoChestLight.Parent then
 		echoChestLight.Enabled = lightsVisible
 		if lightsVisible then
 			if isHostile then
 				echoChestLight.Color = COL_CHASE_LIGHT
-				echoChestLight.Brightness = if reduced then 2.85 else (2.70 + pulseWave * 0.65)
-				echoChestLight.Range = 13.5
+				echoChestLight.Brightness = if reduced then 2.45 else (2.30 + pulseWave * 0.55)
+				echoChestLight.Range = 10.5
 			else
-				local alertBoost = noiseFlare * 0.75 + (if isInvestigate then 0.30 else 0)
-				local breath = if reduced then 0.05 else (pulseWave * 0.28 - 0.10)
+				local alertBoost = noiseFlare * 0.65 + (if isInvestigate then 0.25 else 0)
+				local breath = if reduced then 0.04 else (pulseWave * 0.22 - 0.08)
 				echoChestLight.Color = COL_CHEST_TEAL:Lerp(COL_CHEST_TEAL_HI, math.clamp(noiseFlare * 0.70, 0, 1))
-				echoChestLight.Brightness = 2.0 + alertBoost + breath
-				echoChestLight.Range = 11.0 + noiseFlare * 1.8 + (if isInvestigate then 0.8 else 0)
+				echoChestLight.Brightness = 1.75 + alertBoost + breath
+				echoChestLight.Range = 7.6 + noiseFlare * 1.2 + (if isInvestigate then 0.5 else 0)
 			end
 		end
 	end
@@ -1075,42 +1169,42 @@ local function updateEchoPresence(
 	if echoAuraLight and echoAuraLight.Parent then
 		echoAuraLight.Enabled = lightsVisible
 		if lightsVisible then
-			local baseB = math.clamp(echoAuraBaseBrightness, 1.0, 1.35)
-			local baseR = math.clamp(echoAuraBaseRange, 8.5, 11.0)
+			local baseB = math.clamp(echoAuraBaseBrightness, 0.65, 0.85)
+			local baseR = math.clamp(echoAuraBaseRange, 6.5, 7.6)
 			if isHostile then
 				echoAuraLight.Color = COL_DANGER_RED
 				echoAuraLight.Brightness = if reduced then (baseB * 1.55) else (baseB * (1.45 + pulseWave * 0.45))
-				echoAuraLight.Range = baseR + 2.5
+				echoAuraLight.Range = baseR + 2.0
 			else
-				local breath = if reduced then 0.04 else (pulseWave * 0.18 - 0.06)
+				local breath = if reduced then 0.03 else (pulseWave * 0.12 - 0.05)
 				echoAuraLight.Color = COL_AURA_TEAL:Lerp(COL_CHEST_TEAL_HI, math.clamp(noiseFlare * 0.55, 0, 1))
-				echoAuraLight.Brightness = baseB + noiseFlare * 0.55 + (if isInvestigate then 0.20 else 0) + breath
-				echoAuraLight.Range = baseR + noiseFlare * 1.4
+				echoAuraLight.Brightness = baseB + noiseFlare * 0.40 + (if isInvestigate then 0.14 else 0) + breath
+				echoAuraLight.Range = baseR + noiseFlare * 0.9
 			end
 		end
 	end
 
-	-- 4) Tight face-waveform glow (Range 4.2): visibly illuminates chin, jaw, cheekbones, and upper neck cables
+	-- 4) Soft lower-jaw acoustic bounce (Range 3.2): subtly catches fissured chin/jaw without brightening dark crown or slit
 	if echoFaceLight and echoFaceLight.Parent then
 		local faceOn = viewerDist < 68
 		echoFaceLight.Enabled = faceOn
 		if faceOn then
 			if isHostile then
 				echoFaceLight.Color = COL_FACE_GLOW_CHASE
-				echoFaceLight.Brightness = if reduced then 2.05 else (1.95 + pulseWave * 0.40)
-				echoFaceLight.Range = 4.8
+				echoFaceLight.Brightness = if reduced then 1.55 else (1.45 + pulseWave * 0.30)
+				echoFaceLight.Range = 4.0
 			else
-				local breath = if reduced then 0.0 else (pulseWave * 0.18 - 0.06)
+				local breath = if reduced then 0.0 else (pulseWave * 0.12 - 0.04)
 				echoFaceLight.Color = COL_FACE_GLOW_COLD
-				echoFaceLight.Brightness = 1.45 + noiseFlare * 0.45 + (if isInvestigate then 0.20 else 0) + breath
-				echoFaceLight.Range = 4.2 + noiseFlare * 0.4
+				echoFaceLight.Brightness = 0.85 + noiseFlare * 0.35 + (if isInvestigate then 0.15 else 0) + breath
+				echoFaceLight.Range = 3.2 + noiseFlare * 0.35
 			end
 		end
 	end
 
-	-- 5) Upper-dorsal crown/shoulder rim light (+Z behind skull): separates skull & shoulders from dark ceiling
+	-- 5) Upper-dorsal crown/shoulder rim light (+Z behind/above skull): sculpts top planes while lower body stays in gloom
 	if echoCrownAtt and echoCrownAtt.Parent then
-		echoCrownAtt.Position = Vector3.new(0.45, 6.2 - pose.crouch * 0.85, 1.35)
+		echoCrownAtt.Position = Vector3.new(0.35 - pose.torsoRoll * 2.5, 5.9 - pose.crouch * 0.85, 1.25 - pose.lean * 2.0)
 	end
 	if echoCrownRimLight and echoCrownRimLight.Parent then
 		local rimOn = viewerDist < 72
@@ -1118,27 +1212,28 @@ local function updateEchoPresence(
 		if rimOn then
 			if isHostile then
 				echoCrownRimLight.Color = COL_CROWN_RIM_CHASE
-				echoCrownRimLight.Brightness = if reduced then 2.05 else (1.95 + pulseWave * 0.45)
-				echoCrownRimLight.Range = 10.0
+				echoCrownRimLight.Brightness = if reduced then 2.05 else (1.95 + pulseWave * 0.40)
+				echoCrownRimLight.Range = 8.8
 			else
-				local breath = if reduced then 0.0 else (pulseWave * 0.16 - 0.06)
+				local breath = if reduced then 0.0 else (pulseWave * 0.14 - 0.05)
 				echoCrownRimLight.Color = COL_CROWN_RIM_COLD
-				echoCrownRimLight.Brightness = 1.45 + noiseFlare * 0.40 + (if isInvestigate then 0.22 else 0) + breath
-				echoCrownRimLight.Range = 8.5 + noiseFlare * 1.2
+				echoCrownRimLight.Brightness = 1.55 + noiseFlare * 0.35 + (if isInvestigate then 0.20 else 0) + breath
+				echoCrownRimLight.Range = 7.4 + noiseFlare * 0.9
 			end
 		end
 	end
 
-	-- Act 1 blind face scar catch: matte Slate (never glowing eyes), lifted so face glow reads the slit cleanly
+	-- Act 1 blind face scar catch: dimmer recessed Slate (brightens slightly on heard sound, never cartoon bright)
 	if sightStage <= 0 then
+		local scarColor = COL_BLIND_SCAR_SLATE:Lerp(COL_BLIND_SCAR_ALERT, math.clamp(noiseFlare * 0.65, 0, 1))
 		for _, eyePart in ipairs(blindEyeParts) do
 			if eyePart.Parent and eyePart.Material ~= Enum.Material.Neon then
-				eyePart.Color = COL_BLIND_SCAR_SLATE
+				eyePart.Color = scarColor
 			end
 		end
 	end
 
-	-- 6) Organic near-body acoustic motes & faint lower-back shadow vapor (zero geometric rings or outlines)
+	-- 6) Organic near-chest acoustic motes (zero cyan leg haze, zero geometric rings or outlines)
 	local particlesOn = viewerDist < 66
 	local mode = if isHostile then "chase" elseif isAlert then "alert" else "patrol"
 	local modeChanged = (mode ~= echoParticlesMode)
@@ -1158,19 +1253,8 @@ local function updateEchoPresence(
 					echoMotesEmitter.Color = SEQ_MOTE_PATROL
 				end
 			end
-			local baseRate = if isHostile then 24 elseif isAlert then 16 else 7
-			echoMotesEmitter.Rate = if reduced then math.max(3, math.floor(baseRate * 0.45)) else baseRate
-		end
-	end
-
-	if echoWispEmitter and echoWispEmitter.Parent then
-		echoWispEmitter.Enabled = particlesOn
-		if particlesOn then
-			if modeChanged then
-				echoWispEmitter.Color = if mode == "chase" then SEQ_WISP_CHASE else SEQ_WISP_COLD
-			end
-			local wispRate = if isHostile or isAlert then 5 else 3
-			echoWispEmitter.Rate = if reduced then 1 else wispRate
+			local baseRate = if isHostile then 22 elseif isAlert then 14 else 5
+			echoMotesEmitter.Rate = if reduced then math.max(2, math.floor(baseRate * 0.45)) else baseRate
 		end
 	end
 end
@@ -1250,28 +1334,48 @@ local function stepEchoVisualLocomotion(dt: number)
 	local moving = smoothSpeed > 1.2
 	idleClock += dt
 
-	-- Per-state pose targets
-	local tCrouch, tLean, tHeadPitch, tHeadYaw, tHeadRoll = 0.15, 0.12, 0.08, 0, 0
-	local tArmFwd, tArmOut, tElbow, tArmSwing, tLunge, tReachR = 0.05, 0.06, 0.25, 0.30, 0, 0
+	-- Per-state pose targets (coiled asymmetric predator baseline at idle/zero velocity; cancels A-pose splay)
+	local tCrouch, tLean, tHeadPitch, tHeadYaw, tHeadRoll = IDLE_CROUCH, IDLE_LEAN, IDLE_HEAD_PITCH, IDLE_HEAD_YAW, IDLE_HEAD_ROLL
+	local tArmFwd, tArmOutL, tArmOutR, tElbow, tArmSwing, tLunge, tReachR = IDLE_ARM_FWD, IDLE_ARM_OUT_L, IDLE_ARM_OUT_R, IDLE_ELBOW, 0.30, 0, 0
+	local tArmL, tArmR, tElbL, tElbR = IDLE_ARM_L, IDLE_ARM_R, IDLE_ELB_L, IDLE_ELB_R
+	local tElbRollL, tElbRollR = IDLE_ELB_ROLL_L, IDLE_ELB_ROLL_R
+	local tStanceL, tStanceR = IDLE_STANCE_L, IDLE_STANCE_R
+	local tTorsoYaw, tTorsoRoll, tSway = IDLE_TORSO_YAW, IDLE_TORSO_ROLL, IDLE_SWAY
 	if isCapture then
-		tCrouch, tLean, tHeadPitch, tHeadRoll = 0.55, 0.55, -0.15, 0
-		tArmFwd, tArmOut, tElbow, tArmSwing, tLunge = 1.45, 0.35, 0.1, 0, 0.9
+		tCrouch, tLean, tHeadPitch, tHeadYaw, tHeadRoll = 0.55, 0.55, -0.15, 0, 0
+		tArmFwd, tArmOutL, tArmOutR, tElbow, tArmSwing, tLunge = 1.45, 0.25, 0.25, 0.15, 0, 0.9
+		tArmL, tArmR, tElbL, tElbR = 0, 0, 0, 0
+		tElbRollL, tElbRollR = -0.18, 0.18
+		tStanceL, tStanceR = 0, 0
+		tTorsoYaw, tTorsoRoll, tSway = 0, 0, 0
 	elseif isChase then
-		tCrouch, tLean, tHeadPitch = 0.75, 0.5, 0.35
-		tArmFwd, tArmOut, tElbow, tArmSwing = 0.85, 0.28, 0.35, 0.22
+		tCrouch, tLean, tHeadPitch, tHeadYaw, tHeadRoll = 0.75, 0.52, 0.22, 0, 0.12
+		tArmFwd, tArmOutL, tArmOutR, tElbow, tArmSwing = 0.85, 0.14, 0.14, 0.48, 0.22
+		tArmL, tArmR, tElbL, tElbR = 0, 0, 0, 0
+		tElbRollL, tElbRollR = -0.22, 0.22
+		tStanceL, tStanceR = 0, 0
+		tTorsoYaw, tTorsoRoll, tSway = 0, 0.05, 0
 	elseif isInvestigate then
-		tCrouch, tLean, tHeadPitch = 0.45, 0.3, 0.15
+		tCrouch, tLean, tHeadPitch = 0.50, 0.38, 0.10
 		tHeadYaw = math.sin(idleClock * (if isLost then 2.3 else 0.9)) * (if isLost then 0.75 else 0.55)
-		tHeadRoll = 0.22 + math.sin(idleClock * 0.6) * 0.08
-		tArmFwd, tArmOut, tElbow, tArmSwing, tReachR = 0.2, 0.1, 0.5, 0.2, 0.55
+		tHeadRoll = 0.24 + math.sin(idleClock * 0.6) * 0.08
+		tArmFwd, tArmOutL, tArmOutR, tElbow, tArmSwing, tReachR = 0.16, -0.06, 0.02, 0.50, 0.2, 0.45
+		tArmL, tArmR, tElbL, tElbR = -0.04, 0.12, 0, 0.18
+		tElbRollL, tElbRollR = -0.08, 0.12
+		tStanceL, tStanceR = if moving then 0 else -0.18, if moving then 0 else 0.18
+		tTorsoYaw, tTorsoRoll, tSway = -math.rad(10), math.rad(5), -0.06
 	elseif moving then
-		-- stalking patrol walk: hunched, arms dangling loose
-		tCrouch, tLean, tHeadPitch = 0.35, 0.22, 0.12
-		tArmFwd, tArmOut, tElbow, tArmSwing = 0.1, 0.08, 0.3, 0.38
+		-- stalking patrol walk: hunched, elbows coiled forward-downward, zero A-pose splay
+		tCrouch, tLean, tHeadPitch, tHeadYaw, tHeadRoll = 0.40, 0.28, 0.08, 0.06, 0.12
+		tArmFwd, tArmOutL, tArmOutR, tElbow, tArmSwing = 0.12, -0.06, -0.04, 0.44, 0.38
+		tArmL, tArmR, tElbL, tElbR = 0, 0.08, 0, 0.10
+		tElbRollL, tElbRollR = -0.08, 0.08
+		tStanceL, tStanceR = 0, 0
+		tTorsoYaw, tTorsoRoll, tSway = -math.rad(5), math.rad(4), 0
 	else
-		-- idle: slow breathing, drifting head, dangling arms
-		tHeadYaw = math.sin(idleClock * 0.37) * 0.3
-		tHeadRoll = math.sin(idleClock * 0.23) * 0.12
+		-- standing predatory idle: coiled 3/4 hunch, crooked arms, staggered stance, subtle listening drift
+		tHeadYaw = IDLE_HEAD_YAW + math.sin(idleClock * 0.37) * 0.12
+		tHeadRoll = IDLE_HEAD_ROLL + math.sin(idleClock * 0.23) * 0.07
 	end
 
 	-- Server-chosen dwell act (Look / Crouch / Fidget / Still) while standing in Patrol
@@ -1288,8 +1392,15 @@ local function stepEchoVisualLocomotion(dt: number)
 		tHeadYaw = a.headYaw or tHeadYaw
 		tHeadRoll = a.headRoll or tHeadRoll
 		tArmFwd = a.armFwd or tArmFwd
-		tArmOut = a.armOut or tArmOut
+		if a.armOut ~= nil then
+			tArmOutL = a.armOut - 0.10
+			tArmOutR = a.armOut - 0.04
+		end
 		tElbow = a.elbow or tElbow
+		tArmL, tArmR = a.armL, a.armR
+		tElbL, tElbR = a.elbL, a.elbR
+		tTorsoYaw = a.torsoYaw
+		tSway = a.sway
 
 		-- claw scrape sound on each dig stroke
 		local beat = math.floor(actT * 6.5 / math.pi)
@@ -1317,14 +1428,19 @@ local function stepEchoVisualLocomotion(dt: number)
 	local function blendLimb(key: string, target: number)
 		poseAny[key] += (target - poseAny[key]) * limbAlpha
 	end
-	blendLimb("armL", if act then act.armL else 0)
-	blendLimb("armR", if act then act.armR else 0)
-	blendLimb("elbL", if act then act.elbL else 0)
-	blendLimb("elbR", if act then act.elbR else 0)
+	blendLimb("armL", tArmL)
+	blendLimb("armR", tArmR)
+	blendLimb("elbL", tElbL)
+	blendLimb("elbR", tElbR)
+	blendLimb("elbRollL", tElbRollL)
+	blendLimb("elbRollR", tElbRollR)
 	blendLimb("legL", if act then act.legL else 0)
 	blendLimb("legR", if act then act.legR else 0)
-	blendLimb("torsoYaw", if act then act.torsoYaw else 0)
-	blendLimb("sway", if act then act.sway else 0)
+	blendLimb("stanceL", tStanceL)
+	blendLimb("stanceR", tStanceR)
+	blendLimb("torsoYaw", tTorsoYaw)
+	blendLimb("torsoRoll", tTorsoRoll)
+	blendLimb("sway", tSway)
 	pose.breathAmt += ((if act then act.breathAmt else 1) - pose.breathAmt) * poseAlpha
 	pose.crouch += (tCrouch - pose.crouch) * poseAlpha
 	pose.lean += (tLean - pose.lean) * poseAlpha
@@ -1332,12 +1448,12 @@ local function stepEchoVisualLocomotion(dt: number)
 	pose.headYaw += (tHeadYaw - pose.headYaw) * headAlpha
 	pose.headRoll += (tHeadRoll - pose.headRoll) * headAlpha
 	pose.armFwd += (tArmFwd - pose.armFwd) * poseAlpha
-	pose.armOut += (tArmOut - pose.armOut) * poseAlpha
+	pose.armOutL += (tArmOutL - pose.armOutL) * poseAlpha
+	pose.armOutR += (tArmOutR - pose.armOutR) * poseAlpha
 	pose.elbow += (tElbow - pose.elbow) * poseAlpha
 	pose.armSwing += (tArmSwing - pose.armSwing) * poseAlpha
 	pose.lunge += (tLunge - pose.lunge) * poseAlpha
 	pose.reachR += (tReachR - pose.reachR) * poseAlpha
-	currentLean = pose.lean
 
 	-- Gait phase: advance so stride length roughly matches ground speed (minimises foot sliding)
 	gaitWeight += ((if moving then 1 else 0) - gaitWeight) * (1 - math.exp(-8 * dt))
@@ -1409,15 +1525,15 @@ local function stepEchoVisualLocomotion(dt: number)
 	end
 
 	local base = CFrame.new(swayX + pose.sway, bobY - pose.crouch, -pose.lunge) * CFrame.Angles(0, relYaw, 0)
-	local torsoCF = base * pivot(joints.Pelvis, CFrame.Angles(-pose.lean - breath * 0.025, twist + pose.torsoYaw, rollZ - pose.sway * 0.6))
+	local torsoCF = base * pivot(joints.Pelvis, CFrame.Angles(-pose.lean - breath * 0.025, twist + pose.torsoYaw, rollZ + pose.torsoRoll - pose.sway * 0.6))
 	local headCF = torsoCF
-		* pivot(joints.Neck, CFrame.Angles(pose.lean * 0.75 + pose.headPitch, pose.headYaw, pose.headRoll)
+		* pivot(joints.Neck, CFrame.Angles(pose.lean * 0.85 + pose.headPitch, pose.headYaw, pose.headRoll)
 			* twitchCurrent * idleJerkCurrent)
 	local coreShake = if (isChase or isCapture) and not reduced
 		then CFrame.new((math.random() * 2 - 1) * 0.025, (math.random() * 2 - 1) * 0.025, 0)
 		else CFrame.new()
 
-	-- Legs: crouch handled by symmetric thigh/knee flex so feet stay roughly under the hips
+	-- Legs: crouch + staggered idle stance (equal floor height for both feet)
 	local thighSeg = math.max(1, (joints.HipL - joints.KneeL).Magnitude)
 	local crouchFlex = math.acos(math.clamp(1 - pose.crouch / (2 * thighSeg), -1, 1))
 	local legCF: { [string]: CFrame } = {}
@@ -1428,7 +1544,8 @@ local function stepEchoVisualLocomotion(dt: number)
 		local phiS = phi + (if s == "L" then 0 else math.pi)
 		local swingFwd = math.max(0, math.cos(phiS))
 		local lift = if s == "L" then pose.legL else pose.legR
-		local thighPitch = crouchFlex + gaitWeight * pose.gaitAmp * math.sin(phiS) + lift
+		local stance = if s == "L" then pose.stanceL else pose.stanceR
+		local thighPitch = crouchFlex + stance + gaitWeight * pose.gaitAmp * math.sin(phiS) + lift
 		local kneeBend = 2 * crouchFlex + gaitWeight * (0.25 + pose.gaitAmp * 1.3) * swingFwd + lift * 1.7
 		local splay = (if hip.X >= 0 then 1 else -1) * math.rad(2.5)
 		local thigh = base * pivot(hip, CFrame.Angles(thighPitch, 0, splay))
@@ -1436,7 +1553,7 @@ local function stepEchoVisualLocomotion(dt: number)
 		shinCF[s] = thigh * pivot(knee, CFrame.Angles(-kneeBend, 0, 0))
 	end
 
-	-- Arms: hang against gravity (compensate torso lean), swing opposite to same-side leg
+	-- Arms: hang against gravity (compensate torso lean), cancel A-pose splay, hook elbows inward for predatory silhouette
 	local uarmCF: { [string]: CFrame } = {}
 	local farmCF: { [string]: CFrame } = {}
 	for _, s in ipairs({ "L", "R" }) do
@@ -1450,9 +1567,11 @@ local function stepEchoVisualLocomotion(dt: number)
 		local claw = if isChase and not reduced then math.sin(idleClock * 9 + (if s == "L" then 0 else 2)) * 0.12 else 0
 		local extraArm = if s == "L" then pose.armL else pose.armR
 		local extraElb = if s == "L" then pose.elbL else pose.elbR
-		local upper = torsoCF * pivot(sh, CFrame.Angles(pose.lean + pose.armFwd + reach + swing + extraArm, 0, outSign * pose.armOut))
+		local armOut = if s == "L" then pose.armOutL else pose.armOutR
+		local elbRoll = if s == "L" then pose.elbRollL else pose.elbRollR
+		local upper = torsoCF * pivot(sh, CFrame.Angles(pose.lean + pose.armFwd + reach + swing + extraArm, 0, outSign * armOut))
 		uarmCF[s] = upper
-		farmCF[s] = upper * pivot(el, CFrame.Angles(pose.elbow + extraElb + reach * 0.4 + claw + gaitWeight * 0.15 * math.max(0, -math.sin(phiS)), 0, 0))
+		farmCF[s] = upper * pivot(el, CFrame.Angles(pose.elbow + extraElb + reach * 0.4 + claw + gaitWeight * 0.15 * math.max(0, -math.sin(phiS)), 0, elbRoll))
 	end
 
 	for _, entry in ipairs(visualJoints) do
@@ -1463,7 +1582,8 @@ local function stepEchoVisualLocomotion(dt: number)
 			if bone == "head" then
 				cf = headCF
 			elseif bone == "core" then
-				cf = torsoCF * coreShake
+				-- Recess chest waveform +0.05 studs deeper inside the sculpted protruding ribcage
+				cf = torsoCF * CFrame.new(0, 0, 0.05) * coreShake
 			elseif bone == "uarm" and uarmCF[s] then
 				cf = uarmCF[s]
 			elseif bone == "farm" and farmCF[s] then

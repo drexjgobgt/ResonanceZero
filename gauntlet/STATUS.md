@@ -22,16 +22,19 @@ Baseline: `captures/base_r1` (commit cc0371e, flashlight ON). `base_r0` had the 
 | P2 flashlight | r4 | same (aa3ee18) | WON, margin 2 (brighter defined hot spot, better material reveal, darker edges) | lost 5 vs Amnesia: The Bunker | yes: 3f45b88 |
 | P3 echo presence | r1 | Gemini Neon, acct 2 (863ede1) | LOST, margin 3 (outline and rings read as debug UI) | lost 5 | no |
 | P3 echo presence | r2 | same (803ab4b) | WON, margin 2 (glowing face, bloom, darker contrast) | lost 4 vs SCP: SL | yes: 81f6af6 |
+| P3 echo presence | r6 | same (4e01caa) | WON, margin 4 (r3 look with r5 pose reads in the dark; shipped Echo vanished to black in 00/01) | lost 4 vs SCP: SL (neon decals, stiff stance) | yes: see log |
 | P3 echo presence | r5 | same (61c2957) | LOST, margin 3 (pose now shows, but plain Leather read as smooth clay mannequin; r3's mottled ribs and claws won) | lost 5 vs SCP: SL | no |
 | P3 echo presence | r4 | same (0152ef7) | LOST, margin 2 (dark flesh read as grey clay, face slit lost its menace, hunch pose never showed) | lost 5 | no |
 | P3 echo presence | r3 | same (453aae3) | WON, margin 2 (light sculpts the body; albedo now too pale) | lost 5 vs SCP: SL | yes: 39dd803 |
 | P4 encounter | r1 | Gemini Neon, acct 3 (23e97ca) | WON, margin 4 | lost 5 vs Alien: Isolation | yes: 68edca7 |
 | P4 encounter | r2 | same (d86c5a6) | LOST, margin 4 (3D head read as a toy in the dark) | lost 5 | no |
-| P4 encounter | r5 | same (9b1804f) | WON, margin 3 (face lands at 200 ms, tighter canted peak; static hold 200-350 ms, over-zoom crops an eye at 950+) | lost 4 vs Alien: Isolation (flat 2D skull) | yes: see log |
+| P4 encounter | r5 | same (9b1804f) | WON, margin 3 (face lands at 200 ms, tighter canted peak; static hold 200-350 ms, over-zoom crops an eye at 950+) | lost 4 vs Alien: Isolation (flat 2D skull) | yes: d967898 |
 | P4 encounter | r4 | same (f0d6580) | LOST, margin 4 (flat geometric face overlays read as cartoon; r3's red/cyan bloom kept) | lost 5 | no |
 | P4 encounter | r3 | same (9c0c436) | WON, margin 4 (red lunge flash, full bleed, closer push, clean aftermath) | lost 4 vs Alien: Isolation (reads as 2D overlay) | yes: 2e05e86 |
 
 Render note (2026-12-15): in Studio play, local lights barely render. A Brightness 10 SpotLight 3 studs in front of the camera adds under 1 luma to a wall 10 studs away, and disabling all three flashlight lights changes nothing. Lighting carries RBX_LightingTechnologyUnifiedMigration; MCP cannot read Lighting.Technology. Flashlight rounds are paused until the render path is confirmed.
+
+Capture switch (2026-12-15): Studio was reopened maximised, so frames from base8 / p3_best8 on are 1550x654 via PrintWindow (works when Studio is covered). Do not mix with older sets.
 
 Shot 05 (echo_close) frames the Echo wherever it roams, so it is not comparable between sessions; drop it from P1/P2 packets.
 
