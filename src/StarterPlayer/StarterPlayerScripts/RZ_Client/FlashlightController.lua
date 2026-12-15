@@ -1,10 +1,12 @@
 --!strict
 -- StarterPlayerScripts.RZ_Client.FlashlightController
 -- Flashlight toggle [F], battery drain/regen, low-battery & fear/entity-stress output modulation
--- (respects ReduceFlashing & ReducedMotionEnabled), and a camera-aligned 3-layer handheld torch rig:
---   1) Main shadow-casting hot-spot SpotLight (tight bright core, 20-30+ stud throw)
---   2) Shadowless wide spill SpotLight (soft cone edge + warm room spill)
---   3) Shadowless forward-low near-field PointLight (floor & close-wall bounce fill)
+-- (respects ReduceFlashing & ReducedMotionEnabled), and a camera-aligned 3-layer handheld torch rig
+-- hosted on tiny invisible anchored BaseParts in workspace (never Terrain Attachments, which Roblox
+-- spatially culls far from origin):
+--   1) Main shadow-casting hot-spot SpotLight (tight, bright 24-deg disc, 60-stud throw)
+--   2) Shadowless soft penumbra SpotLight (54-deg warm cone edge, drops to shadow outside beam)
+--   3) Shadowless forward-low near-field PointLight (restrained floor & foreground bounce)
 -- Zero camera motion (never writes Camera.CFrame or FieldOfView).
 
 local ContextActionService = game:GetService("ContextActionService")
@@ -23,37 +25,41 @@ local AudioController = require(script.Parent:WaitForChild("AudioController"))
 
 local FlashlightController = {}
 
--- === Optical rig constants (handheld torch profile) ===
+-- === Optical rig constants (high-contrast handheld parabolic torch profile) ===
 -- Main beam (ONLY shadow-casting light on the rig; one per player is mobile-safe)
-local HOTSPOT_BRIGHTNESS = 18.0
-local HOTSPOT_ANGLE = 32
+local HOTSPOT_BRIGHTNESS = 38.0
+local HOTSPOT_ANGLE = 24
 local HOTSPOT_RANGE = 60
 
--- Wide soft cone edge + ambient room spill (shadowless, cheap deferred light)
-local SPILL_BRIGHTNESS = 3.6
-local SPILL_ANGLE = 84
-local SPILL_RANGE = 38
+-- Soft penumbra / cone edge around the hot disc (shadowless; drops to dark outside 54 deg)
+local SPILL_BRIGHTNESS = 2.8
+local SPILL_ANGLE = 54
+local SPILL_RANGE = 36
 
--- Subtle forward-low near-field fill so the floor right in front of the player is never black
-local NEAR_FILL_BRIGHTNESS = 1.7
-local NEAR_FILL_RANGE = 16
+-- Restrained near-field bounce so dark foreground floors/walls never crush to pure black,
+-- without washing out off-axis props (white trays / red boxes) outside the beam
+local NEAR_FILL_BRIGHTNESS = 0.85
+local NEAR_FILL_RANGE = 14
 
 -- Slightly warm halogen palette for FL_Standard (counteracts cool facility ColorCorrection tint
--- and gives a natural reflector gradient from crisp warm-white core to warmer amber-cream spill)
-local STANDARD_CORE_COLOR = Color3.fromRGB(255, 242, 218)
-local STANDARD_SPILL_COLOR = Color3.fromRGB(255, 224, 180)
-local STANDARD_FILL_COLOR = Color3.fromRGB(240, 214, 178)
+-- and gives a natural reflector gradient from crisp warm-white core to warmer amber penumbra)
+local STANDARD_CORE_COLOR = Color3.fromRGB(255, 245, 224)
+local STANDARD_SPILL_COLOR = Color3.fromRGB(255, 220, 172)
+local STANDARD_FILL_COLOR = Color3.fromRGB(235, 206, 168)
 local LOW_BATTERY_SAG_COLOR = Color3.fromRGB(255, 196, 128)
 local STRESS_DRAIN_COLOR = Color3.fromRGB(210, 224, 220)
 
--- Handheld camera-space offsets (read-only Camera.CFrame; never modifies camera)
-local HANDHELD_OFFSET = Vector3.new(0.36, -0.34, -0.18)
-local FILL_OFFSET = Vector3.new(0.14, -0.78, -1.45)
-local FOCUS_RAY_DIST = 48
+-- Handheld camera-space offsets (read-only Camera.CFrame; never modifies camera).
+-- Forward -0.82 places the emitter cleanly ahead of the local character's head/torso
+-- (like an outstretched handheld torch) so Shadows=true never self-occludes on the avatar.
+local HANDHELD_OFFSET = Vector3.new(0.28, -0.24, -0.82)
+local FILL_OFFSET = Vector3.new(0.12, -0.72, -1.35)
+local FOCUS_RAY_DIST = 52
 local MIN_FOCUS_DIST = 4.0
-local MAX_FOCUS_DIST = 32.0
-local CLOSE_WALL_START_DIST = 7.5
-local CLOSE_WALL_SPAN = 6.0
+local MAX_FOCUS_DIST = 34.0
+local CLOSE_WALL_START_DIST = 7.0
+local CLOSE_WALL_SPAN = 5.5
+local TELEPORT_SNAP_DIST = 3.5
 
 -- Skin preview lookup from Config.Cosmetics.Flashlights
 local skinColorById: { [string]: Color3 } = {}
@@ -83,23 +89,34 @@ local dipTimer = 0
 local dipHoldLeft = 0
 local dipTarget = 1
 local steadyClock = 0
+local lastCamPos: Vector3? = nil
 
--- Local-only world-space attachments & lights on workspace.Terrain (survive respawn, zero self-shadowing)
-local beamAttachment: Attachment? = nil
+-- Local-only invisible anchored BaseParts in workspace (guaranteed spatial grid & Future lighting support)
+local rigFolder: Folder? = nil
+local beamPart: Part? = nil
 local hotSpotLight: SpotLight? = nil
 local spillConeLight: SpotLight? = nil
-local fillAttachment: Attachment? = nil
+local fillPart: Part? = nil
 local nearFillLight: PointLight? = nil
-local dustAttachment: Attachment? = nil
+local dustPart: Part? = nil
 local dustEmitter: ParticleEmitter? = nil
 
 -- Cached character/server-light refs to avoid tree searches and table allocations every RenderStepped
 local cachedChar: Model? = nil
 local cachedServerSpot: SpotLight? = nil
 local cachedRayChar: Model? = nil
-local rayParams = RaycastParams.new()
-rayParams.FilterType = Enum.RaycastFilterType.Exclude
-rayParams.RespectCanCollide = true
+local cachedRayFolder: Folder? = nil
+local charShadowsMuted = false
+local charShadowsMutedModel: Model? = nil
+
+-- Raycast params: one for solid collidable aim targets, one for opaque shadow-casting near geometry
+local aimRayParams = RaycastParams.new()
+aimRayParams.FilterType = Enum.RaycastFilterType.Exclude
+aimRayParams.RespectCanCollide = true
+
+local nearRayParams = RaycastParams.new()
+nearRayParams.FilterType = Enum.RaycastFilterType.Exclude
+nearRayParams.RespectCanCollide = false
 
 local function isReducedFlashing(): boolean
 	return reduceFlashing or GuiService.ReducedMotionEnabled
@@ -109,6 +126,37 @@ local function disableHeldShadows(held: Instance)
 	for _, desc in ipairs(held:GetDescendants()) do
 		if desc:IsA("BasePart") and desc.CastShadow then
 			desc.CastShadow = false
+		end
+	end
+end
+
+-- Locally disable CastShadow on the local player's own avatar parts while in first person so the
+-- shadow-casting hotspot never self-occludes on Head/UpperTorso/Accessories (does not replicate).
+local function setLocalCharacterShadowsMuted(char: Model, mute: boolean)
+	if charShadowsMuted == mute and charShadowsMutedModel == char then
+		return
+	end
+	charShadowsMuted = mute
+	charShadowsMutedModel = char
+
+	local held = char:FindFirstChild("RZ_EquippedFlashlight")
+	for _, desc in ipairs(char:GetDescendants()) do
+		if desc:IsA("BasePart") then
+			if held and desc:IsDescendantOf(held) then
+				desc.CastShadow = false
+			elseif mute then
+				if desc:GetAttribute("RZ_OrigCastShadow") == nil then
+					desc:SetAttribute("RZ_OrigCastShadow", desc.CastShadow)
+				end
+				if desc.CastShadow then
+					desc.CastShadow = false
+				end
+			else
+				local orig = desc:GetAttribute("RZ_OrigCastShadow")
+				if typeof(orig) == "boolean" then
+					desc.CastShadow = orig
+				end
+			end
 		end
 	end
 end
@@ -160,32 +208,67 @@ local function resolveBeamPalette(serverSpot: SpotLight?): (Color3, Color3, Colo
 		return STANDARD_CORE_COLOR, STANDARD_SPILL_COLOR, STANDARD_FILL_COLOR
 	end
 
-	-- Keep a hotter, slightly cleaner core while preserving the cosmetic skin's signature hue in the spill & fill
+	-- Keep a hotter, slightly cleaner core while preserving the cosmetic skin's signature hue in the penumbra & fill
 	local coreColor = baseColor:Lerp(Color3.fromRGB(255, 250, 242), 0.24)
 	local spillColor = baseColor
-	local fillColor = baseColor:Lerp(Color3.fromRGB(240, 224, 200), 0.15)
+	local fillColor = baseColor:Lerp(Color3.fromRGB(235, 216, 190), 0.18)
 	return coreColor, spillColor, fillColor
 end
 
-local function ensureLocalRig(): boolean
-	local terrain = workspace.Terrain
-	if not terrain then return false end
+local function createEmitterPart(name: string, parent: Instance): Part
+	local p = Instance.new("Part")
+	p.Name = name
+	p.Size = Vector3.new(0.2, 0.2, 0.2)
+	p.Transparency = 1
+	p.Anchored = true
+	p.CanCollide = false
+	p.CanQuery = false
+	p.CanTouch = false
+	p.CastShadow = false
+	p.Massless = true
+	p.Parent = parent
+	return p
+end
 
-	if not (beamAttachment and beamAttachment.Parent == terrain) then
-		local exBeam = terrain:FindFirstChild("RZ_FP_BeamAtt")
-		if exBeam and exBeam:IsA("Attachment") then
-			beamAttachment = exBeam
-		else
-			local att = Instance.new("Attachment")
-			att.Name = "RZ_FP_BeamAtt"
-			att.Parent = terrain
-			beamAttachment = att
+local function cleanupLegacyTerrainAttachments()
+	local terrain = workspace.Terrain
+	if not terrain then
+		return
+	end
+	for _, legacyName in ipairs({ "RZ_FP_BeamAtt", "RZ_FP_FillAtt", "RZ_FP_DustAtt" }) do
+		local old = terrain:FindFirstChild(legacyName)
+		if old then
+			old:Destroy()
 		end
 	end
-	local bAtt = beamAttachment :: Attachment
+end
 
-	if not (hotSpotLight and hotSpotLight.Parent == bAtt) then
-		local exHot = bAtt:FindFirstChild("RZ_FP_HotSpot")
+local function ensureLocalRig(): boolean
+	if not (rigFolder and rigFolder.Parent == workspace) then
+		local exFolder = workspace:FindFirstChild("RZ_LocalFlashlightRig")
+		if exFolder and exFolder:IsA("Folder") then
+			rigFolder = exFolder
+		else
+			local f = Instance.new("Folder")
+			f.Name = "RZ_LocalFlashlightRig"
+			f.Parent = workspace
+			rigFolder = f
+		end
+	end
+	local folder = rigFolder :: Folder
+
+	if not (beamPart and beamPart.Parent == folder) then
+		local exBeam = folder:FindFirstChild("RZ_FP_BeamPart")
+		if exBeam and exBeam:IsA("Part") then
+			beamPart = exBeam
+		else
+			beamPart = createEmitterPart("RZ_FP_BeamPart", folder)
+		end
+	end
+	local bPart = beamPart :: Part
+
+	if not (hotSpotLight and hotSpotLight.Parent == bPart) then
+		local exHot = bPart:FindFirstChild("RZ_FP_HotSpot")
 		if exHot and exHot:IsA("SpotLight") then
 			hotSpotLight = exHot
 		else
@@ -198,13 +281,13 @@ local function ensureLocalRig(): boolean
 			sl.Brightness = HOTSPOT_BRIGHTNESS
 			sl.Color = STANDARD_CORE_COLOR
 			sl.Enabled = false
-			sl.Parent = bAtt
+			sl.Parent = bPart
 			hotSpotLight = sl
 		end
 	end
 
-	if not (spillConeLight and spillConeLight.Parent == bAtt) then
-		local exSpill = bAtt:FindFirstChild("RZ_FP_SpillCone")
+	if not (spillConeLight and spillConeLight.Parent == bPart) then
+		local exSpill = bPart:FindFirstChild("RZ_FP_SpillCone")
 		if exSpill and exSpill:IsA("SpotLight") then
 			spillConeLight = exSpill
 		else
@@ -217,28 +300,25 @@ local function ensureLocalRig(): boolean
 			sl.Brightness = SPILL_BRIGHTNESS
 			sl.Color = STANDARD_SPILL_COLOR
 			sl.Enabled = false
-			sl.Parent = bAtt
+			sl.Parent = bPart
 			spillConeLight = sl
 		end
 	end
 
-	if not (fillAttachment and fillAttachment.Parent == terrain) then
-		local exFillAtt = terrain:FindFirstChild("RZ_FP_FillAtt")
-		if exFillAtt and exFillAtt:IsA("Attachment") then
-			fillAttachment = exFillAtt
+	if not (fillPart and fillPart.Parent == folder) then
+		local exFill = folder:FindFirstChild("RZ_FP_FillPart")
+		if exFill and exFill:IsA("Part") then
+			fillPart = exFill
 		else
-			local att = Instance.new("Attachment")
-			att.Name = "RZ_FP_FillAtt"
-			att.Parent = terrain
-			fillAttachment = att
+			fillPart = createEmitterPart("RZ_FP_FillPart", folder)
 		end
 	end
-	local fAtt = fillAttachment :: Attachment
+	local fPart = fillPart :: Part
 
-	if not (nearFillLight and nearFillLight.Parent == fAtt) then
-		local exFill = fAtt:FindFirstChild("RZ_FP_NearFill")
-		if exFill and exFill:IsA("PointLight") then
-			nearFillLight = exFill
+	if not (nearFillLight and nearFillLight.Parent == fPart) then
+		local exPl = fPart:FindFirstChild("RZ_FP_NearFill")
+		if exPl and exPl:IsA("PointLight") then
+			nearFillLight = exPl
 		else
 			local pl = Instance.new("PointLight")
 			pl.Name = "RZ_FP_NearFill"
@@ -247,45 +327,42 @@ local function ensureLocalRig(): boolean
 			pl.Brightness = NEAR_FILL_BRIGHTNESS
 			pl.Color = STANDARD_FILL_COLOR
 			pl.Enabled = false
-			pl.Parent = fAtt
+			pl.Parent = fPart
 			nearFillLight = pl
 		end
 	end
 
-	if not (dustAttachment and dustAttachment.Parent == terrain) then
-		local exDustAtt = terrain:FindFirstChild("RZ_FP_DustAtt")
-		if exDustAtt and exDustAtt:IsA("Attachment") then
-			dustAttachment = exDustAtt
-			dustEmitter = exDustAtt:FindFirstChildOfClass("ParticleEmitter")
+	if not (dustPart and dustPart.Parent == folder) then
+		local exDust = folder:FindFirstChild("RZ_FP_DustPart")
+		if exDust and exDust:IsA("Part") then
+			dustPart = exDust
+			dustEmitter = exDust:FindFirstChildOfClass("ParticleEmitter")
 		else
-			local att = Instance.new("Attachment")
-			att.Name = "RZ_FP_DustAtt"
-			att.Parent = terrain
-
+			local dPart = createEmitterPart("RZ_FP_DustPart", folder)
 			local pe = Instance.new("ParticleEmitter")
 			pe.Name = "RZ_FlashlightDust"
 			pe.Color = ColorSequence.new(STANDARD_SPILL_COLOR)
 			pe.Size = NumberSequence.new({
-				NumberSequenceKeypoint.new(0, 0.022),
-				NumberSequenceKeypoint.new(0.45, 0.048),
-				NumberSequenceKeypoint.new(1, 0.014),
+				NumberSequenceKeypoint.new(0, 0.020),
+				NumberSequenceKeypoint.new(0.45, 0.044),
+				NumberSequenceKeypoint.new(1, 0.012),
 			})
 			pe.Transparency = NumberSequence.new({
 				NumberSequenceKeypoint.new(0, 1),
-				NumberSequenceKeypoint.new(0.22, 0.48),
-				NumberSequenceKeypoint.new(0.75, 0.58),
+				NumberSequenceKeypoint.new(0.22, 0.50),
+				NumberSequenceKeypoint.new(0.75, 0.60),
 				NumberSequenceKeypoint.new(1, 1),
 			})
 			pe.Lifetime = NumberRange.new(1.6, 3.0)
-			pe.Rate = 9
-			pe.Speed = NumberRange.new(0.10, 0.34)
+			pe.Rate = 8
+			pe.Speed = NumberRange.new(0.10, 0.32)
 			pe.SpreadAngle = Vector2.new(180, 180)
 			pe.LightInfluence = 0.55
-			pe.LightEmission = 0.35
+			pe.LightEmission = 0.30
 			pe.Enabled = false
-			pe.Parent = att
+			pe.Parent = dPart
 
-			dustAttachment = att
+			dustPart = dPart
 			dustEmitter = pe
 		end
 	end
@@ -312,10 +389,32 @@ end
 local function updateFillLight(_spot: SpotLight?, on: boolean)
 	-- Ensures local optical rig exists and disables it promptly when off;
 	-- live per-frame brightness/color/position updates run in updateLocalRigFrame.
-	if not ensureLocalRig() then return end
+	if not ensureLocalRig() then
+		return
+	end
 	if not on then
 		setLocalRigEnabled(false)
 	end
+end
+
+-- Raycasts for nearby opaque shadow-casting geometry so the emitter never clips behind a wall or
+-- decorative non-collidable mesh, while ignoring transparent trigger volumes.
+local function clampAgainstOpaqueNear(origin: Vector3, vec: Vector3, pullback: number, minDist: number): (Vector3, number?)
+	local hit = workspace:Raycast(origin, vec, nearRayParams)
+	if hit and hit.Instance:IsA("BasePart") then
+		local bp = hit.Instance
+		if bp.Transparency < 0.85 and (bp.CanCollide or bp.CastShadow) then
+			local safeDist = math.max(minDist, hit.Distance - pullback)
+			return origin + vec.Unit * safeDist, hit.Distance
+		end
+		-- Transparent trigger intercepted first: fall back to collidable-only check
+		local solidHit = workspace:Raycast(origin, vec, aimRayParams)
+		if solidHit then
+			local safeDist = math.max(minDist, solidHit.Distance - pullback)
+			return origin + vec.Unit * safeDist, solidHit.Distance
+		end
+	end
+	return origin + vec, nil
 end
 
 -- Computes organic brightness multiplier, range scale, and tint shift for battery low & fear/entity stress.
@@ -441,7 +540,9 @@ local function updateLocalRigFrame(dt: number)
 		return
 	end
 
-	if not ensureLocalRig() then return end
+	if not ensureLocalRig() then
+		return
+	end
 
 	-- Mute the server-replicated SpotLight locally so only ONE shadow-casting light renders for the local player.
 	-- (Local edits do not replicate, so teammates in co-op continue to see our replicated beam.)
@@ -449,10 +550,14 @@ local function updateLocalRigFrame(dt: number)
 		serverSpot.Enabled = false
 	end
 
-	-- Update RaycastParams exclude list only when the character model changes (zero per-frame table allocation)
-	if cachedRayChar ~= char then
+	-- Update RaycastParams exclude list only when the character or rig folder changes (zero per-frame table alloc)
+	local folder = rigFolder :: Folder
+	if cachedRayChar ~= char or cachedRayFolder ~= folder then
 		cachedRayChar = char
-		rayParams.FilterDescendantsInstances = { char :: Instance }
+		cachedRayFolder = folder
+		local filterList: { Instance } = { char :: Instance, folder }
+		aimRayParams.FilterDescendantsInstances = filterList
+		nearRayParams.FilterDescendantsInstances = filterList
 	end
 
 	local cam = workspace.CurrentCamera
@@ -472,59 +577,67 @@ local function updateLocalRigFrame(dt: number)
 		end
 	end
 
+	setLocalCharacterShadowsMuted(char :: Model, isFirstPerson)
+
 	local beamCF: CFrame
 	local fillPos: Vector3
 	local dustPos: Vector3
 	local aimDist = FOCUS_RAY_DIST
+	local camJumped = false
 
 	if isFirstPerson and cam then
 		local camCF = cam.CFrame
 		local camPos = camCF.Position
 		local camLook = camCF.LookVector
 
+		if lastCamPos and (camPos - lastCamPos).Magnitude > TELEPORT_SNAP_DIST then
+			camJumped = true
+		end
+		lastCamPos = camPos
+
 		-- 1) Raycast along camera crosshair for beam convergence & close-wall auto-exposure
-		local aimHit = workspace:Raycast(camPos, camLook * FOCUS_RAY_DIST, rayParams)
+		local aimHit = workspace:Raycast(camPos, camLook * FOCUS_RAY_DIST, aimRayParams)
 		if aimHit then
 			aimDist = aimHit.Distance
 		end
 
-		-- 2) Handheld origin slightly right & below eye, raycast-clamped so it never clips into a wall
+		-- 2) Forward handheld origin clear of the player's body, clamped against opaque near geometry
 		local desiredOrigin = camCF:PointToWorldSpace(HANDHELD_OFFSET)
-		local originVec = desiredOrigin - camPos
-		local originHit = workspace:Raycast(camPos, originVec, rayParams)
-		local beamOrigin = if originHit
-			then camPos + originVec.Unit * math.max(0.05, originHit.Distance - 0.14)
-			else desiredOrigin
+		local beamOrigin, nearHitDist = clampAgainstOpaqueNear(camPos, desiredOrigin - camPos, 0.16, 0.08)
+		if nearHitDist and nearHitDist < aimDist then
+			aimDist = nearHitDist
+		end
 
 		local focusDist = math.clamp(aimDist, MIN_FOCUS_DIST, MAX_FOCUS_DIST)
 		local focusPoint = camPos + camLook * focusDist
 		beamCF = CFrame.lookAt(beamOrigin, focusPoint, camCF.UpVector)
 
-		-- 3) Near-field floor fill offset slightly forward & low, raycast-clamped against walls
+		-- 3) Near-field floor fill offset slightly forward & low, clamped against opaque walls
 		local desiredFill = camCF:PointToWorldSpace(FILL_OFFSET)
-		local fillVec = desiredFill - camPos
-		local fillHit = workspace:Raycast(camPos, fillVec, rayParams)
-		fillPos = if fillHit
-			then camPos + fillVec.Unit * math.max(0.12, fillHit.Distance - 0.25)
-			else desiredFill
+		fillPos = clampAgainstOpaqueNear(camPos, desiredFill - camPos, 0.25, 0.12)
 
 		-- 4) Dust motes centered mid-beam (pulled closer if facing a near wall so they never spawn behind it)
-		local dustDist = math.clamp(aimDist * 0.60, 1.8, 5.5)
+		local dustDist = math.clamp(aimDist * 0.58, 1.8, 5.2)
 		dustPos = camPos + camLook * dustDist
 	else
 		-- Third-person (e.g. Lobby Classic camera): anchor cleanly to Head looking forward, zero self-shadow
 		local baseCF = if headPart then headPart.CFrame else (cam :: Camera).CFrame
-		beamCF = baseCF * CFrame.new(0.42, -0.32, -0.65)
+		beamCF = baseCF * CFrame.new(0.42, -0.28, -0.90)
 		fillPos = (baseCF * CFrame.new(0.1, -0.65, -1.5)).Position
 		dustPos = (baseCF * CFrame.new(0, -0.1, -5.0)).Position
 	end
 
-	-- Smooth close-wall exposure/bounce adaptation (prevents white blowout up close while keeping full 20-30 stud throw)
+	-- Smooth close-wall exposure/bounce adaptation (instant snap on camera teleport; prevents close white clipping
+	-- while keeping full 38.0 hot-spot punch at 7-35+ studs)
 	local targetClose = math.clamp((CLOSE_WALL_START_DIST - aimDist) / CLOSE_WALL_SPAN, 0, 1)
-	smoothClose += (targetClose - smoothClose) * math.min(1, dt * 10)
-	local hotCloseScale = 1 - smoothClose * 0.44
-	local spillCloseScale = 1 - smoothClose * 0.18
-	local fillBounceScale = 1 + smoothClose * 0.35
+	if camJumped then
+		smoothClose = targetClose
+	else
+		smoothClose += (targetClose - smoothClose) * math.min(1, dt * 10)
+	end
+	local hotCloseScale = 1 - smoothClose * 0.52
+	local spillCloseScale = 1 - smoothClose * 0.22
+	local fillBounceScale = 1 + smoothClose * 0.30
 
 	local outputScale, rangeScale, warmSag, stressShift = stepOutputModulation(dt)
 	local coreBase, spillBase, fillBase = resolveBeamPalette(serverSpot)
@@ -541,12 +654,12 @@ local function updateLocalRigFrame(dt: number)
 		spillColor = spillColor:Lerp(STRESS_DRAIN_COLOR, stressShift * 0.8)
 	end
 
-	local bAtt = beamAttachment :: Attachment
-	bAtt.WorldCFrame = beamCF
-	local fAtt = fillAttachment :: Attachment
-	fAtt.WorldPosition = fillPos
-	local dAtt = dustAttachment :: Attachment
-	dAtt.WorldPosition = dustPos
+	local bPart = beamPart :: Part
+	bPart.CFrame = beamCF
+	local fPart = fillPart :: Part
+	fPart.CFrame = CFrame.new(fillPos)
+	local dPart = dustPart :: Part
+	dPart.CFrame = CFrame.new(dustPos)
 
 	local hs = hotSpotLight :: SpotLight
 	hs.Color = coreColor
@@ -617,7 +730,9 @@ function FlashlightController.SetActive(active: boolean)
 end
 
 function FlashlightController.Toggle()
-	if not enabled then return end
+	if not enabled then
+		return
+	end
 	if not isOn and battery <= 1 then
 		AudioController.PlayUiError()
 		return
@@ -637,8 +752,12 @@ function FlashlightController.Toggle()
 end
 
 function FlashlightController.Init()
+	cleanupLegacyTerrainAttachments()
+
 	ContextActionService:BindAction("RZ_Flashlight", function(_, inputState)
-		if not enabled then return Enum.ContextActionResult.Pass end
+		if not enabled then
+			return Enum.ContextActionResult.Pass
+		end
 		if inputState == Enum.UserInputState.Begin then
 			FlashlightController.Toggle()
 		end
@@ -653,7 +772,9 @@ function FlashlightController.Init()
 		warmupAlpha = 1
 	end
 	localPlayer:GetAttributeChangedSignal("FlashlightOn"):Connect(function()
-		if (os.clock() - lastLocalToggleAt) < 0.35 then return end
+		if (os.clock() - lastLocalToggleAt) < 0.35 then
+			return
+		end
 		local attrOn = localPlayer:GetAttribute("FlashlightOn") == true
 		if attrOn ~= isOn then
 			isOn = attrOn
@@ -673,6 +794,9 @@ function FlashlightController.Init()
 		cachedChar = nil
 		cachedServerSpot = nil
 		cachedRayChar = nil
+		charShadowsMuted = false
+		charShadowsMutedModel = nil
+		lastCamPos = nil
 		setLocalRigEnabled(false)
 	end)
 
@@ -686,7 +810,9 @@ function FlashlightController.Init()
 		local dt = 0.15
 		while true do
 			task.wait(dt)
-			if not enabled then continue end
+			if not enabled then
+				continue
+			end
 
 			if isOn then
 				battery = math.max(0, battery - Config.FlashlightDrainPerSec * dt)
