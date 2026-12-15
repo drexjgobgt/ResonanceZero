@@ -73,6 +73,7 @@ local descentLiftsPanel: Frame? = nil
 local descentLiftRows: { [number]: LiftOverviewRowRef } = {}
 local hudGui: ScreenGui? = nil
 local endGui: ScreenGui? = nil
+local applyPhoneHudLayout: (boolean) -> ()
 local fxGui: ScreenGui? = nil
 
 -- Unified single-queue caption / tip / toast UI (bottom-center above hotbar)
@@ -380,12 +381,12 @@ local function updateSubtitlePosition()
 	local isCutscene = (currentHudMode == "Cutscene")
 	local sizeCon = subtitleCard:FindFirstChild("SubtitleSizeConstraint") :: UISizeConstraint?
 
-	-- On phone gameplay, BottomLeftHud (noise meter) sits at x=18..254, y=1,-122 above the thumbstick;
-	-- narrow & shift SubtitleCard slightly right so it clears both BottomLeftHud and right-side touch controls.
+	-- On phone gameplay the card stays narrow and sits just above the hotbar, between the thumbstick
+	-- and the right-side touch buttons.
 	if isTouch and currentHudMode == "Gameplay" and not isSpec and not isHidden then
-		subtitleCard.Size = UDim2.new(0.38, 0, 0, 0)
-		if sizeCon then sizeCon.MinSize = Vector2.new(248, 44) end
-		subtitleCard.Position = UDim2.new(0.5, 28, 1, -92)
+		subtitleCard.Size = UDim2.new(0.34, 0, 0, 0)
+		if sizeCon then sizeCon.MinSize = Vector2.new(220, 36) end
+		subtitleCard.Position = UDim2.new(0.5, 0, 1, -92)
 	elseif isCutscene then
 		subtitleCard.Size = UDim2.new(0.44, 0, 0, 0)
 		if sizeCon then sizeCon.MinSize = Vector2.new(280, 44) end
@@ -2297,6 +2298,97 @@ local function rebuildControlHintsForInput(mode: UiTheme.InputMode)
 	refreshConditionalHudVisibility()
 end
 
+-- === Phone HUD ===
+-- On touch the HUD gets out of the way of the view: the objective becomes plain right-aligned text in
+-- the top-right corner (no panel), and the noise meter shrinks and sits under the hearts, which frees
+-- the bottom-left corner for the thumbstick. Every touched property is saved first and restored on
+-- keyboard or gamepad.
+local phoneDesign: { [Instance]: { [string]: any } } = setmetatable({}, { __mode = "k" }) :: any
+
+local function phoneSet(obj: Instance?, props: { [string]: any }, on: boolean)
+	if not obj then return end
+	local saved = phoneDesign[obj]
+	if not saved then
+		saved = {}
+		for k in pairs(props) do
+			saved[k] = (obj :: any)[k]
+		end
+		phoneDesign[obj] = saved
+	end
+	for k, v in pairs(if on then props else saved) do
+		(obj :: any)[k] = v
+	end
+end
+
+applyPhoneHudLayout = function(isTouch: boolean)
+	if not hudGui then return end
+
+	local bl = hudGui:FindFirstChild("BottomLeftHud") :: Frame?
+	if bl then
+		-- 12 (LivesPanel top) + 42 (its height) + 8 gap
+		phoneSet(bl, {
+			AnchorPoint = Vector2.new(0, 0),
+			Position = UDim2.new(0, 18, 0, 62),
+			Size = UDim2.fromOffset(200, 0),
+		}, isTouch)
+		local blPad = bl:FindFirstChildOfClass("UIPadding")
+		phoneSet(blPad, {
+			PaddingTop = UDim.new(0, 6),
+			PaddingBottom = UDim.new(0, 6),
+			PaddingLeft = UDim.new(0, 10),
+			PaddingRight = UDim.new(0, 10),
+		}, isTouch)
+		phoneSet(bl:FindFirstChildOfClass("UIListLayout"), { Padding = UDim.new(0, 3) }, isTouch)
+	end
+
+	local obj = hudGui:FindFirstChild("ObjectivePanel") :: Frame?
+	if obj then
+		phoneSet(obj, {
+			AnchorPoint = Vector2.new(1, 0),
+			Position = UDim2.new(1, -14, 0, 8),
+			Size = UDim2.new(0.42, 0, 0, 0), -- wide enough for "Calibrate 5 Dampeners (0/5) | Fuses (0/3)" on one line
+			BackgroundTransparency = 1,
+		}, isTouch)
+		local stroke = obj:FindFirstChild("RZ_ThemeStroke") or obj:FindFirstChildOfClass("UIStroke")
+		phoneSet(stroke, { Enabled = false }, isTouch)
+		for _, d in ipairs(obj:GetDescendants()) do
+			if d.Name == "GrungeBg" or d.Name == "RZ_ThemeScratches" or d.Name == "RZ_ThemeScanlines" then
+				phoneSet(d, { Visible = false }, isTouch)
+			end
+		end
+		local content = obj:FindFirstChild("ObjContent")
+		if content then
+			phoneSet(content:FindFirstChildOfClass("UIPadding"), {
+				PaddingTop = UDim.new(0, 0),
+				PaddingBottom = UDim.new(0, 0),
+				PaddingLeft = UDim.new(0, 0),
+				PaddingRight = UDim.new(0, 0),
+			}, isTouch)
+			phoneSet(content:FindFirstChildOfClass("UIListLayout"), {
+				HorizontalAlignment = Enum.HorizontalAlignment.Right,
+				Padding = UDim.new(0, 2),
+			}, isTouch)
+			phoneSet(content:FindFirstChild("ProgressTrack"), { Visible = false }, isTouch)
+			-- Without the panel the text sits on the 3D scene, so it gets a dark outline to keep its contrast
+			for _, n in ipairs({ "ObjectiveText", "StepHint" }) do
+				phoneSet(content:FindFirstChild(n), {
+					TextXAlignment = Enum.TextXAlignment.Right,
+					TextStrokeTransparency = 0.25,
+					TextStrokeColor3 = Color3.new(0, 0, 0),
+				}, isTouch)
+			end
+			local topRow = content:FindFirstChild("TopRow")
+			if topRow then
+				for _, d in ipairs(topRow:GetDescendants()) do
+					if d:IsA("TextLabel") then
+						phoneSet(d, { TextStrokeTransparency = 0.25, TextStrokeColor3 = Color3.new(0, 0, 0) }, isTouch)
+					end
+				end
+			end
+		end
+	end
+end
+
 local function applyInputModeLayout(mode: UiTheme.InputMode)
 	currentInputMode = mode
 	local isTouch = (mode == "Touch")
@@ -2304,8 +2396,8 @@ local function applyInputModeLayout(mode: UiTheme.InputMode)
 	rebuildControlHintsForInput(mode)
 	updateSubtitlePosition()
 
-	-- Hotbar slots: phones render this gui at >= 0.86 (UiScaleController touch floor), so 64 units
-	-- is ~55 px, above the 44 px tap target, and keeps slot 4 clear of the touch SPRINT button.
+	-- Hotbar slots: phones render this gui at >= 0.72 (UiScaleController touchFloor), so 64 units
+	-- is ~46 px, above the 44 px tap target, and keeps slot 4 clear of the touch SPRINT button.
 	if hotbarFrame then
 		local slotPx = 64
 		for _, ch in ipairs(hotbarFrame:GetChildren()) do
@@ -2327,15 +2419,7 @@ local function applyInputModeLayout(mode: UiTheme.InputMode)
 		slotKeyBadgeLbl.Text = "4"
 	end
 
-	-- The dynamic thumbstick rests in the bottom-left corner on phones, on top of the noise meter.
-	-- Touch lifts the meter above that zone and narrows it so it clears hotbar slot 1.
-	if hudGui then
-		local bl = hudGui:FindFirstChild("BottomLeftHud") :: Frame?
-		if bl then
-			bl.Position = if isTouch then UDim2.new(0, 18, 1, -122) else UDim2.new(0, 18, 1, -16)
-			bl.Size = UDim2.fromOffset(if isTouch then 236 else 264, 0)
-		end
-	end
+	applyPhoneHudLayout(isTouch)
 
 	-- End card: on touch UiScaleController caps it below the top bar (RZ_FitSafeArea), which leaves the
 	-- stats box too short for its 4 lines. Trimming the paper margin gives that height back.

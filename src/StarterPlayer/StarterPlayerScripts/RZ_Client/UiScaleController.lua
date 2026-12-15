@@ -21,6 +21,7 @@ type ScaleSpec = {
 	minScale: number,
 	maxScale: number,
 	touchMinScale: number?,
+	touchFloor: number?, -- replaces the shared touch floor for this gui
 }
 
 local localPlayer = Players.LocalPlayer
@@ -40,12 +41,14 @@ local textFloorGuis: { [ScreenGui]: { RBXScriptConnection } } = {}
 local MANAGED_GUIS: { [string]: ScaleSpec } = {
 	MainMenuGui = { baseW = 1280, baseH = 720, minScale = 0.64, maxScale = 1.15, touchMinScale = 0.64 },
 	LobbyGui = { baseW = 1280, baseH = 720, minScale = 0.60, maxScale = 1.12, touchMinScale = 0.64 },
-	GameplayHudGui = { baseW = 1280, baseH = 720, minScale = 0.56, maxScale = 1.12 },
+	-- In-match HUD and subtitles sit over the view all match, so phones use a lighter 0.72 floor;
+	-- hotbar slots stay 46 px and the 12 px text floor still applies.
+	GameplayHudGui = { baseW = 1280, baseH = 720, minScale = 0.56, maxScale = 1.12, touchFloor = 0.72 },
 	StoreGui = { baseW = 1280, baseH = 720, minScale = 0.64, maxScale = 1.10, touchMinScale = 0.64 },
 	EndScreenGui = { baseW = 1280, baseH = 720, minScale = 0.58, maxScale = 1.12 },
 	ChallengeGui = { baseW = 1280, baseH = 720, minScale = 0.58, maxScale = 1.12 },
 	RZ_SpectateGui = { baseW = 1280, baseH = 720, minScale = 0.56, maxScale = 1.12 },
-	RZ_SubtitleGui = { baseW = 1280, baseH = 720, minScale = 0.56, maxScale = 1.12 },
+	RZ_SubtitleGui = { baseW = 1280, baseH = 720, minScale = 0.56, maxScale = 1.12, touchFloor = 0.72 },
 	RZ_LiftHostGui = { baseW = 1280, baseH = 720, minScale = 0.60, maxScale = 1.12, touchMinScale = 0.64 },
 	RZ_QueueGui = { baseW = 1280, baseH = 720, minScale = 0.60, maxScale = 1.12, touchMinScale = 0.64 },
 	RZ_LiftOverlayGui = { baseW = 1280, baseH = 720, minScale = 0.60, maxScale = 1.12, touchMinScale = 0.64 },
@@ -65,7 +68,9 @@ local function ensureGuiScale(gui: ScreenGui, spec: ScaleSpec, vp: Vector2, isTo
 
 	local sx = vp.X / spec.baseW
 	local sy = vp.Y / spec.baseH
-	local floorScale = if isTouch then math.max(spec.touchMinScale or 0, TOUCH_MIN_SCALE) else spec.minScale
+	local floorScale = if isTouch
+		then (spec.touchFloor or math.max(spec.touchMinScale or 0, TOUCH_MIN_SCALE))
+		else spec.minScale
 	local ceilScale = if currentGamepad then math.max(spec.maxScale, GAMEPAD_MAX_SCALE) else spec.maxScale
 	local chosen = math.clamp(math.min(sx, sy), floorScale, ceilScale)
 	local uiScale = scaleObj :: UIScale
@@ -170,8 +175,13 @@ local function fitPanel(gui: ScreenGui, obj: GuiObject)
 	if not currentTouch then return end
 
 	local scale = math.max(scaleOf(gui), 0.01)
-	local guiW = gui.AbsoluteSize.X
-	local guiH = gui.AbsoluteSize.Y
+	-- Size from the camera, not gui.AbsoluteSize: a disabled ScreenGui keeps the AbsoluteSize it had
+	-- when it was last laid out, which on phones can be the portrait size from before the game
+	-- rotated to landscape. That stale height pushed the lobby store off the bottom of the screen.
+	local cam = workspace.CurrentCamera
+	local vp = if cam then cam.ViewportSize else gui.AbsoluteSize
+	local guiW = vp.X
+	local guiH = if gui.IgnoreGuiInset then vp.Y else vp.Y - GuiService:GetGuiInset().Y
 	local topPx = if gui.IgnoreGuiInset then GuiService.TopbarInset.Max.Y else 0
 	local availPx = math.max(80, guiH - topPx - FIT_MARGIN * 2)
 	local maxH = availPx / scale
@@ -197,7 +207,8 @@ local function fitPanel(gui: ScreenGui, obj: GuiObject)
 
 	obj.AnchorPoint = Vector2.new(design.anchor.X, 0.5)
 	obj.Size = UDim2.new(xDim, yDim)
-	obj.Position = UDim2.new(design.pos.X, UDim.new(0, (topPx + (guiH - topPx) / 2) / scale))
+	-- Centre of the area below the top bar: half the screen plus half the bar
+	obj.Position = UDim2.new(design.pos.X, UDim.new(0.5, topPx / 2 / scale))
 	if constraint then
 		constraint.MinSize = Vector2.new(constraint.MinSize.X, math.min(constraint.MinSize.Y, capH))
 		constraint.MaxSize = Vector2.new(constraint.MaxSize.X, math.min(constraint.MaxSize.Y, maxH))
@@ -225,6 +236,12 @@ local function fitAll(gui: ScreenGui)
 	end
 	for _, c in ipairs(gui:GetChildren()) do watch(c) end
 	gui.ChildAdded:Connect(watch)
+	-- Re-fit each time the gui is shown, in case the screen changed while it was hidden
+	gui:GetPropertyChangedSignal("Enabled"):Connect(function()
+		if gui.Enabled then
+			fitAll(gui)
+		end
+	end)
 end
 
 function UiScaleController.RefreshAll()
