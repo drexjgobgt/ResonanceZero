@@ -16,6 +16,7 @@ Baseline: `captures/base_r1` (commit cc0371e, flashlight ON). `base_r0` had the 
 | P2 flashlight | r1 | Gemini Neon, acct 3 (f93cc54) | WON, margin 1 | lost 5 | yes: 3bf7552 |
 | P2 flashlight | r2 | same (0984823) | WON, margin 4 (BasePart host, core room readable) | lost 5 | yes: e9b5148 |
 | P2 flashlight | r3 | same (8393527) | LOST, margin 2 (18 deg disc read weaker at range) | n/a | no |
+| P2 flashlight | r6 | same (39017df) | LOST, margin 1 (indistinguishable; see render note) | lost 5 | no |
 | P2 flashlight | r5 | same (a89fa17) | LOST, margin 1 (indistinguishable: SpotLight Brightness clamps at 40) | lost 5 | no |
 | P2 flashlight | r4 | same (aa3ee18) | WON, margin 2 (brighter defined hot spot, better material reveal, darker edges) | lost 5 vs Amnesia: The Bunker | yes: 3f45b88 |
 | P3 echo presence | r1 | Gemini Neon, acct 2 (863ede1) | LOST, margin 3 (outline and rings read as debug UI) | lost 5 | no |
@@ -25,6 +26,8 @@ Baseline: `captures/base_r1` (commit cc0371e, flashlight ON). `base_r0` had the 
 | P4 encounter | r1 | Gemini Neon, acct 3 (23e97ca) | WON, margin 4 | lost 5 vs Alien: Isolation | yes: 68edca7 |
 | P4 encounter | r2 | same (d86c5a6) | LOST, margin 4 (3D head read as a toy in the dark) | lost 5 | no |
 | P4 encounter | r3 | same (9c0c436) | WON, margin 4 (red lunge flash, full bleed, closer push, clean aftermath) | lost 4 vs Alien: Isolation (reads as 2D overlay) | yes: 2e05e86 |
+
+Render note (2026-12-15): in Studio play, local lights barely render. A Brightness 10 SpotLight 3 studs in front of the camera adds under 1 luma to a wall 10 studs away, and disabling all three flashlight lights changes nothing. Lighting carries RBX_LightingTechnologyUnifiedMigration; MCP cannot read Lighting.Technology. Flashlight rounds are paused until the render path is confirmed.
 
 Shot 05 (echo_close) frames the Echo wherever it roams, so it is not comparable between sessions; drop it from P1/P2 packets.
 
