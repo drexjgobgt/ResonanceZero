@@ -10,3 +10,8 @@ secrets/
 
 # Blender raw renders (reproducible via tools/blender)
 assets/images/jumpscare/raw_*/
+
+# Gauntlet loop: third-party reference frames, captures and judge packets stay local
+gauntlet/refs/
+gauntlet/captures/
+gauntlet/judge/
