@@ -27,38 +27,40 @@ local FlashlightController = {}
 
 -- === Optical rig constants (high-contrast handheld parabolic torch profile) ===
 -- Main beam (ONLY shadow-casting light on the rig; one per player is mobile-safe)
-local HOTSPOT_BRIGHTNESS = 38.0
+local HOTSPOT_BRIGHTNESS = 40.0
 local HOTSPOT_ANGLE = 24
 local HOTSPOT_RANGE = 60
 
--- Soft penumbra / cone edge around the hot disc (shadowless; drops to dark outside 54 deg)
-local SPILL_BRIGHTNESS = 2.8
+-- Soft penumbra / cone edge around the hot disc (shadowless; kept at mid level for r2 reach
+-- while reduced slightly from 2.8 so dynamic cast shadows stay crisp and deep)
+local SPILL_BRIGHTNESS = 2.1
 local SPILL_ANGLE = 54
 local SPILL_RANGE = 36
 
--- Restrained near-field bounce so dark foreground floors/walls never crush to pure black,
--- without washing out off-axis props (white trays / red boxes) outside the beam
-local NEAR_FILL_BRIGHTNESS = 0.85
-local NEAR_FILL_RANGE = 14
+-- Restrained near-field floor bounce (short range & fixed output so it never shines through
+-- foreground props like Dampener #1 to erase their cast shadows on rear walls)
+local NEAR_FILL_BRIGHTNESS = 0.45
+local NEAR_FILL_RANGE = 10
 
--- Slightly warm halogen palette for FL_Standard (counteracts cool facility ColorCorrection tint
--- and gives a natural reflector gradient from crisp warm-white core to warmer amber penumbra)
-local STANDARD_CORE_COLOR = Color3.fromRGB(255, 245, 224)
-local STANDARD_SPILL_COLOR = Color3.fromRGB(255, 220, 172)
+-- Slightly warm halogen palette for FL_Standard (preserves r2's high-luminance reach while
+-- contrasting warmly against cool shadows)
+local STANDARD_CORE_COLOR = Color3.fromRGB(255, 244, 220)
+local STANDARD_SPILL_COLOR = Color3.fromRGB(255, 218, 168)
 local STANDARD_FILL_COLOR = Color3.fromRGB(235, 206, 168)
 local LOW_BATTERY_SAG_COLOR = Color3.fromRGB(255, 196, 128)
 local STRESS_DRAIN_COLOR = Color3.fromRGB(210, 224, 220)
 
 -- Handheld camera-space offsets (read-only Camera.CFrame; never modifies camera).
--- Forward -0.82 places the emitter cleanly ahead of the local character's head/torso
--- (like an outstretched handheld torch) so Shadows=true never self-occludes on the avatar.
-local HANDHELD_OFFSET = Vector3.new(0.28, -0.24, -0.82)
-local FILL_OFFSET = Vector3.new(0.12, -0.72, -1.35)
-local FOCUS_RAY_DIST = 52
-local MIN_FOCUS_DIST = 4.0
+-- Left-hand off-axis offset (-1.25 left, -0.62 down, -0.62 forward) stays clear of the avatar
+-- and creates strong shadow parallax rightward/upward across lit rear walls & doorways.
+local HANDHELD_OFFSET = Vector3.new(-1.25, -0.62, -0.62)
+local FILL_OFFSET = Vector3.new(-0.20, -0.75, -1.20)
+local FOCUS_RAY_DIST = 54
+local MIN_FOCUS_DIST = 2.4
 local MAX_FOCUS_DIST = 34.0
-local CLOSE_WALL_START_DIST = 7.0
-local CLOSE_WALL_SPAN = 5.5
+-- Guard only nose-to-wall (< 3.4 studs) so 4-5 stud dampeners/fuses keep full 40.0 shadow-casting punch
+local CLOSE_WALL_START_DIST = 3.4
+local CLOSE_WALL_SPAN = 2.2
 local TELEPORT_SNAP_DIST = 3.5
 
 -- Skin preview lookup from Config.Cosmetics.Flashlights
@@ -94,6 +96,7 @@ local lastCamPos: Vector3? = nil
 -- Local-only invisible anchored BaseParts in workspace (guaranteed spatial grid & Future lighting support)
 local rigFolder: Folder? = nil
 local beamPart: Part? = nil
+local beamAttachment: Attachment? = nil
 local hotSpotLight: SpotLight? = nil
 local spillConeLight: SpotLight? = nil
 local fillPart: Part? = nil
@@ -267,9 +270,25 @@ local function ensureLocalRig(): boolean
 	end
 	local bPart = beamPart :: Part
 
-	if not (hotSpotLight and hotSpotLight.Parent == bPart) then
-		local exHot = bPart:FindFirstChild("RZ_FP_HotSpot")
+	-- Point-origin Attachment slightly in front of the BasePart face for clean Future-lighting shadows
+	if not (beamAttachment and beamAttachment.Parent == bPart) then
+		local exAtt = bPart:FindFirstChild("RZ_FP_BeamAtt")
+		if exAtt and exAtt:IsA("Attachment") then
+			beamAttachment = exAtt
+		else
+			local att = Instance.new("Attachment")
+			att.Name = "RZ_FP_BeamAtt"
+			att.Position = Vector3.new(0, 0, -0.15)
+			att.Parent = bPart
+			beamAttachment = att
+		end
+	end
+	local bAtt = beamAttachment :: Attachment
+
+	if not (hotSpotLight and hotSpotLight.Parent == bAtt) then
+		local exHot = bAtt:FindFirstChild("RZ_FP_HotSpot") or bPart:FindFirstChild("RZ_FP_HotSpot")
 		if exHot and exHot:IsA("SpotLight") then
+			exHot.Parent = bAtt
 			hotSpotLight = exHot
 		else
 			local sl = Instance.new("SpotLight")
@@ -281,14 +300,15 @@ local function ensureLocalRig(): boolean
 			sl.Brightness = HOTSPOT_BRIGHTNESS
 			sl.Color = STANDARD_CORE_COLOR
 			sl.Enabled = false
-			sl.Parent = bPart
+			sl.Parent = bAtt
 			hotSpotLight = sl
 		end
 	end
 
-	if not (spillConeLight and spillConeLight.Parent == bPart) then
-		local exSpill = bPart:FindFirstChild("RZ_FP_SpillCone")
+	if not (spillConeLight and spillConeLight.Parent == bAtt) then
+		local exSpill = bAtt:FindFirstChild("RZ_FP_SpillCone") or bPart:FindFirstChild("RZ_FP_SpillCone")
 		if exSpill and exSpill:IsA("SpotLight") then
+			exSpill.Parent = bAtt
 			spillConeLight = exSpill
 		else
 			local sl = Instance.new("SpotLight")
@@ -300,7 +320,7 @@ local function ensureLocalRig(): boolean
 			sl.Brightness = SPILL_BRIGHTNESS
 			sl.Color = STANDARD_SPILL_COLOR
 			sl.Enabled = false
-			sl.Parent = bPart
+			sl.Parent = bAtt
 			spillConeLight = sl
 		end
 	end
@@ -415,6 +435,18 @@ local function clampAgainstOpaqueNear(origin: Vector3, vec: Vector3, pullback: n
 		end
 	end
 	return origin + vec, nil
+end
+
+-- Two-step handheld emitter placement: advance forward clear of the avatar first, then shift left
+-- and down for strong rightward/upward shadow parallax without ever clipping into a side wall.
+local function resolveHandheldOrigin(camCF: CFrame): (Vector3, number?)
+	local camPos = camCF.Position
+	local fwdVec = camCF.LookVector * (-HANDHELD_OFFSET.Z)
+	local fwdPos, fwdHitDist = clampAgainstOpaqueNear(camPos, fwdVec, 0.20, 0.08)
+
+	local sideDownVec = camCF.RightVector * HANDHELD_OFFSET.X + camCF.UpVector * HANDHELD_OFFSET.Y
+	local beamOrigin = clampAgainstOpaqueNear(fwdPos, sideDownVec, 0.22, 0.06)
+	return beamOrigin, fwdHitDist
 end
 
 -- Computes organic brightness multiplier, range scale, and tint shift for battery low & fear/entity stress.
@@ -601,11 +633,10 @@ local function updateLocalRigFrame(dt: number)
 			aimDist = aimHit.Distance
 		end
 
-		-- 2) Forward handheld origin clear of the player's body, clamped against opaque near geometry
-		local desiredOrigin = camCF:PointToWorldSpace(HANDHELD_OFFSET)
-		local beamOrigin, nearHitDist = clampAgainstOpaqueNear(camPos, desiredOrigin - camPos, 0.16, 0.08)
-		if nearHitDist and nearHitDist < aimDist then
-			aimDist = nearHitDist
+		-- 2) Two-step forward + left-hand off-axis origin for visible cast shadows & zero wall clip
+		local beamOrigin, fwdHitDist = resolveHandheldOrigin(camCF)
+		if fwdHitDist and fwdHitDist < aimDist then
+			aimDist = fwdHitDist
 		end
 
 		local focusDist = math.clamp(aimDist, MIN_FOCUS_DIST, MAX_FOCUS_DIST)
@@ -622,22 +653,22 @@ local function updateLocalRigFrame(dt: number)
 	else
 		-- Third-person (e.g. Lobby Classic camera): anchor cleanly to Head looking forward, zero self-shadow
 		local baseCF = if headPart then headPart.CFrame else (cam :: Camera).CFrame
-		beamCF = baseCF * CFrame.new(0.42, -0.28, -0.90)
-		fillPos = (baseCF * CFrame.new(0.1, -0.65, -1.5)).Position
+		beamCF = baseCF * CFrame.new(-0.55, -0.32, -0.90)
+		fillPos = (baseCF * CFrame.new(-0.1, -0.65, -1.4)).Position
 		dustPos = (baseCF * CFrame.new(0, -0.1, -5.0)).Position
 	end
 
-	-- Smooth close-wall exposure/bounce adaptation (instant snap on camera teleport; prevents close white clipping
-	-- while keeping full 38.0 hot-spot punch at 7-35+ studs)
+	-- Gentle nose-to-wall exposure guard only inside 3.4 studs (keeps full 40.0 punch at 4-35+ studs;
+	-- no near-fill close boost so foreground shadows on rear walls stay crisp and deep)
 	local targetClose = math.clamp((CLOSE_WALL_START_DIST - aimDist) / CLOSE_WALL_SPAN, 0, 1)
 	if camJumped then
 		smoothClose = targetClose
 	else
 		smoothClose += (targetClose - smoothClose) * math.min(1, dt * 10)
 	end
-	local hotCloseScale = 1 - smoothClose * 0.52
+	local hotCloseScale = 1 - smoothClose * 0.32
 	local spillCloseScale = 1 - smoothClose * 0.22
-	local fillBounceScale = 1 + smoothClose * 0.30
+	local fillBounceScale = 1.0
 
 	local outputScale, rangeScale, warmSag, stressShift = stepOutputModulation(dt)
 	local coreBase, spillBase, fillBase = resolveBeamPalette(serverSpot)
