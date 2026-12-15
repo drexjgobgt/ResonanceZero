@@ -10,6 +10,7 @@ Baseline: `captures/base_r1` (commit cc0371e, flashlight ON). `base_r0` had the 
 | P1 atmosphere | r1 | Gemini Neon, acct 2 (27bf4f5) | LOST, margin 3 (haze and fill washed frames flat) | lost 5 | no |
 | P1 atmosphere | r2 | same (75c15d0) | LOST, margin 3 (overcorrected: crushed black, neon killed) | lost 5 | no |
 | P1 atmosphere | r3 | same (e4f27ac) | WON, margin 2 (cooler grade, deeper shadows, still readable) | lost 5 vs Alien: Isolation | yes: 75127fd |
+| P1 atmosphere | r7 | same (3475445) | WON, margin 3 (warm pools carve the hall vista out of black; signs no longer sticker-white; 02/03 ties; beam shafts never rendered) | lost 5 vs Alien: Isolation (no haze) | yes: 71318b7 |
 | P1 atmosphere | r6 | same (8cf3f46) | WON, margin 2 (sconce bloom in 01, red/cyan bounce in core 03; 00/02/04 near ties) | lost 5 vs Alien: Isolation (no haze, blown slabs) | yes: 7c18830 |
 | P1 atmosphere | r5 | same (e1b8ff9) | WON, margin 3 (less flat fill, warm amber pendants vs cool fluorescents, fuse lantern pool) | lost 5 vs Alien: Isolation (no haze or light shafts) | yes: 862091b |
 | P1 atmosphere | r4 | same (7a52815) | LOST, margin 3 (crushed the dampener room to black; other shots only barely ahead; shot 05 not comparable) | lost 5 | no |
@@ -26,6 +27,7 @@ Baseline: `captures/base_r1` (commit cc0371e, flashlight ON). `base_r0` had the 
 | P3 echo presence | r3 | same (453aae3) | WON, margin 2 (light sculpts the body; albedo now too pale) | lost 5 vs SCP: SL | yes: 39dd803 |
 | P4 encounter | r1 | Gemini Neon, acct 3 (23e97ca) | WON, margin 4 | lost 5 vs Alien: Isolation | yes: 68edca7 |
 | P4 encounter | r2 | same (d86c5a6) | LOST, margin 4 (3D head read as a toy in the dark) | lost 5 | no |
+| P4 encounter | r5 | same (9b1804f) | WON, margin 3 (face lands at 200 ms, tighter canted peak; static hold 200-350 ms, over-zoom crops an eye at 950+) | lost 4 vs Alien: Isolation (flat 2D skull) | yes: see log |
 | P4 encounter | r4 | same (f0d6580) | LOST, margin 4 (flat geometric face overlays read as cartoon; r3's red/cyan bloom kept) | lost 5 | no |
 | P4 encounter | r3 | same (9c0c436) | WON, margin 4 (red lunge flash, full bleed, closer push, clean aftermath) | lost 4 vs Alien: Isolation (reads as 2D overlay) | yes: 2e05e86 |
 

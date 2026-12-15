@@ -1,15 +1,20 @@
 --!strict
 -- StarterPlayerScripts.RZ_Client.JumpscareController
--- Encounter & jumpscare director for Resonance Zero (Gauntlet P4 r3).
--- Stages captures and scares through a coherent 4-beat arc using ONE creature design per scare:
---   1. Build Beat: audio drop + local light die + cold world collapse, full bleed with HUDs hidden.
---   2. Strike / Lunge: same creature lunging out of darkness with crimson velocity trail.
---   3. Dynamic 2-Stage Peak: high-contrast close-up lock -> violent head-snap & push-in bite
---      with feathered jaw-parallax depth (UI-only motion; ZERO camera shake, sway, bob, or FOV kicks).
---   4. Aftermath Card: DESIGN.md ink bleed + retinal afterimage + seamlessly feathered radial vignette
---      (zero rectangular seams) + slanted tape stamp + collapsing 0.0 Hz cyan waveform held cleanly.
--- Full bleed via IgnoreGuiInset + ScreenInsets.None; hides HUD & CoreGui pills during scares and
--- restores everything on release. Fully respects Reduce Flashing / ReducedMotionEnabled.
+-- Encounter & jumpscare director for Resonance Zero (Gauntlet P4 r5).
+-- Builds directly on shipped r3's praised arc (crimson lunge flash, soft bloomed eye cores,
+-- crisp cyan-white peak, crack lines, escalating lunge scale ramp, lingering ember eyes):
+--   1. On-Contact Loom (200 ms): creature already large & present emerging out of blurred dark
+--      corridor depth with subtle peripheral dust/bokeh specks (zero dead black frame).
+--   2. Escalating Crimson Lunge Flash (350 ms): overscanned red wash & velocity trail with
+--      increasing off-axis tilt (zero forehead crop edge, zero flat shapes on the face).
+--   3. 3D-Form Cyan-White Peak & Bite Snap (650 -> 950 ms): crisp cyan-white close-up swinging
+--      off-axis with one-sided directional rim light + shadow falloff, organic feathered wet
+--      tooth/jaw specular pass, and darkened shoulder/claw silhouettes sweeping frame edges.
+--   4. Signal-Loss Collapse Aftermath (1300 -> 1650 ms): seamless radial vignette crush +
+--      lateral phase-drift distortion (zero horizontal seam lines) keeping lingering ember eyes
+--      and crack lines readable behind the slanted tape stamp and collapsing 0.0 Hz waveform.
+-- Full bleed via IgnoreGuiInset + ScreenInsets.None + overscanned overlay (no 1px edge gap).
+-- ZERO camera shake, sway, bob, or FOV kicks. Fully respects Reduce Flashing / ReducedMotionEnabled.
 
 local ContentProvider = game:GetService("ContentProvider")
 local GuiService = game:GetService("GuiService")
@@ -29,11 +34,11 @@ local AudioController = require(script.Parent:WaitForChild("AudioController"))
 local JumpscareController = {}
 
 -- Canonical DESIGN.md palette tokens
-local INK_BLACK: Color3 = Config.Colors.InkDark       -- #0B0C0D
-local BONE_WHITE: Color3 = Config.Colors.BoneWhite    -- #E6E1D3
-local BONE_MUTED: Color3 = Config.Colors.BoneMuted    -- #A29E92
-local CYAN_ZERO: Color3 = Config.Colors.CyanZero      -- #7FD6E8 (resonance motif only)
-local DANGER_RED: Color3 = Config.Colors.DangerRed    -- #C8372D (capture / fatal threat)
+local INK_BLACK: Color3 = Config.Colors.InkDark -- #0B0C0D
+local BONE_WHITE: Color3 = Config.Colors.BoneWhite -- #E6E1D3
+local BONE_MUTED: Color3 = Config.Colors.BoneMuted -- #A29E92
+local CYAN_ZERO: Color3 = Config.Colors.CyanZero -- #7FD6E8 (resonance motif only)
+local DANGER_RED: Color3 = Config.Colors.DangerRed -- #C8372D (capture / fatal threat)
 
 local localPlayer = Players.LocalPlayer
 local fxGui: ScreenGui? = nil
@@ -78,6 +83,7 @@ local hudsHidden = false
 local hiddenPlayerGuis: { ScreenGui } = {}
 local savedChaseVigVisible: boolean? = nil
 local savedFearVigVisible: boolean? = nil
+local savedTunerPingVisible: boolean? = nil
 local savedCoreGuiStates: { { guiType: Enum.CoreGuiType, enabled: boolean } } = {}
 
 local CORE_GUIS_TO_HIDE: { Enum.CoreGuiType } = {
@@ -92,6 +98,7 @@ local CORE_GUIS_TO_HIDE: { Enum.CoreGuiType } = {
 
 -- Reusable overlay UI references inside OverlayFxGui.JumpscareOverlay
 local activeOverlayTweens: { Tween } = {}
+local corridorHazeGrad: Frame? = nil
 local peakScale: UIScale? = nil
 local depthGhost: ImageLabel? = nil
 local depthGhostScale: UIScale? = nil
@@ -99,12 +106,35 @@ local motionTrail: ImageLabel? = nil
 local motionTrailScale: UIScale? = nil
 local jawParallax: ImageLabel? = nil
 local jawParallaxScale: UIScale? = nil
+local jawSpecular: ImageLabel? = nil
+local jawSpecularScale: UIScale? = nil
+local directionalRimOverlay: Frame? = nil
+local shadowSideOverlay: Frame? = nil
+local fgClawLeft: ImageLabel? = nil
+local fgClawLeftScale: UIScale? = nil
+local fgClawRight: ImageLabel? = nil
+local fgClawRightScale: UIScale? = nil
+local dustLayer: Frame? = nil
+
+type DustMoteEntry = {
+	frame: Frame,
+	baseX: number,
+	baseY: number,
+	dirX: number,
+	dirY: number,
+	depth: number,
+	baseTrans: number,
+}
+local dustMotes: { DustMoteEntry } = {}
+
 local collapseVignette: ImageLabel? = nil
 local dangerRadialVignette: ImageLabel? = nil
 local innerDarkRadial: ImageLabel? = nil
 local aftermathSurface: Frame? = nil
 local aftermathGhost: ImageLabel? = nil
 local aftermathGhostScale: UIScale? = nil
+local aftermathDriftGhost: ImageLabel? = nil
+local aftermathDriftGhostScale: UIScale? = nil
 local aftermathScratches: ImageLabel? = nil
 local analogScanlines: ImageLabel? = nil
 local aftermathStamp: Frame? = nil
@@ -124,18 +154,69 @@ local warmCacheBuilt = false
 
 -- 19-bar oscilloscope profile: sharp resonance spike collapsing into 0.0 Hz flatline
 local WAVEFORM_SPIKE_HEIGHTS: { number } = {
-	2, 5, 13, 24, 10, 20, 15, 7, 4, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+	2,
+	5,
+	13,
+	24,
+	10,
+	20,
+	15,
+	7,
+	4,
+	2,
+	2,
+	2,
+	2,
+	2,
+	2,
+	2,
+	2,
+	2,
+	2,
+}
+
+-- Overscanned base scale so tilted lunge/snap frames NEVER expose a straight crop edge
+local LAYER_OVERSCAN = 1.36
+
+-- Peripheral-only atmospheric dust & out-of-focus corridor light specks (NEVER placed over the face!)
+type DustSeed = {
+	x: number,
+	y: number,
+	size: number,
+	depth: number,
+	trans: number,
+	isBokeh: boolean,
+}
+local PERIPHERAL_DUST_SEEDS: { DustSeed } = {
+	{ x = 0.08, y = 0.18, size = 3, depth = 0.90, trans = 0.56, isBokeh = false },
+	{ x = 0.14, y = 0.34, size = 2, depth = 0.72, trans = 0.62, isBokeh = false },
+	{ x = 0.19, y = 0.22, size = 5, depth = 1.45, trans = 0.82, isBokeh = true },
+	{ x = 0.11, y = 0.54, size = 3, depth = 1.05, trans = 0.58, isBokeh = false },
+	{ x = 0.17, y = 0.68, size = 2, depth = 0.80, trans = 0.60, isBokeh = false },
+	{ x = 0.07, y = 0.78, size = 6, depth = 1.80, trans = 0.84, isBokeh = true },
+	{ x = 0.21, y = 0.84, size = 3, depth = 1.15, trans = 0.62, isBokeh = false },
+	{ x = 0.81, y = 0.16, size = 2, depth = 0.75, trans = 0.60, isBokeh = false },
+	{ x = 0.89, y = 0.26, size = 5, depth = 1.50, trans = 0.82, isBokeh = true },
+	{ x = 0.84, y = 0.42, size = 3, depth = 1.00, trans = 0.56, isBokeh = false },
+	{ x = 0.92, y = 0.52, size = 2, depth = 0.82, trans = 0.64, isBokeh = false },
+	{ x = 0.79, y = 0.66, size = 3, depth = 1.12, trans = 0.58, isBokeh = false },
+	{ x = 0.87, y = 0.76, size = 3, depth = 1.25, trans = 0.60, isBokeh = false },
+	{ x = 0.82, y = 0.88, size = 2, depth = 0.88, trans = 0.62, isBokeh = false },
+	{ x = 0.15, y = 0.46, size = 2, depth = 0.78, trans = 0.64, isBokeh = false },
+	{ x = 0.91, y = 0.36, size = 3, depth = 1.18, trans = 0.58, isBokeh = false },
+	{ x = 0.12, y = 0.88, size = 2, depth = 0.92, trans = 0.64, isBokeh = false },
 }
 
 type EncounterSpec = {
 	buildSec: number,
 	buildStill: string?,
+	immediateContactLoom: boolean?, -- Land creature immediately at frame 00 (200 ms) out of blurred corridor
 	killLocalLights: boolean,
 	worldTint: Color3,
 	worldSat: number,
 	worldBright: number,
 	worldContrast: number,
-	creatureStill: string, -- Single consistent creature asset across lunge -> peak -> bite snap -> retinal burn
+	creatureStill: string, -- Single consistent creature asset across contact -> lunge -> peak -> bite snap -> retinal burn
 	lungeSec: number,
 	lungeTint: Color3,
 	peakSec: number,
@@ -231,6 +312,11 @@ local function hideHudsForScare()
 			savedFearVigVisible = fearVig.Visible
 			fearVig.Visible = false
 		end
+		local tunerPing = fxGui:FindFirstChild("TunerPingPulse")
+		if tunerPing and tunerPing:IsA("GuiObject") then
+			savedTunerPingVisible = tunerPing.Visible
+			tunerPing.Visible = false
+		end
 	end
 
 	for _, guiType in ipairs(CORE_GUIS_TO_HIDE) do
@@ -273,6 +359,13 @@ local function restoreHiddenHuds()
 				fearVig.Visible = savedFearVigVisible
 			end
 			savedFearVigVisible = nil
+		end
+		if savedTunerPingVisible ~= nil then
+			local tunerPing = fxGui:FindFirstChild("TunerPingPulse")
+			if tunerPing and tunerPing:IsA("GuiObject") then
+				tunerPing.Visible = savedTunerPingVisible
+			end
+			savedTunerPingVisible = nil
 		end
 	end
 
@@ -536,7 +629,18 @@ local function ensureFaceLoop()
 	end)
 end
 
--- === Overlay UI Construction (Full Bleed, Feathered Radial Vignettes, Parallax Layers) ===
+-- === Overlay UI Construction (Full Bleed, Overscanned Layers, Directional Rim, Seamless Aftermath) ===
+local function ensureGradient(parent: GuiObject, name: string): UIGradient
+	local existing = parent:FindFirstChild(name)
+	if existing and existing:IsA("UIGradient") then
+		return existing
+	end
+	local grad = Instance.new("UIGradient")
+	grad.Name = name
+	grad.Parent = parent
+	return grad
+end
+
 local function ensureScaledImageLayer(parent: Instance, name: string, zIndex: number): (ImageLabel, UIScale)
 	local existing = parent:FindFirstChild(name)
 	local img: ImageLabel
@@ -549,7 +653,7 @@ local function ensureScaledImageLayer(parent: Instance, name: string, zIndex: nu
 	end
 	img.AnchorPoint = Vector2.new(0.5, 0.5)
 	img.Position = UDim2.fromScale(0.5, 0.5)
-	img.Size = UDim2.fromScale(1.06, 1.06)
+	img.Size = UDim2.fromScale(LAYER_OVERSCAN, LAYER_OVERSCAN)
 	img.BackgroundTransparency = 1
 	img.BorderSizePixel = 0
 	img.ScaleType = Enum.ScaleType.Crop
@@ -614,8 +718,9 @@ local function ensureOverlayLayers()
 	local js = fxGui:FindFirstChild("JumpscareOverlay") :: Frame?
 	if js then
 		js.ClipsDescendants = true
-		js.Size = UDim2.fromScale(1, 1)
-		js.Position = UDim2.fromScale(0, 0)
+		-- Overscan by 6px on every edge so zero 1px left/top/right/bottom border gaps ever appear
+		js.Position = UDim2.fromOffset(-6, -6)
+		js.Size = UDim2.new(1, 12, 1, 12)
 		js.BorderSizePixel = 0
 		js.Active = false
 		js.Interactable = false
@@ -639,6 +744,8 @@ local function ensureOverlayLayers()
 			"DangerEdgeBottom",
 			"DangerEdgeLeft",
 			"DangerEdgeRight",
+			"SignalRollBar",
+			"SignalRollSub",
 		}) do
 			local leg = js:FindFirstChild(legacyName)
 			if leg and leg:IsA("GuiObject") then
@@ -646,17 +753,43 @@ local function ensureOverlayLayers()
 			end
 		end
 
-		-- ZIndex 1: Depth shadow ghost behind main creature (slow-moving parallax base)
+		-- ZIndex 1: Dim atmospheric corridor haze band behind creature (breaks dead-black void)
+		local haze = js:FindFirstChild("CorridorHazeGrad") :: Frame?
+		if not haze then
+			haze = Instance.new("Frame")
+			haze.Name = "CorridorHazeGrad"
+			haze.Parent = js
+		end
+		haze.Size = UDim2.fromScale(1, 1)
+		haze.Position = UDim2.fromScale(0, 0)
+		haze.BackgroundColor3 = Color3.fromRGB(38, 56, 68)
+		haze.BackgroundTransparency = 1
+		haze.BorderSizePixel = 0
+		haze.Active = false
+		haze.Interactable = false
+		haze.Visible = false
+		haze.ZIndex = 1
+		local hazeGrad = ensureGradient(haze, "RZ_HazeGrad")
+		hazeGrad.Rotation = 90
+		hazeGrad.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0.00, 0.96),
+			NumberSequenceKeypoint.new(0.42, 0.62),
+			NumberSequenceKeypoint.new(0.70, 0.78),
+			NumberSequenceKeypoint.new(1.00, 0.98),
+		})
+		corridorHazeGrad = haze
+
+		-- ZIndex 1: Depth shadow ghost behind main creature (slow-moving overscanned parallax base)
 		local dg, dgScale = ensureScaledImageLayer(js, "ParallaxDepth", 1)
 		depthGhost = dg
 		depthGhostScale = dgScale
 
-		-- ZIndex 2: Primary hero creature layer (reuses ScareImage so any Inspector reads active asset ID)
+		-- ZIndex 2: Primary hero creature layer (overscanned 1.36x1.36; ZERO flat shapes placed on face!)
 		local sImg = js:FindFirstChild("ScareImage") :: ImageLabel?
 		if sImg and sImg:IsA("ImageLabel") then
 			sImg.AnchorPoint = Vector2.new(0.5, 0.5)
 			sImg.Position = UDim2.fromScale(0.5, 0.5)
-			sImg.Size = UDim2.fromScale(1.06, 1.06)
+			sImg.Size = UDim2.fromScale(LAYER_OVERSCAN, LAYER_OVERSCAN)
 			sImg.BackgroundTransparency = 1
 			sImg.BorderSizePixel = 0
 			sImg.ScaleType = Enum.ScaleType.Crop
@@ -676,29 +809,197 @@ local function ensureOverlayLayers()
 			end
 		end
 
-		-- ZIndex 3: Motion-blur velocity trail layer (used during crimson strike lunge & bite snap)
+		-- ZIndex 3: Motion-blur velocity trail layer (used during crimson lunge flash & bite snap)
 		local mt, mtScale = ensureScaledImageLayer(js, "MotionTrail", 3)
 		motionTrail = mt
 		motionTrailScale = mtScale
 
-		-- ZIndex 3: Feathered lower-jaw parallax bloom layer (smooth vertical gradient, ZERO hard horizontal seam)
+		-- ZIndex 3: Feathered lower-jaw parallax layer (smooth vertical gradient, ZERO hard horizontal seam)
 		local jp, jpScale = ensureScaledImageLayer(js, "JawParallax", 3)
-		local jpGrad = jp:FindFirstChildOfClass("UIGradient")
-		if not jpGrad then
-			jpGrad = Instance.new("UIGradient")
-			jpGrad.Parent = jp
-		end
-		jpGrad.Rotation = 90 -- top (0) = invisible, bottom (1) = feathered jaw parallax
+		local jpGrad = ensureGradient(jp, "RZ_JawParallaxGrad")
+		jpGrad.Rotation = 90
 		jpGrad.Transparency = NumberSequence.new({
 			NumberSequenceKeypoint.new(0.00, 1.00),
-			NumberSequenceKeypoint.new(0.46, 1.00),
-			NumberSequenceKeypoint.new(0.68, 0.42),
-			NumberSequenceKeypoint.new(1.00, 0.12),
+			NumberSequenceKeypoint.new(0.48, 1.00),
+			NumberSequenceKeypoint.new(0.70, 0.36),
+			NumberSequenceKeypoint.new(1.00, 0.08),
 		})
 		jawParallax = jp
 		jawParallaxScale = jpScale
 
-		-- ZIndex 4: DESIGN.md Aftermath Surface (pure #0B0C0D ink + retinal afterimage + scratches, ZERO bordered GrungePanel!)
+		-- ZIndex 3: Organic wet teeth/jaw specular rim pass (feathered ScareEcho04 highlight offset 3px toward key light; ZERO pill shapes!)
+		local jsp, jspScale = ensureScaledImageLayer(js, "JawSpecular", 3)
+		local jspGrad = ensureGradient(jsp, "RZ_JawSpecGrad")
+		jspGrad.Rotation = 90
+		jspGrad.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0.00, 1.00),
+			NumberSequenceKeypoint.new(0.54, 1.00),
+			NumberSequenceKeypoint.new(0.68, 0.34),
+			NumberSequenceKeypoint.new(0.84, 0.46),
+			NumberSequenceKeypoint.new(1.00, 1.00),
+		})
+		jawSpecular = jsp
+		jawSpecularScale = jspScale
+
+		-- ZIndex 4: Full-screen one-sided directional rim light wash (spans 100% viewport so ZERO shape borders appear on face!)
+		local rim = js:FindFirstChild("DirectionalRimOverlay") :: Frame?
+		if not rim then
+			rim = Instance.new("Frame")
+			rim.Name = "DirectionalRimOverlay"
+			rim.Parent = js
+		end
+		rim.Size = UDim2.fromScale(1, 1)
+		rim.Position = UDim2.fromScale(0, 0)
+		rim.BackgroundColor3 = Color3.fromRGB(184, 228, 246)
+		rim.BackgroundTransparency = 1
+		rim.BorderSizePixel = 0
+		rim.Active = false
+		rim.Interactable = false
+		rim.Visible = false
+		rim.ZIndex = 4
+		local rimGrad = ensureGradient(rim, "RZ_RimGrad")
+		rimGrad.Rotation = 146
+		rimGrad.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0.00, 0.44),
+			NumberSequenceKeypoint.new(0.24, 0.78),
+			NumberSequenceKeypoint.new(0.48, 1.00),
+			NumberSequenceKeypoint.new(1.00, 1.00),
+		})
+		directionalRimOverlay = rim
+
+		-- ZIndex 4: Full-screen opposing shadow falloff (sculpts 3D chiaroscuro form without any shapes on the face)
+		local shd = js:FindFirstChild("ShadowSideOverlay") :: Frame?
+		if not shd then
+			shd = Instance.new("Frame")
+			shd.Name = "ShadowSideOverlay"
+			shd.Parent = js
+		end
+		shd.Size = UDim2.fromScale(1, 1)
+		shd.Position = UDim2.fromScale(0, 0)
+		shd.BackgroundColor3 = INK_BLACK
+		shd.BackgroundTransparency = 1
+		shd.BorderSizePixel = 0
+		shd.Active = false
+		shd.Interactable = false
+		shd.Visible = false
+		shd.ZIndex = 4
+		local shdGrad = ensureGradient(shd, "RZ_ShadowGrad")
+		shdGrad.Rotation = 146
+		shdGrad.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0.00, 1.00),
+			NumberSequenceKeypoint.new(0.46, 0.96),
+			NumberSequenceKeypoint.new(0.76, 0.46),
+			NumberSequenceKeypoint.new(1.00, 0.14),
+		})
+		shadowSideOverlay = shd
+
+		-- ZIndex 5: Dark silhouetted shoulder/claw tendrils sweeping lower-left & lower-right frame edges by 950 ms
+		local function ensureFgClaw(name: string, anchor: Vector2, gradRot: number): (ImageLabel, UIScale)
+			local ex = js:FindFirstChild(name)
+			local img: ImageLabel
+			if ex and ex:IsA("ImageLabel") then
+				img = ex
+			else
+				img = Instance.new("ImageLabel")
+				img.Name = name
+				img.Parent = js
+			end
+			img.AnchorPoint = anchor
+			img.Position = UDim2.fromScale(if anchor.X < 0.5 then -0.14 else 1.14, 1.08)
+			img.Size = UDim2.fromScale(0.60, 0.72)
+			img.BackgroundTransparency = 1
+			img.BorderSizePixel = 0
+			img.ImageColor3 = Color3.fromRGB(10, 14, 18)
+			img.ImageTransparency = 1
+			img.ScaleType = Enum.ScaleType.Crop
+			img.Active = false
+			img.Interactable = false
+			img.Visible = false
+			img.ZIndex = 5
+
+			local g = ensureGradient(img, "RZ_ClawFeather")
+			g.Rotation = gradRot
+			g.Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0.00, 0.08),
+				NumberSequenceKeypoint.new(0.26, 0.30),
+				NumberSequenceKeypoint.new(0.52, 1.00),
+				NumberSequenceKeypoint.new(1.00, 1.00),
+			})
+
+			local exSc = img:FindFirstChild("RZ_ClawScale")
+			local sc: UIScale
+			if exSc and exSc:IsA("UIScale") then
+				sc = exSc
+			else
+				sc = Instance.new("UIScale")
+				sc.Name = "RZ_ClawScale"
+				sc.Scale = 1
+				sc.Parent = img
+			end
+			return img, sc
+		end
+
+		local fcl, fclScale = ensureFgClaw("FgClawLeft", Vector2.new(0, 1), -42)
+		fgClawLeft = fcl
+		fgClawLeftScale = fclScale
+		local fcr, fcrScale = ensureFgClaw("FgClawRight", Vector2.new(1, 1), -138)
+		fgClawRight = fcr
+		fgClawRightScale = fcrScale
+
+		-- ZIndex 5: Peripheral-only atmospheric dust & out-of-focus corridor light specks (ZERO dots over the face!)
+		local dLayer = js:FindFirstChild("DustMotesLayer") :: Frame?
+		if not dLayer then
+			dLayer = Instance.new("Frame")
+			dLayer.Name = "DustMotesLayer"
+			dLayer.Parent = js
+		end
+		dLayer.Size = UDim2.fromScale(1, 1)
+		dLayer.Position = UDim2.fromScale(0, 0)
+		dLayer.BackgroundTransparency = 1
+		dLayer.BorderSizePixel = 0
+		dLayer.Active = false
+		dLayer.Interactable = false
+		dLayer.Visible = false
+		dLayer.ZIndex = 5
+		dustLayer = dLayer
+
+		table.clear(dustMotes)
+		for idx, seed in ipairs(PERIPHERAL_DUST_SEEDS) do
+			local mName = "Mote_" .. idx
+			local m = dLayer:FindFirstChild(mName) :: Frame?
+			if not m then
+				m = Instance.new("Frame")
+				m.Name = mName
+				m.Parent = dLayer
+				local mc = Instance.new("UICorner")
+				mc.CornerRadius = UDim.new(1, 0)
+				mc.Parent = m
+			end
+			m.AnchorPoint = Vector2.new(0.5, 0.5)
+			m.Position = UDim2.fromScale(seed.x, seed.y)
+			m.Size = UDim2.fromOffset(seed.size, seed.size)
+			m.BackgroundColor3 = if seed.isBokeh then Color3.fromRGB(172, 206, 224) else Color3.fromRGB(204, 218, 226)
+			m.BackgroundTransparency = 1
+			m.BorderSizePixel = 0
+			m.Active = false
+			m.Interactable = false
+			m.ZIndex = 5
+
+			local dx = seed.x - 0.5
+			local dy = seed.y - 0.5
+			local mag = math.max(0.10, math.sqrt(dx * dx + dy * dy))
+			table.insert(dustMotes, {
+				frame = m,
+				baseX = seed.x,
+				baseY = seed.y,
+				dirX = (dx / mag) * 0.036,
+				dirY = (dy / mag) * 0.036 + 0.008,
+				depth = seed.depth,
+				baseTrans = seed.trans,
+			})
+		end
+
+		-- ZIndex 6: DESIGN.md Aftermath Surface (pure #0B0C0D ink + lingering ember eyes + subtle phase-drift echo, ZERO seam lines!)
 		local surf = js:FindFirstChild("AftermathSurface") :: Frame?
 		if not surf then
 			surf = Instance.new("Frame")
@@ -711,14 +1012,14 @@ local function ensureOverlayLayers()
 			surf.Active = false
 			surf.Interactable = false
 			surf.Visible = false
-			surf.ZIndex = 4
+			surf.ZIndex = 6
 			surf.Parent = js
 		else
-			surf.ZIndex = 4
+			surf.ZIndex = 6
 		end
 		aftermathSurface = surf
 
-		-- Explicitly hide legacy bordered GrungeLayer (caused the rectangular inner seam in r1/r2)
+		-- Explicitly hide legacy bordered GrungeLayer (caused rectangular inner seam)
 		local oldGrunge = surf:FindFirstChild("GrungeLayer")
 		if oldGrunge and oldGrunge:IsA("GuiObject") then
 			oldGrunge.Visible = false
@@ -730,7 +1031,7 @@ local function ensureOverlayLayers()
 			ghost.Name = "GhostBurn"
 			ghost.AnchorPoint = Vector2.new(0.5, 0.5)
 			ghost.Position = UDim2.fromScale(0.5, 0.5)
-			ghost.Size = UDim2.fromScale(1.08, 1.08)
+			ghost.Size = UDim2.fromScale(LAYER_OVERSCAN, LAYER_OVERSCAN)
 			ghost.BackgroundTransparency = 1
 			ghost.BorderSizePixel = 0
 			ghost.ImageColor3 = BONE_MUTED
@@ -738,10 +1039,11 @@ local function ensureOverlayLayers()
 			ghost.ScaleType = Enum.ScaleType.Crop
 			ghost.Active = false
 			ghost.Interactable = false
-			ghost.ZIndex = 4
+			ghost.ZIndex = 6
 			ghost.Parent = surf
 		else
-			ghost.ZIndex = 4
+			ghost.Size = UDim2.fromScale(LAYER_OVERSCAN, LAYER_OVERSCAN)
+			ghost.ZIndex = 6
 			ghost.Visible = true
 		end
 		local gScale = ghost:FindFirstChild("RZ_GhostScale")
@@ -756,13 +1058,18 @@ local function ensureOverlayLayers()
 		end
 		aftermathGhost = ghost
 
+		-- Soft lateral phase-drift distortion ghost for signal-loss collapse (ZERO horizontal line seams!)
+		local dGhost, dGhostScale = ensureScaledImageLayer(surf, "AftermathDriftGhost", 6)
+		aftermathDriftGhost = dGhost
+		aftermathDriftGhostScale = dGhostScale
+
 		local scratches = surf:FindFirstChild("ScratchesLayer") :: ImageLabel?
 		if not scratches then
 			scratches = Instance.new("ImageLabel")
 			scratches.Name = "ScratchesLayer"
 			scratches.AnchorPoint = Vector2.new(0.5, 0.5)
 			scratches.Position = UDim2.fromScale(0.5, 0.5)
-			scratches.Size = UDim2.fromScale(1.14, 1.14)
+			scratches.Size = UDim2.fromScale(1.16, 1.16)
 			scratches.BackgroundTransparency = 1
 			scratches.BorderSizePixel = 0
 			scratches.Image = UiTheme.Textures.Scratches
@@ -771,22 +1078,22 @@ local function ensureOverlayLayers()
 			scratches.ScaleType = Enum.ScaleType.Stretch
 			scratches.Active = false
 			scratches.Interactable = false
-			scratches.ZIndex = 5
+			scratches.ZIndex = 7
 			scratches.Parent = surf
 		else
 			scratches.AnchorPoint = Vector2.new(0.5, 0.5)
 			scratches.Position = UDim2.fromScale(0.5, 0.5)
-			scratches.Size = UDim2.fromScale(1.14, 1.14)
-			scratches.ZIndex = 5
+			scratches.Size = UDim2.fromScale(1.16, 1.16)
+			scratches.ZIndex = 7
 		end
 		aftermathScratches = scratches
 
-		-- ZIndex 6-7: Seamless Oversized Radial Vignettes (100% feathered, ZERO rectangular inner box seams!)
-		collapseVignette = ensureRadialVignette(js, "CollapseVignette", INK_BLACK, 1.20, 6)
-		dangerRadialVignette = ensureRadialVignette(js, "DangerRadialVignette", DANGER_RED, 1.18, 6)
-		innerDarkRadial = ensureRadialVignette(js, "InnerDarkRadial", INK_BLACK, 1.08, 7)
+		-- ZIndex 8-9: Seamless Oversized Radial Vignettes (100% feathered, ZERO rectangular or horizontal seams!)
+		collapseVignette = ensureRadialVignette(js, "CollapseVignette", INK_BLACK, 1.22, 8)
+		dangerRadialVignette = ensureRadialVignette(js, "DangerRadialVignette", DANGER_RED, 1.20, 8)
+		innerDarkRadial = ensureRadialVignette(js, "InnerDarkRadial", INK_BLACK, 1.10, 9)
 
-		-- ZIndex 8: Subtle analog scanlines (used softly on Aftermath only; off on crisp Peak)
+		-- ZIndex 10: Subtle analog scanlines (used softly on Aftermath only; off on crisp Peak)
 		local scan = js:FindFirstChild("AnalogScanlines") :: ImageLabel?
 		if not scan then
 			scan = Instance.new("ImageLabel")
@@ -796,20 +1103,20 @@ local function ensureOverlayLayers()
 			scan.BorderSizePixel = 0
 			scan.Image = UiTheme.Textures.Scanlines
 			scan.ImageColor3 = BONE_WHITE
-			scan.ImageTransparency = 0.93
+			scan.ImageTransparency = 0.94
 			scan.ScaleType = Enum.ScaleType.Tile
 			scan.TileSize = UDim2.fromOffset(64, 64)
 			scan.Active = false
 			scan.Interactable = false
 			scan.Visible = false
-			scan.ZIndex = 8
+			scan.ZIndex = 10
 			scan.Parent = js
 		else
-			scan.ZIndex = 8
+			scan.ZIndex = 10
 		end
 		analogScanlines = scan
 
-		-- ZIndex 10: DESIGN.md Aftermath Stamp (slanted ink tape bar + bone stencil title + 0.0 Hz cyan waveform)
+		-- ZIndex 11: DESIGN.md Aftermath Stamp (slanted ink tape bar + bone stencil title + 0.0 Hz cyan waveform)
 		local stamp = js:FindFirstChild("AftermathStamp") :: Frame?
 		if not stamp then
 			stamp = Instance.new("Frame")
@@ -822,7 +1129,7 @@ local function ensureOverlayLayers()
 			stamp.Active = false
 			stamp.Interactable = false
 			stamp.Visible = false
-			stamp.ZIndex = 10
+			stamp.ZIndex = 11
 			stamp.Parent = js
 
 			local sizeCon = Instance.new("UISizeConstraint")
@@ -841,7 +1148,7 @@ local function ensureOverlayLayers()
 			bar.Rotation = -1.8
 			bar.Active = false
 			bar.Interactable = false
-			bar.ZIndex = 10
+			bar.ZIndex = 11
 			bar.Parent = stamp
 
 			local barStroke = Instance.new("UIStroke")
@@ -860,7 +1167,7 @@ local function ensureOverlayLayers()
 			rule.BorderSizePixel = 0
 			rule.Active = false
 			rule.Interactable = false
-			rule.ZIndex = 11
+			rule.ZIndex = 12
 			rule.Parent = bar
 
 			local titleLbl = Instance.new("TextLabel")
@@ -879,7 +1186,7 @@ local function ensureOverlayLayers()
 			titleLbl.Text = "CAPTURED BY THE ECHO"
 			titleLbl.Active = false
 			titleLbl.Interactable = false
-			titleLbl.ZIndex = 12
+			titleLbl.ZIndex = 13
 			titleLbl.Parent = bar
 
 			local titleCon = Instance.new("UITextSizeConstraint")
@@ -896,7 +1203,7 @@ local function ensureOverlayLayers()
 			waveRow.BorderSizePixel = 0
 			waveRow.Active = false
 			waveRow.Interactable = false
-			waveRow.ZIndex = 11
+			waveRow.ZIndex = 12
 			waveRow.Parent = stamp
 
 			local baseline = Instance.new("Frame")
@@ -909,7 +1216,7 @@ local function ensureOverlayLayers()
 			baseline.BorderSizePixel = 0
 			baseline.Active = false
 			baseline.Interactable = false
-			baseline.ZIndex = 11
+			baseline.ZIndex = 12
 			baseline.Parent = waveRow
 
 			for idx, h in ipairs(WAVEFORM_SPIKE_HEIGHTS) do
@@ -923,7 +1230,7 @@ local function ensureOverlayLayers()
 				seg.BorderSizePixel = 0
 				seg.Active = false
 				seg.Interactable = false
-				seg.ZIndex = 12
+				seg.ZIndex = 13
 				seg.Parent = waveRow
 			end
 
@@ -941,8 +1248,10 @@ local function ensureOverlayLayers()
 			subLbl.Text = "0.0 Hz  |  CARRIER LOST"
 			subLbl.Active = false
 			subLbl.Interactable = false
-			subLbl.ZIndex = 12
+			subLbl.ZIndex = 13
 			subLbl.Parent = stamp
+		else
+			stamp.ZIndex = 11
 		end
 		aftermathStamp = stamp
 		aftermathBar = stamp:FindFirstChild("SlantedInkBar") :: Frame?
@@ -962,7 +1271,7 @@ local function ensureOverlayLayers()
 			end
 		end
 
-		-- ZIndex 13: Single-beat hit flash frame (disabled under Reduce Flashing)
+		-- ZIndex 14: Single-beat crimson hit flash frame (disabled under Reduce Flashing)
 		local flash = js:FindFirstChild("ImpactFlashFrame") :: Frame?
 		if not flash then
 			flash = Instance.new("Frame")
@@ -974,10 +1283,10 @@ local function ensureOverlayLayers()
 			flash.Active = false
 			flash.Interactable = false
 			flash.Visible = false
-			flash.ZIndex = 13
+			flash.ZIndex = 14
 			flash.Parent = js
 		else
-			flash.ZIndex = 13
+			flash.ZIndex = 14
 		end
 		impactFlash = flash
 	end
@@ -1038,6 +1347,34 @@ local function ensureOverlayLayers()
 	end
 end
 
+local function stageDustMotes(progress: number, opacityMult: number, durationSec: number, resetFirst: boolean)
+	if not dustLayer then
+		return
+	end
+	dustLayer.Visible = true
+	local ti = if durationSec > 0.01
+		then TweenInfo.new(durationSec, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		else nil
+	for _, m in ipairs(dustMotes) do
+		if resetFirst then
+			m.frame.Position = UDim2.fromScale(m.baseX, m.baseY)
+			m.frame.BackgroundTransparency = 1
+		end
+		local tx = m.baseX + m.dirX * m.depth * progress
+		local ty = m.baseY + m.dirY * m.depth * progress
+		local targetTrans = math.clamp(1 - (1 - m.baseTrans) * opacityMult, 0.34, 0.98)
+		if ti then
+			playTrackedTween(activeOverlayTweens, m.frame, ti, {
+				Position = UDim2.fromScale(tx, ty),
+				BackgroundTransparency = targetTrans,
+			})
+		else
+			m.frame.Position = UDim2.fromScale(tx, ty)
+			m.frame.BackgroundTransparency = targetTrans
+		end
+	end
+end
+
 local function resetOverlayImmediate()
 	cancelTweens(activeOverlayTweens)
 	if not fxGui then
@@ -1051,6 +1388,11 @@ local function resetOverlayImmediate()
 	js.Visible = false
 	js.BackgroundColor3 = INK_BLACK
 	js.BackgroundTransparency = 1
+
+	if corridorHazeGrad then
+		corridorHazeGrad.Visible = false
+		corridorHazeGrad.BackgroundTransparency = 1
+	end
 
 	local sImg = js:FindFirstChild("ScareImage") :: ImageLabel?
 	if sImg then
@@ -1090,6 +1432,48 @@ local function resetOverlayImmediate()
 	if jawParallaxScale then
 		jawParallaxScale.Scale = 1
 	end
+	if jawSpecular then
+		jawSpecular.Visible = false
+		jawSpecular.ImageTransparency = 1
+		jawSpecular.Position = UDim2.fromScale(0.5, 0.5)
+		jawSpecular.Rotation = 0
+	end
+	if jawSpecularScale then
+		jawSpecularScale.Scale = 1
+	end
+	if directionalRimOverlay then
+		directionalRimOverlay.Visible = false
+		directionalRimOverlay.BackgroundTransparency = 1
+	end
+	if shadowSideOverlay then
+		shadowSideOverlay.Visible = false
+		shadowSideOverlay.BackgroundTransparency = 1
+	end
+	if fgClawLeft then
+		fgClawLeft.Visible = false
+		fgClawLeft.ImageTransparency = 1
+		fgClawLeft.Position = UDim2.fromScale(-0.14, 1.08)
+		fgClawLeft.Rotation = 0
+	end
+	if fgClawLeftScale then
+		fgClawLeftScale.Scale = 1
+	end
+	if fgClawRight then
+		fgClawRight.Visible = false
+		fgClawRight.ImageTransparency = 1
+		fgClawRight.Position = UDim2.fromScale(1.14, 1.08)
+		fgClawRight.Rotation = 0
+	end
+	if fgClawRightScale then
+		fgClawRightScale.Scale = 1
+	end
+	if dustLayer then
+		dustLayer.Visible = false
+		for _, m in ipairs(dustMotes) do
+			m.frame.BackgroundTransparency = 1
+			m.frame.Position = UDim2.fromScale(m.baseX, m.baseY)
+		end
+	end
 	if collapseVignette then
 		collapseVignette.Visible = false
 		collapseVignette.ImageTransparency = 1
@@ -1111,12 +1495,24 @@ local function resetOverlayImmediate()
 		aftermathGhost.Rotation = 0
 		aftermathGhost.Position = UDim2.fromScale(0.5, 0.5)
 	end
+	if aftermathGhostScale then
+		aftermathGhostScale.Scale = 1.24
+	end
+	if aftermathDriftGhost then
+		aftermathDriftGhost.Visible = false
+		aftermathDriftGhost.ImageTransparency = 1
+		aftermathDriftGhost.Position = UDim2.fromScale(0.5, 0.5)
+		aftermathDriftGhost.Rotation = 0
+	end
+	if aftermathDriftGhostScale then
+		aftermathDriftGhostScale.Scale = 1.24
+	end
 	if aftermathScratches then
 		aftermathScratches.ImageTransparency = 1
 	end
 	if analogScanlines then
 		analogScanlines.Visible = false
-		analogScanlines.ImageTransparency = 0.93
+		analogScanlines.ImageTransparency = 0.94
 	end
 	if aftermathStamp then
 		aftermathStamp.Visible = false
@@ -1223,7 +1619,7 @@ local function playAftershockTail(fearDelta: number, withTinnitus: boolean?)
 	end)
 end
 
--- === Core 4-Stage Encounter Director (Single Creature, Dynamic Push-In/Snap/Parallax, Seamless Aftermath) ===
+-- === Core 4-Stage Encounter Director (On-Contact Loom -> Crimson Lunge -> 3D-Form Peak & Snap -> Signal-Loss Collapse) ===
 local function playEncounterSequence(spec: EncounterSpec)
 	if not fxGui then
 		return
@@ -1235,6 +1631,7 @@ local function playEncounterSequence(spec: EncounterSpec)
 	end
 	local sImg = js:FindFirstChild("ScareImage") :: ImageLabel?
 	local sTxt = js:FindFirstChild("ScareText") :: TextLabel?
+	local isImmediate = spec.immediateContactLoom == true
 
 	scareToken += 1
 	local tok = scareToken
@@ -1253,48 +1650,81 @@ local function playEncounterSequence(spec: EncounterSpec)
 	end
 
 	task.spawn(function()
-		waitWarmCacheReady(0.08)
+		waitWarmCacheReady(if isImmediate then 0.02 else 0.06)
 		if scareToken ~= tok then
 			return
 		end
 
+		local creatureImg = spec.creatureStill
+
+		-- Assign the single creature asset across all overscanned parallax, specular & claw layers up front
+		if depthGhost then
+			depthGhost.Image = creatureImg
+		end
+		if motionTrail then
+			motionTrail.Image = creatureImg
+		end
+		if jawParallax then
+			jawParallax.Image = creatureImg
+		end
+		if jawSpecular then
+			jawSpecular.Image = creatureImg
+		end
+		if fgClawLeft then
+			fgClawLeft.Image = creatureImg
+		end
+		if fgClawRight then
+			fgClawRight.Image = creatureImg
+		end
+
 		-- =====================================================================
-		-- STAGE 1: BUILD BEAT (Full-bleed live room: audio vacuum + light die + radial ink collapse)
+		-- STAGE 1: BUILD / ON-CONTACT LOOM (200 ms: creature already large & in-world for EchoCapture!)
 		-- =====================================================================
 		js.Visible = true
 		js.BackgroundColor3 = INK_BLACK
-		js.BackgroundTransparency = 1
+		js.BackgroundTransparency = if isImmediate then 0.56 else 1
 
 		applyWorldCollapse(
 			spec.worldSat,
 			spec.worldBright,
 			spec.worldContrast,
 			spec.worldTint,
-			if reduced then 2 else 5,
-			math.max(0.12, spec.buildSec * 0.85)
+			if reduced then 4 else 11,
+			math.max(0.08, spec.buildSec * 0.80)
 		)
 
 		if spec.killLocalLights then
-			killNearbyLightsTemporarily(
-				46,
-				spec.buildSec + spec.lungeSec + spec.peakSec + spec.biteSnapSec + 0.35,
-				tok
-			)
+			killNearbyLightsTemporarily(46, spec.buildSec + spec.lungeSec + spec.peakSec + spec.biteSnapSec + 0.35, tok)
+		end
+
+		local buildTi =
+			TweenInfo.new(math.max(0.08, spec.buildSec * 0.85), Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+
+		if corridorHazeGrad then
+			corridorHazeGrad.Visible = true
+			corridorHazeGrad.BackgroundTransparency = if isImmediate then 0.42 else 0.78
+			playTrackedTween(activeOverlayTweens, corridorHazeGrad, buildTi, {
+				BackgroundTransparency = if isImmediate then 0.36 else 0.56,
+			})
 		end
 
 		if collapseVignette then
 			collapseVignette.Visible = true
-			collapseVignette.ImageTransparency = 1
-			playTrackedTween(
-				activeOverlayTweens,
-				collapseVignette,
-				TweenInfo.new(math.max(0.12, spec.buildSec * 0.85), Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-				{ ImageTransparency = if reduced then 0.36 else 0.14 }
-			)
+			collapseVignette.ImageTransparency = if isImmediate then 0.34 else 1
+			playTrackedTween(activeOverlayTweens, collapseVignette, buildTi, {
+				ImageTransparency = if reduced then 0.32 else 0.16,
+			})
+		end
+		if innerDarkRadial then
+			innerDarkRadial.Visible = true
+			innerDarkRadial.ImageTransparency = if isImmediate then 0.48 else 1
+			playTrackedTween(activeOverlayTweens, innerDarkRadial, buildTi, {
+				ImageTransparency = if reduced then 0.44 else 0.28,
+			})
 		end
 
-		-- Optional build-beat silhouette (e.g. Mimic standing motionless in the hallway before striking)
 		if spec.buildStill and spec.buildStill ~= "" and sImg then
+			-- Dedicated build-beat still (e.g. Mimic standing motionless in the hallway before striking)
 			sImg.Image = spec.buildStill
 			sImg.ImageColor3 = Color3.fromRGB(208, 220, 226)
 			sImg.Position = UDim2.fromScale(0.5, 0.5)
@@ -1302,20 +1732,55 @@ local function playEncounterSequence(spec: EncounterSpec)
 			sImg.ImageTransparency = 1
 			sImg.Visible = true
 			if peakScale then
-				peakScale.Scale = 1.0
+				peakScale.Scale = 0.94
 			end
-			playTrackedTween(
-				activeOverlayTweens,
-				js,
-				TweenInfo.new(math.max(0.10, spec.buildSec * 0.6), Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
-				{ BackgroundTransparency = 0.12 }
-			)
-			playTrackedTween(
-				activeOverlayTweens,
-				sImg,
-				TweenInfo.new(math.max(0.10, spec.buildSec * 0.65), Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
-				{ ImageTransparency = if reduced then 0.20 else 0.08 }
-			)
+			playTrackedTween(activeOverlayTweens, js, buildTi, { BackgroundTransparency = 0.20 })
+			playTrackedTween(activeOverlayTweens, sImg, buildTi, {
+				ImageTransparency = if reduced then 0.20 else 0.08,
+			})
+		elseif isImmediate and sImg and peakScale then
+			-- Catch lands ON CONTACT: face is already present, large & off-axis over blurred corridor depth (zero dead black 00!)
+			playTrackedTween(activeOverlayTweens, js, buildTi, {
+				BackgroundTransparency = if reduced then 0.44 else 0.36,
+			})
+			if depthGhost and depthGhostScale then
+				depthGhost.Visible = true
+				depthGhost.ImageColor3 = Color3.fromRGB(64, 88, 102)
+				depthGhost.ImageTransparency = 0.62
+				depthGhost.Position = UDim2.fromScale(0.495, 0.525)
+				depthGhost.Rotation = -0.8
+				depthGhostScale.Scale = 0.86
+				playTrackedTween(activeOverlayTweens, depthGhost, buildTi, {
+					Position = UDim2.fromScale(0.508, 0.508),
+					Rotation = -2.2,
+				})
+				playTrackedTween(activeOverlayTweens, depthGhostScale, buildTi, { Scale = 0.92 })
+			end
+
+			sImg.Image = creatureImg
+			sImg.ImageColor3 = Color3.fromRGB(180, 208, 226)
+			sImg.ImageTransparency = 0.20
+			sImg.Position = UDim2.fromScale(0.500, 0.515)
+			sImg.Rotation = -1.6
+			sImg.Visible = true
+			peakScale.Scale = 0.88
+			playTrackedTween(activeOverlayTweens, sImg, buildTi, {
+				Position = UDim2.fromScale(0.515, 0.500),
+				Rotation = if reduced then -1.2 else -3.2,
+				ImageTransparency = if reduced then 0.16 else 0.10,
+			})
+			playTrackedTween(activeOverlayTweens, peakScale, buildTi, { Scale = 0.96 })
+
+			if directionalRimOverlay then
+				directionalRimOverlay.Visible = true
+				directionalRimOverlay.BackgroundColor3 = Color3.fromRGB(178, 224, 246)
+				directionalRimOverlay.BackgroundTransparency = 0.58
+			end
+			if shadowSideOverlay then
+				shadowSideOverlay.Visible = true
+				shadowSideOverlay.BackgroundTransparency = 0.34
+			end
+			stageDustMotes(0.38, 0.82, math.max(0.10, spec.buildSec), true)
 		end
 
 		if spec.buildSec > 0 then
@@ -1326,10 +1791,10 @@ local function playEncounterSequence(spec: EncounterSpec)
 		end
 
 		-- =====================================================================
-		-- STAGE 2: STRIKE / LUNGE (Same creature tearing out of darkness into the lens)
+		-- STAGE 2: ESCALATING CRIMSON LUNGE FLASH (350 ms: keeps r3 red wash + overscanned off-axis ramp!)
 		-- =====================================================================
-		-- Crisp 1-frame ink vacuum cut right before impact (skipped under Reduce Flashing)
-		if not reduced then
+		-- Brief 1-frame ink vacuum cut for delayed scares (skipped for on-contact capture & Reduce Flashing)
+		if not reduced and not isImmediate then
 			js.BackgroundColor3 = INK_BLACK
 			js.BackgroundTransparency = 0
 			if sImg then
@@ -1348,140 +1813,165 @@ local function playEncounterSequence(spec: EncounterSpec)
 			spec.onHit3D()
 		end
 
-		-- Assign the single creature asset across all parallax layers
-		local creatureImg = spec.creatureStill
-		if depthGhost then
-			depthGhost.Image = creatureImg
-		end
-		if motionTrail then
-			motionTrail.Image = creatureImg
-		end
-		if jawParallax then
-			jawParallax.Image = creatureImg
-		end
-
-		-- Seamless radial vignettes active throughout Peak (ZERO rectangular edge frames, ZERO letterbox/REC)
+		-- Seamless radial vignettes active throughout Peak (ZERO rectangular edge frames, ZERO seam lines)
 		if collapseVignette then
 			collapseVignette.Visible = true
-			collapseVignette.ImageTransparency = if reduced then 0.28 else 0.14
+			collapseVignette.ImageTransparency = if reduced then 0.26 else 0.14
 		end
 		if innerDarkRadial then
 			innerDarkRadial.Visible = true
-			innerDarkRadial.ImageTransparency = if reduced then 0.42 else 0.28
+			innerDarkRadial.ImageTransparency = if reduced then 0.40 else 0.26
 		end
 
 		if reduced then
-			-- Reduce Flashing: single fast, smooth dark fade-in of the creature (no flashes, no violent snap)
+			-- Reduce Flashing: smooth continuous approach over subtle blurred corridor (no flash, no violent snap)
 			js.BackgroundColor3 = INK_BLACK
-			js.BackgroundTransparency = 0.50
+			js.BackgroundTransparency = if isImmediate then 0.36 else 0.50
 			playTrackedTween(
 				activeOverlayTweens,
 				js,
-				TweenInfo.new(0.16, Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
-				{ BackgroundTransparency = 0 }
+				TweenInfo.new(0.20, Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
+				{ BackgroundTransparency = 0.14 }
 			)
 			if dangerRadialVignette then
 				dangerRadialVignette.Visible = spec.useDangerAccent
-				dangerRadialVignette.ImageTransparency = 0.68
+				dangerRadialVignette.ImageTransparency = 0.66
+			end
+			if directionalRimOverlay then
+				directionalRimOverlay.Visible = true
+				directionalRimOverlay.BackgroundColor3 = Color3.fromRGB(184, 226, 246)
+				directionalRimOverlay.BackgroundTransparency = 0.54
+			end
+			if shadowSideOverlay then
+				shadowSideOverlay.Visible = true
+				shadowSideOverlay.BackgroundTransparency = 0.32
 			end
 			if sImg then
+				local totalPeak = spec.lungeSec + spec.peakSec + spec.biteSnapSec
+				local gentleTi = TweenInfo.new(totalPeak, Enum.EasingStyle.Sine, Enum.EasingDirection.Out)
 				sImg.Image = creatureImg
 				sImg.ImageColor3 = spec.peakTint
-				sImg.Position = UDim2.fromScale(0.5, 0.5)
-				sImg.Rotation = 0
-				sImg.ImageTransparency = 1
+				if not isImmediate then
+					sImg.Position = UDim2.fromScale(0.5, 0.5)
+					sImg.Rotation = 0
+					sImg.ImageTransparency = 1
+					if peakScale then
+						peakScale.Scale = 0.94
+					end
+				end
 				sImg.Visible = true
 				if peakScale then
-					peakScale.Scale = 1.00
-					playTrackedTween(
-						activeOverlayTweens,
-						peakScale,
-						TweenInfo.new(spec.lungeSec + spec.peakSec + spec.biteSnapSec, Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
-						{ Scale = 1.07 }
-					)
+					playTrackedTween(activeOverlayTweens, peakScale, gentleTi, { Scale = 1.12 })
 				end
+				playTrackedTween(activeOverlayTweens, sImg, gentleTi, {
+					Position = UDim2.fromScale(0.50, 0.45),
+					Rotation = -2.2,
+				})
 				playTrackedTween(
 					activeOverlayTweens,
 					sImg,
-					TweenInfo.new(0.16, Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
+					TweenInfo.new(0.18, Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
 					{ ImageTransparency = 0.06 }
 				)
 			end
+			stageDustMotes(1.30, 0.84, spec.lungeSec + spec.peakSec + spec.biteSnapSec, not isImmediate)
 			playAftershockTail(spec.fearDelta, spec.withTinnitus)
 			task.wait(spec.lungeSec + spec.peakSec + spec.biteSnapSec)
 			if scareToken ~= tok then
 				return
 			end
 		else
-			-- Full-intensity Stage 2: Crimson Lunge Strike (same creature emerging out of bottom-right dark!)
+			-- Full-intensity Stage 2: Escalating Crimson Flash Lunge (preserves r3 red wash + blurred room depth!)
 			js.BackgroundColor3 = INK_BLACK
-			js.BackgroundTransparency = 0
+			js.BackgroundTransparency = 0.24
+
+			if corridorHazeGrad then
+				corridorHazeGrad.Visible = true
+				corridorHazeGrad.BackgroundColor3 = if spec.useDangerAccent
+					then Color3.fromRGB(78, 26, 26)
+					else Color3.fromRGB(40, 58, 70)
+				corridorHazeGrad.BackgroundTransparency = 0.46
+			end
 
 			if impactFlash then
 				impactFlash.Visible = true
 				impactFlash.BackgroundColor3 = if spec.useDangerAccent then DANGER_RED else BONE_WHITE
-				impactFlash.BackgroundTransparency = if spec.useDangerAccent then 0.56 else 0.72
-				task.delay(0.04, function()
-					if scareToken == tok and impactFlash then
-						impactFlash.Visible = false
-						impactFlash.BackgroundTransparency = 1
-					end
-				end)
+				impactFlash.BackgroundTransparency = if spec.useDangerAccent then 0.54 else 0.72
+				playTrackedTween(
+					activeOverlayTweens,
+					impactFlash,
+					TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+					{ BackgroundTransparency = 1 }
+				)
 			end
 
 			if dangerRadialVignette then
 				dangerRadialVignette.Visible = spec.useDangerAccent
-				dangerRadialVignette.ImageTransparency = if spec.useDangerAccent then 0.22 else 1
+				dangerRadialVignette.ImageTransparency = if spec.useDangerAccent then 0.26 else 1
 			end
 
-			local lungeTi = TweenInfo.new(math.max(0.08, spec.lungeSec), Enum.EasingStyle.Cubic, Enum.EasingDirection.Out)
+			if directionalRimOverlay then
+				directionalRimOverlay.Visible = true
+				directionalRimOverlay.BackgroundColor3 = if spec.useDangerAccent
+					then Color3.fromRGB(246, 122, 108)
+					else Color3.fromRGB(196, 232, 248)
+				directionalRimOverlay.BackgroundTransparency = 0.42
+			end
+			if shadowSideOverlay then
+				shadowSideOverlay.Visible = true
+				shadowSideOverlay.BackgroundTransparency = 0.28
+			end
+
+			local lungeTi =
+				TweenInfo.new(math.max(0.08, spec.lungeSec), Enum.EasingStyle.Cubic, Enum.EasingDirection.Out)
 
 			if depthGhost and depthGhostScale then
 				depthGhost.Visible = true
-				depthGhost.ImageColor3 = Color3.fromRGB(112, 34, 34)
+				depthGhost.ImageColor3 = Color3.fromRGB(116, 36, 36)
 				depthGhost.ImageTransparency = 0.42
-				depthGhost.Position = UDim2.fromScale(0.54, 0.58)
-				depthGhost.Rotation = -7.0
-				depthGhostScale.Scale = 0.84
+				depthGhost.Position = UDim2.fromScale(0.525, 0.520)
+				depthGhost.Rotation = -4.2
+				depthGhostScale.Scale = 0.93
 				playTrackedTween(activeOverlayTweens, depthGhost, lungeTi, {
-					Position = UDim2.fromScale(0.51, 0.52),
-					Rotation = -2.2,
+					Position = UDim2.fromScale(0.515, 0.490),
+					Rotation = -3.8,
 				})
-				playTrackedTween(activeOverlayTweens, depthGhostScale, lungeTi, { Scale = 1.00 })
+				playTrackedTween(activeOverlayTweens, depthGhostScale, lungeTi, { Scale = 1.02 })
 			end
 
 			if sImg and peakScale then
 				sImg.Image = creatureImg
 				sImg.ImageColor3 = spec.lungeTint
-				sImg.ImageTransparency = 0.06
-				sImg.Position = UDim2.fromScale(0.53, 0.56)
-				sImg.Rotation = -5.5
+				sImg.ImageTransparency = 0.08
+				sImg.Position = UDim2.fromScale(0.515, 0.502)
+				sImg.Rotation = -3.2
 				sImg.Visible = true
-				peakScale.Scale = 0.88
+				peakScale.Scale = 0.96
 				playTrackedTween(activeOverlayTweens, sImg, lungeTi, {
-					Position = UDim2.fromScale(0.50, 0.51),
-					Rotation = -1.2,
-					ImageTransparency = 0,
+					Position = UDim2.fromScale(0.524, 0.480),
+					Rotation = -5.2,
+					ImageTransparency = 0.05,
 				})
-				playTrackedTween(activeOverlayTweens, peakScale, lungeTi, { Scale = 1.05 })
+				playTrackedTween(activeOverlayTweens, peakScale, lungeTi, { Scale = 1.08 })
 			end
 
-			-- Soft lagging velocity echo creates visceral lunge motion blur on the same creature
+			-- Lagging crimson velocity echo creates visceral forward lunge blur on the same creature
 			if motionTrail and motionTrailScale then
 				motionTrail.Visible = true
 				motionTrail.ImageColor3 = spec.lungeTint
-				motionTrail.ImageTransparency = 0.52
-				motionTrail.Position = UDim2.fromScale(0.56, 0.60)
-				motionTrail.Rotation = -8.0
-				motionTrailScale.Scale = 0.80
+				motionTrail.ImageTransparency = 0.50
+				motionTrail.Position = UDim2.fromScale(0.535, 0.525)
+				motionTrail.Rotation = -5.6
+				motionTrailScale.Scale = 0.90
 				playTrackedTween(activeOverlayTweens, motionTrail, lungeTi, {
-					Position = UDim2.fromScale(0.51, 0.53),
-					Rotation = -2.5,
-					ImageTransparency = 0.76,
+					Position = UDim2.fromScale(0.520, 0.488),
+					Rotation = -4.6,
+					ImageTransparency = 0.78,
 				})
-				playTrackedTween(activeOverlayTweens, motionTrailScale, lungeTi, { Scale = 0.99 })
+				playTrackedTween(activeOverlayTweens, motionTrailScale, lungeTi, { Scale = 1.02 })
 			end
 
+			stageDustMotes(0.95, 1.00, math.max(0.08, spec.lungeSec), not isImmediate)
 			playAftershockTail(spec.fearDelta, spec.withTinnitus)
 
 			if spec.lungeSec > 0 then
@@ -1492,41 +1982,109 @@ local function playEncounterSequence(spec: EncounterSpec)
 			end
 
 			-- =====================================================================
-			-- STAGE 3A: HIGH-CONTRAST PEAK LOCK (Razor-sharp, cold-lit close-up, cocked head)
+			-- STAGE 3A: CRISP CYAN-WHITE PEAK LOCK (650 ms: 3D off-axis tilt, cold rim, wet jaw sheen)
 			-- =====================================================================
 			local peakTi = TweenInfo.new(math.max(0.10, spec.peakSec), Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 
+			js.BackgroundTransparency = 0.20
+			if impactFlash then
+				impactFlash.Visible = false
+				impactFlash.BackgroundTransparency = 1
+			end
 			if motionTrail then
 				motionTrail.Visible = false
+			end
+			if corridorHazeGrad then
+				corridorHazeGrad.BackgroundColor3 = Color3.fromRGB(38, 60, 74)
+				corridorHazeGrad.BackgroundTransparency = 0.52
 			end
 			if dangerRadialVignette and spec.useDangerAccent then
 				playTrackedTween(
 					activeOverlayTweens,
 					dangerRadialVignette,
 					TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-					{ ImageTransparency = 0.56 }
+					{ ImageTransparency = 0.62 }
 				)
+			end
+			-- One-sided cold steel directional rim light + opposing shadow falloff (full-screen gradients, ZERO face shapes)
+			if directionalRimOverlay then
+				directionalRimOverlay.Visible = true
+				directionalRimOverlay.BackgroundColor3 = Color3.fromRGB(184, 228, 248)
+				playTrackedTween(activeOverlayTweens, directionalRimOverlay, peakTi, {
+					BackgroundTransparency = 0.44,
+				})
+			end
+			if shadowSideOverlay then
+				shadowSideOverlay.Visible = true
+				playTrackedTween(activeOverlayTweens, shadowSideOverlay, peakTi, {
+					BackgroundTransparency = 0.26,
+				})
 			end
 
 			if depthGhost and depthGhostScale then
-				depthGhost.ImageColor3 = Color3.fromRGB(92, 108, 118)
+				depthGhost.ImageColor3 = Color3.fromRGB(84, 110, 126)
 				depthGhost.ImageTransparency = 0.58
 				playTrackedTween(activeOverlayTweens, depthGhost, peakTi, {
-					Position = UDim2.fromScale(0.495, 0.50),
-					Rotation = 0.8,
+					Position = UDim2.fromScale(0.492, 0.478),
+					Rotation = 2.0,
 				})
-				playTrackedTween(activeOverlayTweens, depthGhostScale, peakTi, { Scale = 1.07 })
+				playTrackedTween(activeOverlayTweens, depthGhostScale, peakTi, { Scale = 1.10 })
 			end
 
+			-- Crisp cyan-white peak swinging off-axis (+4.4 deg) & continuing forward scale ramp (1.08 -> 1.18)
 			if sImg and peakScale then
 				sImg.ImageColor3 = spec.peakTint
-				sImg.ImageTransparency = 0
+				sImg.ImageTransparency = 0.05
 				playTrackedTween(activeOverlayTweens, sImg, peakTi, {
-					Position = UDim2.fromScale(0.49, 0.49),
-					Rotation = 2.4,
+					Position = UDim2.fromScale(0.484, 0.460),
+					Rotation = 4.4,
 				})
-				playTrackedTween(activeOverlayTweens, peakScale, peakTi, { Scale = 1.14 })
+				playTrackedTween(activeOverlayTweens, peakScale, peakTi, { Scale = 1.18 })
 			end
+
+			-- Organic feathered wet specular highlight pass along the painted teeth & jaw (offset 3px toward key light)
+			if jawSpecular and jawSpecularScale then
+				jawSpecular.Visible = true
+				jawSpecular.ImageColor3 = Color3.fromRGB(255, 252, 246)
+				jawSpecular.ImageTransparency = 0.64
+				jawSpecular.Position = UDim2.fromScale(0.521, 0.476)
+				jawSpecular.Rotation = -5.2
+				jawSpecularScale.Scale = 1.09
+				playTrackedTween(activeOverlayTweens, jawSpecular, peakTi, {
+					Position = UDim2.fromScale(0.481, 0.456),
+					Rotation = 4.4,
+					ImageTransparency = 0.56,
+				})
+				playTrackedTween(activeOverlayTweens, jawSpecularScale, peakTi, { Scale = 1.19 })
+			end
+
+			-- Dark shoulder/claw silhouettes starting to creep into the bottom frame edges
+			if fgClawLeft and fgClawLeftScale and fgClawRight and fgClawRightScale then
+				fgClawLeft.Visible = true
+				fgClawRight.Visible = true
+				fgClawLeft.Position = UDim2.fromScale(-0.16, 1.10)
+				fgClawRight.Position = UDim2.fromScale(1.16, 1.10)
+				fgClawLeft.Rotation = 1.5
+				fgClawRight.Rotation = -1.5
+				fgClawLeft.ImageTransparency = 0.68
+				fgClawRight.ImageTransparency = 0.68
+				fgClawLeftScale.Scale = 0.92
+				fgClawRightScale.Scale = 0.92
+				playTrackedTween(activeOverlayTweens, fgClawLeft, peakTi, {
+					Position = UDim2.fromScale(-0.09, 1.08),
+					Rotation = 4.5,
+					ImageTransparency = 0.36,
+				})
+				playTrackedTween(activeOverlayTweens, fgClawRight, peakTi, {
+					Position = UDim2.fromScale(1.09, 1.08),
+					Rotation = -4.5,
+					ImageTransparency = 0.36,
+				})
+				playTrackedTween(activeOverlayTweens, fgClawLeftScale, peakTi, { Scale = 1.08 })
+				playTrackedTween(activeOverlayTweens, fgClawRightScale, peakTi, { Scale = 1.08 })
+			end
+
+			stageDustMotes(1.50, 0.96, math.max(0.10, spec.peakSec), false)
 
 			if spec.peakSec > 0 then
 				task.wait(spec.peakSec)
@@ -1536,56 +2094,98 @@ local function playEncounterSequence(spec: EncounterSpec)
 			end
 
 			-- =====================================================================
-			-- STAGE 3B: VIOLENT BITE SNAP & JAW-PARALLAX PUSH-IN (Dramatic motion vs 3A!)
+			-- STAGE 3B: VIOLENT OFF-AXIS BITE SNAP, WET JAW PARALLAX & EDGE CLAWS (950 ms)
 			-- =====================================================================
-			local snapDur = math.min(0.08, spec.biteSnapSec * 0.30)
-			local crushDur = math.max(0.10, spec.biteSnapSec - snapDur)
+			local snapDur = math.min(0.09, spec.biteSnapSec * 0.28)
+			local crushDur = math.max(0.12, spec.biteSnapSec - snapDur)
 			local snapTi = TweenInfo.new(snapDur, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 			local crushTi = TweenInfo.new(crushDur, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 
-			-- Subtle crimson radial surge as the jaws snap forward
+			js.BackgroundTransparency = 0.08
 			if dangerRadialVignette and spec.useDangerAccent then
-				playTrackedTween(activeOverlayTweens, dangerRadialVignette, snapTi, { ImageTransparency = 0.24 })
+				playTrackedTween(activeOverlayTweens, dangerRadialVignette, snapTi, { ImageTransparency = 0.26 })
 			end
 			if collapseVignette then
 				playTrackedTween(activeOverlayTweens, collapseVignette, snapTi, { ImageTransparency = 0.06 })
+			end
+			if directionalRimOverlay then
+				directionalRimOverlay.BackgroundColor3 = if spec.useDangerAccent
+					then Color3.fromRGB(246, 174, 162)
+					else Color3.fromRGB(206, 236, 250)
+				playTrackedTween(activeOverlayTweens, directionalRimOverlay, snapTi, {
+					BackgroundTransparency = 0.36,
+				})
+			end
+			if shadowSideOverlay then
+				playTrackedTween(activeOverlayTweens, shadowSideOverlay, snapTi, {
+					BackgroundTransparency = 0.20,
+				})
 			end
 
 			-- Background depth layer lags behind the surging skull for real 2.5D depth parallax
 			if depthGhost and depthGhostScale then
 				depthGhost.ImageColor3 = Color3.fromRGB(130, 52, 50)
-				depthGhost.ImageTransparency = 0.52
+				depthGhost.ImageTransparency = 0.50
 				playTrackedTween(activeOverlayTweens, depthGhost, snapTi, {
-					Position = UDim2.fromScale(0.50, 0.47),
-					Rotation = -2.2,
+					Position = UDim2.fromScale(0.506, 0.445),
+					Rotation = -3.2,
 				})
-				playTrackedTween(activeOverlayTweens, depthGhostScale, snapTi, { Scale = 1.17 })
+				playTrackedTween(activeOverlayTweens, depthGhostScale, snapTi, { Scale = 1.20 })
 			end
 
-			-- Hero skull snaps head sharply (-5.0 deg) and pushes hard into the lens, lifting the toothed maw
+			-- Hero skull snaps sharply off-axis (-6.6 deg) and surges aggressively into the lens
 			if sImg and peakScale then
 				sImg.ImageColor3 = spec.biteTint
+				sImg.ImageTransparency = 0.02
 				playTrackedTween(activeOverlayTweens, sImg, snapTi, {
-					Position = UDim2.fromScale(0.51, 0.44),
-					Rotation = -5.0,
+					Position = UDim2.fromScale(0.520, 0.415),
+					Rotation = -6.6,
 				})
-				playTrackedTween(activeOverlayTweens, peakScale, snapTi, { Scale = 1.29 })
+				playTrackedTween(activeOverlayTweens, peakScale, snapTi, { Scale = 1.30 })
 			end
 
-			-- Feathered lower-jaw parallax layer surges slightly larger & lower so the maw visibly unhinges forward
+			-- Feathered lower-jaw parallax layer surges larger & lower so the maw visibly unhinges forward
 			if jawParallax and jawParallaxScale then
 				jawParallax.Visible = true
-				jawParallax.ImageColor3 = Color3.fromRGB(244, 152, 142)
-				jawParallax.ImageTransparency = 0.38
-				jawParallax.Position = UDim2.fromScale(0.51, 0.46)
-				jawParallax.Rotation = -5.0
-				jawParallaxScale.Scale = 1.32
+				jawParallax.ImageColor3 = Color3.fromRGB(248, 166, 154)
+				jawParallax.ImageTransparency = 0.34
+				jawParallax.Position = UDim2.fromScale(0.516, 0.445)
+				jawParallax.Rotation = -6.4
+				jawParallaxScale.Scale = 1.33
 				playTrackedTween(activeOverlayTweens, jawParallax, snapTi, {
-					Position = UDim2.fromScale(0.515, 0.48),
-					Rotation = -5.8,
-					ImageTransparency = 0.26,
+					Position = UDim2.fromScale(0.524, 0.468),
+					Rotation = -7.4,
+					ImageTransparency = 0.22,
 				})
-				playTrackedTween(activeOverlayTweens, jawParallaxScale, snapTi, { Scale = 1.40 })
+				playTrackedTween(activeOverlayTweens, jawParallaxScale, snapTi, { Scale = 1.42 })
+			end
+
+			-- Wet teeth/jaw specular rim intensifies as the fangs lunge into the key light
+			if jawSpecular and jawSpecularScale then
+				jawSpecular.Visible = true
+				jawSpecular.ImageColor3 = Color3.fromRGB(255, 250, 242)
+				playTrackedTween(activeOverlayTweens, jawSpecular, snapTi, {
+					Position = UDim2.fromScale(0.521, 0.462),
+					Rotation = -7.2,
+					ImageTransparency = 0.48,
+				})
+				playTrackedTween(activeOverlayTweens, jawSpecularScale, snapTi, { Scale = 1.43 })
+			end
+
+			-- Dark shoulder/claw silhouettes sweep decisively into bottom-left & bottom-right frame edges!
+			if fgClawLeft and fgClawLeftScale and fgClawRight and fgClawRightScale then
+				playTrackedTween(activeOverlayTweens, fgClawLeft, snapTi, {
+					Position = UDim2.fromScale(-0.03, 1.05),
+					Rotation = 8.5,
+					ImageTransparency = 0.14,
+				})
+				playTrackedTween(activeOverlayTweens, fgClawRight, snapTi, {
+					Position = UDim2.fromScale(1.03, 1.05),
+					Rotation = -8.5,
+					ImageTransparency = 0.14,
+				})
+				playTrackedTween(activeOverlayTweens, fgClawLeftScale, snapTi, { Scale = 1.24 })
+				playTrackedTween(activeOverlayTweens, fgClawRightScale, snapTi, { Scale = 1.24 })
 			end
 
 			-- Single ultra-brief crimson motion ghost on the snap beat
@@ -1593,16 +2193,18 @@ local function playEncounterSequence(spec: EncounterSpec)
 				motionTrail.Visible = true
 				motionTrail.ImageColor3 = spec.biteTint
 				motionTrail.ImageTransparency = 0.58
-				motionTrail.Position = UDim2.fromScale(0.49, 0.49)
-				motionTrail.Rotation = 2.4
-				motionTrailScale.Scale = 1.14
+				motionTrail.Position = UDim2.fromScale(0.484, 0.460)
+				motionTrail.Rotation = 4.4
+				motionTrailScale.Scale = 1.18
 				playTrackedTween(activeOverlayTweens, motionTrail, snapTi, {
 					ImageTransparency = 1,
-					Position = UDim2.fromScale(0.52, 0.43),
-					Rotation = -5.5,
+					Position = UDim2.fromScale(0.528, 0.408),
+					Rotation = -7.0,
 				})
-				playTrackedTween(activeOverlayTweens, motionTrailScale, snapTi, { Scale = 1.33 })
+				playTrackedTween(activeOverlayTweens, motionTrailScale, snapTi, { Scale = 1.35 })
 			end
+
+			stageDustMotes(2.00, 1.04, snapDur, false)
 
 			task.wait(snapDur)
 			if scareToken ~= tok then
@@ -1615,26 +2217,49 @@ local function playEncounterSequence(spec: EncounterSpec)
 			-- Continuous forward crush through the bite hold (zero static frames!)
 			if sImg and peakScale then
 				playTrackedTween(activeOverlayTweens, sImg, crushTi, {
-					Position = UDim2.fromScale(0.50, 0.41),
-					Rotation = -3.8,
+					Position = UDim2.fromScale(0.510, 0.395),
+					Rotation = -5.2,
 				})
 				playTrackedTween(activeOverlayTweens, peakScale, crushTi, { Scale = 1.40 })
 			end
 			if jawParallax and jawParallaxScale then
 				playTrackedTween(activeOverlayTweens, jawParallax, crushTi, {
-					Position = UDim2.fromScale(0.505, 0.455),
-					Rotation = -4.6,
-					ImageTransparency = 0.22,
+					Position = UDim2.fromScale(0.516, 0.452),
+					Rotation = -6.2,
+					ImageTransparency = 0.18,
 				})
 				playTrackedTween(activeOverlayTweens, jawParallaxScale, crushTi, { Scale = 1.52 })
 			end
+			if jawSpecular and jawSpecularScale then
+				playTrackedTween(activeOverlayTweens, jawSpecular, crushTi, {
+					Position = UDim2.fromScale(0.513, 0.448),
+					Rotation = -6.0,
+					ImageTransparency = 0.46,
+				})
+				playTrackedTween(activeOverlayTweens, jawSpecularScale, crushTi, { Scale = 1.53 })
+			end
 			if depthGhost and depthGhostScale then
 				playTrackedTween(activeOverlayTweens, depthGhost, crushTi, {
-					Position = UDim2.fromScale(0.50, 0.45),
-					Rotation = -1.6,
+					Position = UDim2.fromScale(0.502, 0.432),
+					Rotation = -2.2,
 				})
-				playTrackedTween(activeOverlayTweens, depthGhostScale, crushTi, { Scale = 1.24 })
+				playTrackedTween(activeOverlayTweens, depthGhostScale, crushTi, { Scale = 1.26 })
 			end
+			if fgClawLeft and fgClawLeftScale and fgClawRight and fgClawRightScale then
+				playTrackedTween(activeOverlayTweens, fgClawLeft, crushTi, {
+					Position = UDim2.fromScale(-0.01, 1.04),
+					Rotation = 10.5,
+					ImageTransparency = 0.08,
+				})
+				playTrackedTween(activeOverlayTweens, fgClawRight, crushTi, {
+					Position = UDim2.fromScale(1.01, 1.04),
+					Rotation = -10.5,
+					ImageTransparency = 0.08,
+				})
+				playTrackedTween(activeOverlayTweens, fgClawLeftScale, crushTi, { Scale = 1.36 })
+				playTrackedTween(activeOverlayTweens, fgClawRightScale, crushTi, { Scale = 1.36 })
+			end
+			stageDustMotes(2.55, 1.06, crushDur, false)
 
 			task.wait(crushDur)
 			if scareToken ~= tok then
@@ -1645,10 +2270,15 @@ local function playEncounterSequence(spec: EncounterSpec)
 		clearCaptureFace()
 
 		-- =====================================================================
-		-- STAGE 4: AFTERMATH CARD + RETINAL AFTERIMAGE (Seamless Feathered Radial Vignette, Extended Hold)
+		-- STAGE 4: SIGNAL-LOSS COLLAPSE AFTERMATH (1300 -> 1650 ms: vignette crush + lateral phase-drift, ZERO seam lines!)
 		-- =====================================================================
 		local accentCol = if spec.useDangerAccent then DANGER_RED else BONE_WHITE
+		local decayDur = math.max(0.32, spec.aftermathSec)
+		local decayTi = TweenInfo.new(decayDur, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut)
 
+		if corridorHazeGrad then
+			corridorHazeGrad.Visible = false
+		end
 		if depthGhost then
 			depthGhost.Visible = false
 		end
@@ -1658,76 +2288,127 @@ local function playEncounterSequence(spec: EncounterSpec)
 		if jawParallax then
 			jawParallax.Visible = false
 		end
+		if jawSpecular then
+			jawSpecular.Visible = false
+		end
+		if directionalRimOverlay then
+			directionalRimOverlay.Visible = false
+		end
+		if shadowSideOverlay then
+			shadowSideOverlay.Visible = false
+		end
+		if fgClawLeft then
+			fgClawLeft.Visible = false
+		end
+		if fgClawRight then
+			fgClawRight.Visible = false
+		end
+		if dustLayer then
+			dustLayer.Visible = false
+		end
+		if impactFlash then
+			impactFlash.Visible = false
+			impactFlash.BackgroundTransparency = 1
+		end
 
 		if aftermathSurface then
 			aftermathSurface.Visible = true
 			aftermathSurface.BackgroundColor3 = INK_BLACK
-			aftermathSurface.BackgroundTransparency = if reduced then 0.42 else 0.34
+			aftermathSurface.BackgroundTransparency = if reduced then 0.40 else 0.30
 			playTrackedTween(
 				activeOverlayTweens,
 				aftermathSurface,
 				TweenInfo.new(if reduced then 0.18 else 0.11, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-				{ BackgroundTransparency = 0.04 }
+				{ BackgroundTransparency = 0.03 }
 			)
 		end
 
-		-- Retinal-burn afterimage matched closely to the final bite-snap scale/angle
-		if aftermathGhost then
+		-- Lingering ember eyes & crack lines stay readable across 1300 -> 1650 ms while subtly receding into collapse
+		if aftermathGhost and aftermathGhostScale then
 			aftermathGhost.Image = creatureImg
-			aftermathGhost.ImageColor3 = if spec.useDangerAccent
-				then DANGER_RED:Lerp(BONE_MUTED, 0.58)
-				else BONE_MUTED
-			aftermathGhost.Position = UDim2.fromScale(0.5, 0.46)
-			aftermathGhost.Rotation = if reduced then 0 else -3.2
-			aftermathGhost.ImageTransparency = if reduced then 0.88 else 0.80
+			aftermathGhost.ImageColor3 = if spec.useDangerAccent then DANGER_RED:Lerp(BONE_MUTED, 0.48) else BONE_MUTED
+			aftermathGhost.Position = UDim2.fromScale(0.50, 0.45)
+			aftermathGhost.Rotation = if reduced then -0.8 else -3.6
+			aftermathGhost.ImageTransparency = if reduced then 0.80 else 0.68
+			aftermathGhostScale.Scale = if reduced then 1.14 else 1.26
+
+			playTrackedTween(activeOverlayTweens, aftermathGhost, decayTi, {
+				Position = UDim2.fromScale(0.492, 0.50),
+				Rotation = if reduced then 0.2 else -1.4,
+				ImageColor3 = if spec.useDangerAccent
+					then DANGER_RED:Lerp(Color3.fromRGB(108, 128, 138), 0.54)
+					else Color3.fromRGB(104, 118, 128),
+				ImageTransparency = if reduced then 0.88 else 0.80,
+			})
+			playTrackedTween(activeOverlayTweens, aftermathGhostScale, decayTi, {
+				Scale = if reduced then 1.06 else 1.10,
+			})
 		end
-		if aftermathGhostScale then
-			aftermathGhostScale.Scale = if reduced then 1.08 else 1.28
+
+		-- Subtle lateral phase-drift distortion echo (gives signal-loss warp with ZERO horizontal seam lines!)
+		if aftermathDriftGhost and aftermathDriftGhostScale then
+			aftermathDriftGhost.Image = creatureImg
+			aftermathDriftGhost.ImageColor3 = Color3.fromRGB(122, 180, 198)
+			aftermathDriftGhost.Visible = not reduced
+			aftermathDriftGhost.Position = UDim2.fromScale(0.522, 0.452)
+			aftermathDriftGhost.Rotation = -4.2
+			aftermathDriftGhost.ImageTransparency = 0.85
+			aftermathDriftGhostScale.Scale = 1.27
+			if not reduced then
+				playTrackedTween(activeOverlayTweens, aftermathDriftGhost, decayTi, {
+					Position = UDim2.fromScale(0.478, 0.504),
+					Rotation = -0.8,
+					ImageTransparency = 0.93,
+				})
+				playTrackedTween(activeOverlayTweens, aftermathDriftGhostScale, decayTi, {
+					Scale = 1.11,
+				})
+			end
 		end
+
 		if aftermathScratches then
-			aftermathScratches.ImageTransparency = 0.86
+			aftermathScratches.Position = UDim2.fromScale(0.50, 0.49)
+			aftermathScratches.ImageTransparency = 0.84
+			playTrackedTween(activeOverlayTweens, aftermathScratches, decayTi, {
+				Position = UDim2.fromScale(0.50, 0.52),
+				ImageTransparency = 0.92,
+			})
 		end
 		if analogScanlines then
 			analogScanlines.Visible = true
-			analogScanlines.ImageTransparency = if reduced then 0.96 else 0.93
+			analogScanlines.ImageTransparency = if reduced then 0.96 else 0.94
 		end
 		if sImg then
 			playTrackedTween(
 				activeOverlayTweens,
 				sImg,
-				TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+				TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
 				{ ImageTransparency = 1 }
 			)
 		end
 
-		-- Seamless feathered radial vignette framing the aftermath (ZERO rectangular seams!)
+		-- Signal-loss radial vignette crush tightening cleanly from 1300 ms -> 1650 ms (ZERO seams!)
 		if collapseVignette then
 			collapseVignette.Visible = true
-			playTrackedTween(
-				activeOverlayTweens,
-				collapseVignette,
-				TweenInfo.new(0.18, Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
-				{ ImageTransparency = 0.10 }
-			)
+			collapseVignette.ImageTransparency = 0.16
+			playTrackedTween(activeOverlayTweens, collapseVignette, decayTi, {
+				ImageTransparency = 0.00,
+			})
 		end
 		if innerDarkRadial then
 			innerDarkRadial.Visible = true
-			playTrackedTween(
-				activeOverlayTweens,
-				innerDarkRadial,
-				TweenInfo.new(0.18, Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
-				{ ImageTransparency = 0.24 }
-			)
+			innerDarkRadial.ImageTransparency = 0.30
+			playTrackedTween(activeOverlayTweens, innerDarkRadial, decayTi, {
+				ImageTransparency = 0.04,
+			})
 		end
 		if dangerRadialVignette then
 			if spec.useDangerAccent then
 				dangerRadialVignette.Visible = true
-				playTrackedTween(
-					activeOverlayTweens,
-					dangerRadialVignette,
-					TweenInfo.new(0.18, Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
-					{ ImageTransparency = if reduced then 0.68 else 0.34 }
-				)
+				dangerRadialVignette.ImageTransparency = if reduced then 0.68 else 0.32
+				playTrackedTween(activeOverlayTweens, dangerRadialVignette, decayTi, {
+					ImageTransparency = if reduced then 0.82 else 0.64,
+				})
 			else
 				dangerRadialVignette.Visible = false
 			end
@@ -1746,11 +2427,11 @@ local function playEncounterSequence(spec: EncounterSpec)
 		end
 		if aftermathBarStroke then
 			aftermathBarStroke.Color = accentCol
-			aftermathBarStroke.Transparency = 0.55
+			aftermathBarStroke.Transparency = 0.52
 		end
 		if waveformBaseline then
 			waveformBaseline.BackgroundColor3 = CYAN_ZERO
-			waveformBaseline.BackgroundTransparency = 0.55
+			waveformBaseline.BackgroundTransparency = 0.54
 		end
 		if aftermathTitleLabel then
 			aftermathTitleLabel.Text = string.upper(cleanTitle)
@@ -1772,10 +2453,13 @@ local function playEncounterSequence(spec: EncounterSpec)
 				playTrackedTween(
 					activeOverlayTweens,
 					seg,
-					TweenInfo.new(math.max(0.28, spec.aftermathSec * 0.68), Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+					TweenInfo.new(math.max(0.28, decayDur * 0.66), Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
 					{ Size = UDim2.fromOffset(3, 2) }
 				)
 			end
+			playTrackedTween(activeOverlayTweens, seg, decayTi, {
+				BackgroundTransparency = 0.36,
+			})
 		end
 
 		task.wait(spec.aftermathSec)
@@ -1794,9 +2478,13 @@ local function playEncounterSequence(spec: EncounterSpec)
 					BackgroundTransparency = 0,
 				}):Play()
 				task.delay(0.32, function()
-					local fadeOut = TweenService:Create(veil, TweenInfo.new(0.45, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
-						BackgroundTransparency = 1,
-					})
+					local fadeOut = TweenService:Create(
+						veil,
+						TweenInfo.new(0.45, Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
+						{
+							BackgroundTransparency = 1,
+						}
+					)
 					fadeOut:Play()
 					fadeOut.Completed:Once(function()
 						if veil.BackgroundTransparency >= 0.98 then
@@ -1817,6 +2505,9 @@ local function playEncounterSequence(spec: EncounterSpec)
 		end
 		if aftermathGhost then
 			playTrackedTween(activeOverlayTweens, aftermathGhost, relTi, { ImageTransparency = 1 })
+		end
+		if aftermathDriftGhost then
+			playTrackedTween(activeOverlayTweens, aftermathDriftGhost, relTi, { ImageTransparency = 1 })
 		end
 		if aftermathScratches then
 			playTrackedTween(activeOverlayTweens, aftermathScratches, relTi, { ImageTransparency = 1 })
@@ -1964,13 +2655,17 @@ local function playLockerPeek(payload: any)
 							if lockerPeekToken ~= tok then
 								return
 							end
-							TweenService:Create(eye, TweenInfo.new(0.55, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
-								BackgroundTransparency = if reduced then 0.52 else 0.24,
-							}):Play()
+							TweenService
+								:Create(eye, TweenInfo.new(0.55, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+									BackgroundTransparency = if reduced then 0.52 else 0.24,
+								})
+								:Play()
 							if pin and pin:IsA("Frame") then
-								TweenService:Create(pin, TweenInfo.new(0.55, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
-									BackgroundTransparency = if reduced then 0.40 else 0.12,
-								}):Play()
+								TweenService
+									:Create(pin, TweenInfo.new(0.55, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+										BackgroundTransparency = if reduced then 0.40 else 0.12,
+									})
+									:Play()
 							end
 						end)
 					end
@@ -1985,21 +2680,26 @@ local function playLockerPeek(payload: any)
 				if lockerEyesFrame then
 					for _, eye in ipairs(lockerEyesFrame:GetChildren()) do
 						if eye:IsA("Frame") then
-							TweenService:Create(eye, TweenInfo.new(0.45, Enum.EasingStyle.Sine, Enum.EasingDirection.In), {
-								BackgroundTransparency = 1,
-							}):Play()
+							TweenService
+								:Create(eye, TweenInfo.new(0.45, Enum.EasingStyle.Sine, Enum.EasingDirection.In), {
+									BackgroundTransparency = 1,
+								})
+								:Play()
 							local pin = eye:FindFirstChild("Pinpoint")
 							if pin and pin:IsA("Frame") then
-								TweenService:Create(pin, TweenInfo.new(0.45, Enum.EasingStyle.Sine, Enum.EasingDirection.In), {
-									BackgroundTransparency = 1,
-								}):Play()
+								TweenService
+									:Create(pin, TweenInfo.new(0.45, Enum.EasingStyle.Sine, Enum.EasingDirection.In), {
+										BackgroundTransparency = 1,
+									})
+									:Play()
 							end
 						end
 					end
 				end
-				local tw = TweenService:Create(vents, TweenInfo.new(0.55, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
-					BackgroundTransparency = 1,
-				})
+				local tw =
+					TweenService:Create(vents, TweenInfo.new(0.55, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+						BackgroundTransparency = 1,
+					})
 				tw:Play()
 				tw.Completed:Once(function()
 					if lockerPeekToken == tok and vents.BackgroundTransparency >= 0.96 then
@@ -2118,35 +2818,37 @@ local function playMimicRevealScare(payload: any)
 	})
 end
 
--- === 5. ECHO CAPTURE SCARE (Flagship: ONE creature ScareEcho04 across lunge -> peak -> bite snap -> held aftermath) ===
--- Timeline calibrated cleanly to hit every beat:
---   0.00-0.24s Build (0.20s) -> 0.24-0.27s Ink cut -> 0.27-0.46s Crimson lunge (0.35s)
---   -> 0.46-0.74s High-contrast peak (0.65s) -> 0.74-1.06s Bite snap & jaw-parallax push-in (0.95s)
---   -> 1.06-1.78s Held aftermath + retinal afterimage (1.30s & 1.65s) -> 1.78-2.06s Release
+-- === 5. ECHO CAPTURE SCARE (Flagship: ONE creature ScareEcho04 across on-contact loom -> crimson flash -> cyan-white peak -> bite snap -> signal collapse) ===
+-- Timeline calibrated (accounting for ~80-120ms RemoteEvent trigger latency) to hit every capture beat cleanly:
+--   0.00-0.16s On-contact loom over blurred corridor (00 at 200ms) -> 0.16-0.40s Escalating crimson lunge flash (01 at 350ms)
+--   -> 0.40-0.68s Crisp cyan-white peak, directional rim & wet jaw sheen (02 at 650ms)
+--   -> 0.68-1.02s Violent off-axis bite snap, jaw parallax & edge claw silhouettes (03 at 950ms)
+--   -> 1.02-1.80s Signal-loss vignette crush, lateral phase drift & lingering ember eyes (04 at 1300ms & 05 at 1650ms) -> Release
 local function playCaptureScare(payload: any)
 	local reduced = isReduced()
 	AudioController.DuckAmbience(3.0, 0.03)
 	AudioController.PlayOneShot("BassRumble", 0.58, 0.56)
 
 	playEncounterSequence({
-		buildSec = 0.24,
+		buildSec = 0.16,
 		buildStill = nil,
+		immediateContactLoom = true,
 		killLocalLights = true,
-		worldTint = Color3.fromRGB(190, 204, 212),
-		worldSat = -0.88,
-		worldBright = -0.34,
-		worldContrast = 0.38,
+		worldTint = Color3.fromRGB(184, 206, 218),
+		worldSat = -0.80,
+		worldBright = -0.20,
+		worldContrast = 0.34,
 		creatureStill = Config.ImageAssets.ScareEcho04, -- Consistent single creature design across entire strike
-		lungeSec = 0.19,
-		lungeTint = Color3.fromRGB(220, 74, 68),
+		lungeSec = 0.24,
+		lungeTint = Color3.fromRGB(234, 82, 74),
 		peakSec = 0.28,
-		peakTint = Color3.fromRGB(246, 250, 254),
-		biteSnapSec = 0.32,
+		peakTint = Color3.fromRGB(242, 248, 255),
+		biteSnapSec = 0.34,
 		biteTint = Color3.fromRGB(255, 224, 216),
 		useDangerAccent = true,
 		aftermathTitle = tostring(payload.text or "CAPTURED BY THE ECHO"),
 		aftermathSub = "0.0 Hz  |  CARRIER LOST",
-		aftermathSec = 0.72,
+		aftermathSec = 0.78,
 		releaseSec = 0.28,
 		withTransitionVeil = true,
 		fearDelta = 0.55,
@@ -2311,7 +3013,10 @@ local function playPhantomScare(payload: any)
 	task.delay(1.05, function()
 		if onPhantomCaptionCb then
 			onPhantomCaptionCb(
-				string.format("A phantom haunted you (sent by %s). Disable player scares anytime in Settings.", senderName)
+				string.format(
+					"A phantom haunted you (sent by %s). Disable player scares anytime in Settings.",
+					senderName
+				)
 			)
 		end
 	end)
@@ -2469,7 +3174,9 @@ function JumpscareController.SpawnMimic(mimicPos: Vector3, onDispelled: (() -> (
 				litSec = math.max(0, litSec - dt * 0.5)
 			end
 
-			local distNow = if (c and dummy.PrimaryPart) then (dummy.PrimaryPart.Position - c.CFrame.Position).Magnitude else 999
+			local distNow = if (c and dummy.PrimaryPart)
+				then (dummy.PrimaryPart.Position - c.CFrame.Position).Magnitude
+				else 999
 			if litSec >= 0.22 or distNow <= 13.5 then
 				if dummy.PrimaryPart then
 					local smokeHost = Instance.new("Part")
@@ -2485,8 +3192,10 @@ function JumpscareController.SpawnMimic(mimicPos: Vector3, onDispelled: (() -> (
 
 					local pe = Instance.new("ParticleEmitter")
 					pe.Color = ColorSequence.new(Color3.fromRGB(14, 16, 20), Color3.fromRGB(120, 136, 146))
-					pe.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1.6), NumberSequenceKeypoint.new(1, 0) })
-					pe.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.20), NumberSequenceKeypoint.new(1, 1) })
+					pe.Size =
+						NumberSequence.new({ NumberSequenceKeypoint.new(0, 1.6), NumberSequenceKeypoint.new(1, 0) })
+					pe.Transparency =
+						NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.20), NumberSequenceKeypoint.new(1, 1) })
 					pe.Lifetime = NumberRange.new(0.35, 0.75)
 					pe.Speed = NumberRange.new(3, 9)
 					pe.SpreadAngle = Vector2.new(60, 60)
@@ -2560,7 +3269,12 @@ function JumpscareController.PulseResonatorLights(distort: number)
 	end
 
 	for _, desc in ipairs(arch:GetDescendants()) do
-		if desc:IsA("PointLight") and desc.Parent and desc.Parent:IsA("BasePart") and desc.Parent.Name ~= "AlarmBeacon" then
+		if
+			desc:IsA("PointLight")
+			and desc.Parent
+			and desc.Parent:IsA("BasePart")
+			and desc.Parent.Name ~= "AlarmBeacon"
+		then
 			if (desc.Parent.Position - hrp.Position).Magnitude <= 36 then
 				local baseB = tonumber(desc:GetAttribute("OrigBrightness"))
 				if not baseB then
