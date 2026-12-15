@@ -13,12 +13,13 @@ Baseline: `captures/base_r1` (commit cc0371e, flashlight ON). `base_r0` had the 
 | P2 flashlight | r1 | Gemini Neon, acct 3 (f93cc54) | WON, margin 1 | lost 5 | yes: 3bf7552 |
 | P2 flashlight | r2 | same (0984823) | WON, margin 4 (BasePart host, core room readable) | lost 5 | yes: e9b5148 |
 | P2 flashlight | r3 | same (8393527) | LOST, margin 2 (18 deg disc read weaker at range) | n/a | no |
-| P2 flashlight | r4 | same | building (visible cast shadows) | pending | no |
+| P2 flashlight | r4 | same (aa3ee18) | staging (left-hand offset for visible shadows) | pending | no |
 | P3 echo presence | r1 | Gemini Neon, acct 2 (863ede1) | LOST, margin 3 (outline and rings read as debug UI) | lost 5 | no |
-| P3 echo presence | r2 | same (803ab4b) | critic running (fixed hall stage, flashlight on) | pending | no |
+| P3 echo presence | r2 | same (803ab4b) | WON, margin 2 (glowing face, bloom, darker contrast) | lost 4 vs SCP: SL | yes |
+| P3 echo presence | r3 | same | building | pending | no |
 | P4 encounter | r1 | Gemini Neon, acct 3 (23e97ca) | WON, margin 4 | lost 5 vs Alien: Isolation | yes: 68edca7 |
 | P4 encounter | r2 | same (d86c5a6) | LOST, margin 4 (3D head read as a toy in the dark) | lost 5 | no |
-| P4 encounter | r3 | same | building | pending | no |
+| P4 encounter | r3 | same (9c0c436) | staging (one creature, parallax bite, full bleed) | pending | no |
 
 Capture method since P1 r2: `tools/capture_timed.ps1` records timestamped frames while the Studio rig
 (`ServerStorage.RZ_Gauntlet.ShotsServer` / `ShotsEcho`) logs when each shot goes live; `tools/pick_timed.py`
