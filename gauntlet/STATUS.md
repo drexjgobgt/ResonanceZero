@@ -21,6 +21,7 @@ Baseline: `captures/base_r1` (commit cc0371e, flashlight ON). `base_r0` had the 
 | P2 flashlight | r4 | same (aa3ee18) | WON, margin 2 (brighter defined hot spot, better material reveal, darker edges) | lost 5 vs Amnesia: The Bunker | yes: 3f45b88 |
 | P3 echo presence | r1 | Gemini Neon, acct 2 (863ede1) | LOST, margin 3 (outline and rings read as debug UI) | lost 5 | no |
 | P3 echo presence | r2 | same (803ab4b) | WON, margin 2 (glowing face, bloom, darker contrast) | lost 4 vs SCP: SL | yes: 81f6af6 |
+| P3 echo presence | r5 | same (61c2957) | LOST, margin 3 (pose now shows, but plain Leather read as smooth clay mannequin; r3's mottled ribs and claws won) | lost 5 vs SCP: SL | no |
 | P3 echo presence | r4 | same (0152ef7) | LOST, margin 2 (dark flesh read as grey clay, face slit lost its menace, hunch pose never showed) | lost 5 | no |
 | P3 echo presence | r3 | same (453aae3) | WON, margin 2 (light sculpts the body; albedo now too pale) | lost 5 vs SCP: SL | yes: 39dd803 |
 | P4 encounter | r1 | Gemini Neon, acct 3 (23e97ca) | WON, margin 4 | lost 5 vs Alien: Isolation | yes: 68edca7 |
