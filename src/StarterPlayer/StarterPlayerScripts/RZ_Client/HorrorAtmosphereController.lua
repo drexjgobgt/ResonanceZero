@@ -134,10 +134,18 @@ local function isReduced(): boolean
 end
 
 local function isPlayerInGameplay(): boolean
-	if localPlayer:GetAttribute("InMenu") == true then return false end
-	if localPlayer:GetAttribute("Spectating") == true then return false end
-	if localPlayer:GetAttribute("InMatch") ~= true then return false end
-	if localPlayer:GetAttribute("Alive") ~= true then return false end
+	if localPlayer:GetAttribute("InMenu") == true then
+		return false
+	end
+	if localPlayer:GetAttribute("Spectating") == true then
+		return false
+	end
+	if localPlayer:GetAttribute("InMatch") ~= true then
+		return false
+	end
+	if localPlayer:GetAttribute("Alive") ~= true then
+		return false
+	end
 	local st = tostring(Shared:GetAttribute("MatchState") or "Lobby")
 	return st == "Act1" or st == "Act2" or st == "Act3"
 end
@@ -176,10 +184,14 @@ local function setupFearVignette()
 	table.clear(fearVignetteEdges)
 	local pg = localPlayer:FindFirstChild("PlayerGui")
 	local fxGui = if pg then pg:FindFirstChild("OverlayFxGui") else nil
-	if not fxGui then return end
+	if not fxGui then
+		return
+	end
 
 	local old = fxGui:FindFirstChild("FearVignette")
-	if old then old:Destroy() end
+	if old then
+		old:Destroy()
+	end
 
 	local container = Instance.new("Frame")
 	container.Name = "FearVignette"
@@ -236,7 +248,8 @@ local function isBacklitSign(sg: SurfaceGui): boolean
 	local host = sg.Parent
 	if host then
 		local hn = string.lower(host.Name)
-		if string.find(hn, "exit", 1, true) ~= nil
+		if
+			string.find(hn, "exit", 1, true) ~= nil
 			or string.find(hn, "sublevel", 1, true) ~= nil
 			or string.find(hn, "sub_level", 1, true) ~= nil
 			or string.find(hn, "deck", 1, true) ~= nil
@@ -248,7 +261,8 @@ local function isBacklitSign(sg: SurfaceGui): boolean
 	for _, d in ipairs(sg:GetDescendants()) do
 		if d:IsA("TextLabel") then
 			local txt = string.upper(d.Text)
-			if string.find(txt, "SUB-LEVEL", 1, true) ~= nil
+			if
+				string.find(txt, "SUB-LEVEL", 1, true) ~= nil
 				or string.find(txt, "EMERGENCY EXIT", 1, true) ~= nil
 				or txt == "EXIT"
 			then
@@ -270,7 +284,8 @@ local function isSignOrPosterDecal(decal: Decal, expansionFolder: Instance?, sto
 	local dn = string.lower(decal.Name)
 	local combined = pn .. " " .. dn
 	-- Never dim dark blood, rust, grime or claw decals
-	if string.find(combined, "blood", 1, true) ~= nil
+	if
+		string.find(combined, "blood", 1, true) ~= nil
 		or string.find(combined, "grime", 1, true) ~= nil
 		or string.find(combined, "rust", 1, true) ~= nil
 		or string.find(combined, "scratch", 1, true) ~= nil
@@ -311,12 +326,18 @@ local function tuneWallSignsAndPosters(mapFolder: Instance)
 	local storytellingFolder = if archFolder then archFolder:FindFirstChild("EnvironmentalStorytelling") else nil
 
 	for _, desc in ipairs(mapFolder:GetDescendants()) do
-		if interactiveFolder and desc:IsDescendantOf(interactiveFolder) then continue end
-		if lampsFolder and desc:IsDescendantOf(lampsFolder) then continue end
+		if interactiveFolder and desc:IsDescendantOf(interactiveFolder) then
+			continue
+		end
+		if lampsFolder and desc:IsDescendantOf(lampsFolder) then
+			continue
+		end
 
 		if desc:IsA("SurfaceGui") then
 			local host = desc.Parent
-			if host and isInteractiveGuiHost(host) then continue end
+			if host and isInteractiveGuiHost(host) then
+				continue
+			end
 
 			local rawB = tonumber(desc:GetAttribute("RZ_OrigGuiBrightness"))
 			if not rawB then
@@ -378,12 +399,16 @@ local function tuneWallSignsAndPosters(mapFolder: Instance)
 		elseif desc:IsA("BasePart") then
 			-- Dim bright tabletop trays & white clutter (especially NW Workshop 02) so Fuse Cell stays the focal point
 			if desc.Material ~= Enum.Material.Neon and desc.Name ~= "CeilingLight" then
-				if coreChamber and desc:IsDescendantOf(coreChamber) then continue end
+				if coreChamber and desc:IsDescendantOf(coreChamber) then
+					continue
+				end
 				local ln = string.lower(desc.Name)
 				local isArchSlab = string.find(ln, "wall", 1, true) ~= nil
 					or string.find(ln, "floor", 1, true) ~= nil
 					or string.find(ln, "ceil", 1, true) ~= nil
-				if isArchSlab then continue end
+				if isArchSlab then
+					continue
+				end
 
 				local sz = desc.Size
 				local inWorkshop = isInsideNamedAncestor(desc, "workshop") or isInWorkshopBounds(desc.Position)
@@ -397,7 +422,7 @@ local function tuneWallSignsAndPosters(mapFolder: Instance)
 					end
 					local luma = 0.299 * rawPropCol.R + 0.587 * rawPropCol.G + 0.114 * rawPropCol.B
 					local isRedAccent = rawPropCol.R > rawPropCol.G + 0.22 and rawPropCol.R > rawPropCol.B + 0.22
-					if inWorkshop and (not isRedAccent) and luma > 0.44 then
+					if inWorkshop and not isRedAccent and luma > 0.44 then
 						if desc:IsA("UnionOperation") then
 							desc.UsePartColor = true
 						end
@@ -549,7 +574,9 @@ local function attachVolumetricMist(
 end
 
 local function setVolumeFxActive(fx: VolumeFx?, enabled: boolean, isAct3: boolean?, reduced: boolean?)
-	if not fx then return end
+	if not fx then
+		return
+	end
 	local colSeq = if isAct3 then ACT3_VOL_COLOR_SEQ else fx.baseColorSeq
 	for _, b in ipairs(fx.beams) do
 		if b.Parent then
@@ -584,7 +611,15 @@ local function setupSignageGrazeLights(mapFolder: Instance)
 		return false
 	end
 
-	local function addGraze(host: BasePart, face: Enum.NormalId, tag: string, col: Color3, brightness: number, angle: number, range: number)
+	local function addGraze(
+		host: BasePart,
+		face: Enum.NormalId,
+		tag: string,
+		col: Color3,
+		brightness: number,
+		angle: number,
+		range: number
+	)
 		local localAxis = Vector3.FromNormalId(face)
 		local halfDepth = math.abs(localAxis.X) * host.Size.X * 0.5
 			+ math.abs(localAxis.Y) * host.Size.Y * 0.5
@@ -592,7 +627,9 @@ local function setupSignageGrazeLights(mapFolder: Instance)
 		local worldNormal = host.CFrame:VectorToWorldSpace(localAxis)
 		local yLift = math.clamp(host.Size.Y * 0.35 + 1.1, 1.8, 3.0)
 		local grazePos = host.Position + worldNormal * (halfDepth + 1.65) + Vector3.new(0, yLift, 0)
-		if tooClose(grazePos) then return end
+		if tooClose(grazePos) then
+			return
+		end
 		table.insert(placedPositions, grazePos)
 
 		local gHost = spawnLocalFxHost("RZ_SignGraze_" .. tag, grazePos)
@@ -618,11 +655,20 @@ local function setupSignageGrazeLights(mapFolder: Instance)
 			end
 			if string.find(combined, "SECTOR 0", 1, true) ~= nil then
 				addGraze(host, desc.Face, "Sector0", Color3.fromRGB(142, 206, 242), 2.9, 62, 12)
-			elseif string.find(combined, "SOUNDS LIKE US", 1, true) ~= nil or string.find(combined, "FOLLOW THE VOICE", 1, true) ~= nil then
+			elseif
+				string.find(combined, "SOUNDS LIKE US", 1, true) ~= nil
+				or string.find(combined, "FOLLOW THE VOICE", 1, true) ~= nil
+			then
 				addGraze(host, desc.Face, "SoundsLikeUs", Color3.fromRGB(255, 160, 72), 2.7, 56, 11)
-			elseif string.find(combined, "MAKE NOISE", 1, true) ~= nil or string.find(combined, "DO NOT MAKE", 1, true) ~= nil then
+			elseif
+				string.find(combined, "MAKE NOISE", 1, true) ~= nil
+				or string.find(combined, "DO NOT MAKE", 1, true) ~= nil
+			then
 				addGraze(host, desc.Face, "DoNotMakeNoise", Color3.fromRGB(255, 166, 78), 2.7, 54, 10)
-			elseif string.find(combined, "COUNT YOUR", 1, true) ~= nil or string.find(combined, "TEAMMATE", 1, true) ~= nil then
+			elseif
+				string.find(combined, "COUNT YOUR", 1, true) ~= nil
+				or string.find(combined, "TEAMMATE", 1, true) ~= nil
+			then
 				addGraze(host, desc.Face, "CountTeammates", Color3.fromRGB(255, 156, 68), 2.9, 58, 11)
 			end
 		elseif desc:IsA("Decal") and desc.Parent and desc.Parent:IsA("BasePart") then
@@ -656,7 +702,9 @@ local function detectKeyLandmarks(mapFolder: Instance)
 	workshopCenter = nil
 	engineDampenerPos = nil
 	local inter = mapFolder:FindFirstChild("Interactive")
-	if not inter then return end
+	if not inter then
+		return
+	end
 
 	local dampeners = inter:FindFirstChild("Dampeners")
 	if dampeners then
@@ -667,7 +715,9 @@ local function detectKeyLandmarks(mapFolder: Instance)
 			elseif dModel:IsA("BasePart") then
 				dPart = dModel
 			end
-			if not dPart then continue end
+			if not dPart then
+				continue
+			end
 			local p = dPart.Position
 			local ln = string.lower(dModel.Name)
 			if string.find(ln, "01", 1, true) ~= nil or (p.X < -24 and p.Z >= 50 and p.Z < 120) then
@@ -687,7 +737,9 @@ local function detectKeyLandmarks(mapFolder: Instance)
 			elseif cell:IsA("BasePart") then
 				host = cell
 			end
-			if not host then continue end
+			if not host then
+				continue
+			end
 
 			local ln = string.lower(cell.Name)
 			local prompt = cell:FindFirstChildWhichIsA("ProximityPrompt", true)
@@ -748,7 +800,11 @@ local function setupCornerBounces(mapFolder: Instance)
 		for _, desc in ipairs(mapFolder:GetDescendants()) do
 			if desc:IsA("BasePart") then
 				local ln = string.lower(desc.Name)
-				if string.find(ln, "bench", 1, true) ~= nil or string.find(ln, "table", 1, true) ~= nil or string.find(ln, "desk", 1, true) ~= nil then
+				if
+					string.find(ln, "bench", 1, true) ~= nil
+					or string.find(ln, "table", 1, true) ~= nil
+					or string.find(ln, "desk", 1, true) ~= nil
+				then
 					local d = (desc.Position - workshopCenter).Magnitude
 					if d < bestDist then
 						bestDist = d
@@ -793,24 +849,44 @@ local function setupWetFloorSheen(arch: Instance)
 	local lowGfx = LightingProfiles.IsGraphicsLow()
 
 	for _, desc in ipairs(arch:GetDescendants()) do
-		if not (desc:IsA("Part") and desc.Shape == Enum.PartType.Block) then continue end
-		if desc.Transparency >= 0.5 then continue end
-		if coreChamber and desc:IsDescendantOf(coreChamber) then continue end
-		if liftArrival and desc:IsDescendantOf(liftArrival) then continue end
+		if not (desc:IsA("Part") and desc.Shape == Enum.PartType.Block) then
+			continue
+		end
+		if desc.Transparency >= 0.5 then
+			continue
+		end
+		if coreChamber and desc:IsDescendantOf(coreChamber) then
+			continue
+		end
+		if liftArrival and desc:IsDescendantOf(liftArrival) then
+			continue
+		end
 
 		local ln = string.lower(desc.Name)
-		if string.find(ln, "water", 1, true) ~= nil or string.find(ln, "flood", 1, true) ~= nil or string.find(ln, "puddle", 1, true) ~= nil then
+		if
+			string.find(ln, "water", 1, true) ~= nil
+			or string.find(ln, "flood", 1, true) ~= nil
+			or string.find(ln, "puddle", 1, true) ~= nil
+		then
 			continue
 		end
 
 		local mv = desc.MaterialVariant
-		local isConcreteFloor = mv == "RZ_ConcreteFloor" or (string.find(ln, "floor", 1, true) ~= nil and desc.Material == Enum.Material.Concrete)
-		local isDiamondFloor = mv == "RZ_RustedDiamondPlate" or (string.find(ln, "floor", 1, true) ~= nil and desc.Material == Enum.Material.DiamondPlate)
-		if not (isConcreteFloor or isDiamondFloor) then continue end
+		local isConcreteFloor = mv == "RZ_ConcreteFloor"
+			or (string.find(ln, "floor", 1, true) ~= nil and desc.Material == Enum.Material.Concrete)
+		local isDiamondFloor = mv == "RZ_RustedDiamondPlate"
+			or (string.find(ln, "floor", 1, true) ~= nil and desc.Material == Enum.Material.DiamondPlate)
+		if not (isConcreteFloor or isDiamondFloor) then
+			continue
+		end
 
 		local sz = desc.Size
-		if sz.Y > 2.6 or sz.X < 4 or sz.Z < 4 then continue end
-		if desc.CFrame.UpVector.Y < 0.95 then continue end
+		if sz.Y > 2.6 or sz.X < 4 or sz.Z < 4 then
+			continue
+		end
+		if desc.CFrame.UpVector.Y < 0.95 then
+			continue
+		end
 
 		local baseTrans = if isConcreteFloor then 0.88 else 0.90
 		local sheen = Instance.new("Part")
@@ -837,7 +913,9 @@ local function boostFuseCellLanterns(mapFolder: Instance)
 	table.clear(fuseHalos)
 	local inter = mapFolder:FindFirstChild("Interactive")
 	local fuses = if inter then inter:FindFirstChild("FuseCells") else nil
-	if not fuses then return end
+	if not fuses then
+		return
+	end
 
 	local warmMistSeq = ColorSequence.new(Color3.fromRGB(255, 142, 40))
 	for _, cell in ipairs(fuses:GetChildren()) do
@@ -847,7 +925,9 @@ local function boostFuseCellLanterns(mapFolder: Instance)
 		elseif cell:IsA("BasePart") then
 			host = cell
 		end
-		if not host then continue end
+		if not host then
+			continue
+		end
 
 		local existing = host:FindFirstChild("RZ_FuseWarmGlow")
 		local pl: PointLight
@@ -913,7 +993,9 @@ local function setupCoreCyanSpill(mapFolder: Instance, arch: Instance, coreChamb
 			break
 		end
 	end
-	if not orbPos then return end
+	if not orbPos then
+		return
+	end
 
 	local host = spawnLocalFxHost("RZ_CoreCyanSpillHost", orbPos)
 
@@ -927,10 +1009,34 @@ local function setupCoreCyanSpill(mapFolder: Instance, arch: Instance, coreChamb
 
 	-- Flanking cyan bounce onto the inner rusted ring facets + cool cyan rim lights behind the rusted torus (03, core_orb untouched)
 	local ringLightSpecs = {
-		{ name = "RZ_CoreRingCyanL", off = Vector3.new(-3.2, 1.5, -2.5), col = Color3.fromRGB(46, 218, 250), b = 3.8, r = 19 },
-		{ name = "RZ_CoreRingCyanR", off = Vector3.new(2.8, -1.2, -3.2), col = Color3.fromRGB(46, 218, 250), b = 3.8, r = 19 },
-		{ name = "RZ_CoreTorusRimL", off = Vector3.new(-3.6, 4.2, -7.8), col = Color3.fromRGB(68, 194, 240), b = 2.8, r = 20 },
-		{ name = "RZ_CoreTorusRimR", off = Vector3.new(3.8, 2.8, -7.4), col = Color3.fromRGB(68, 194, 240), b = 2.6, r = 20 },
+		{
+			name = "RZ_CoreRingCyanL",
+			off = Vector3.new(-3.2, 1.5, -2.5),
+			col = Color3.fromRGB(46, 218, 250),
+			b = 3.8,
+			r = 19,
+		},
+		{
+			name = "RZ_CoreRingCyanR",
+			off = Vector3.new(2.8, -1.2, -3.2),
+			col = Color3.fromRGB(46, 218, 250),
+			b = 3.8,
+			r = 19,
+		},
+		{
+			name = "RZ_CoreTorusRimL",
+			off = Vector3.new(-3.6, 4.2, -7.8),
+			col = Color3.fromRGB(68, 194, 240),
+			b = 2.8,
+			r = 20,
+		},
+		{
+			name = "RZ_CoreTorusRimR",
+			off = Vector3.new(3.8, 2.8, -7.4),
+			col = Color3.fromRGB(68, 194, 240),
+			b = 2.6,
+			r = 20,
+		},
 	}
 	for _, spec in ipairs(ringLightSpecs) do
 		local rHost = spawnLocalFxHost(spec.name, orbPos + spec.off)
@@ -951,33 +1057,53 @@ local function setupCoreCyanSpill(mapFolder: Instance, arch: Instance, coreChamb
 	-- Visible volumetric cyan haze & dual-layer downward Beam shaft around and beneath the 03 orb (core_orb untouched)
 	local orbFloor = raycastFloorBelow(orbPos, arch, 18)
 	local orbShaftLen = if orbFloor then math.clamp(orbPos.Y - orbFloor.Y, 6.0, 14.0) else 11.5
-	table.insert(coreEmitters, attachVolumetricMist(host, "RZ_CoreOrbHaze", cyanSeq, 4.5, 8.2, 0.80, 0.08, 0.22, 180, 2.6))
+	table.insert(
+		coreEmitters,
+		attachVolumetricMist(host, "RZ_CoreOrbHaze", cyanSeq, 4.5, 8.2, 0.80, 0.08, 0.22, 180, 2.6)
+	)
 	local underOrbHost = spawnLocalFxHost("RZ_CoreUnderOrbHazeHost", orbPos + Vector3.new(0, -3.2, 0))
-	table.insert(coreEmitters, attachVolumetricMist(underOrbHost, "RZ_CoreUnderMist", cyanSeq, 3.6, 6.8, 0.82, 0.14, 0.32, 42, 2.2))
-	for _, b in ipairs(attachVolumetricBeamPair(host, "RZ_CoreOrbDownShaft", orbShaftLen, 3.0, 8.8, cyanSeq, 0.58, 0.72)) do
+	table.insert(
+		coreEmitters,
+		attachVolumetricMist(underOrbHost, "RZ_CoreUnderMist", cyanSeq, 3.6, 6.8, 0.82, 0.14, 0.32, 42, 2.2)
+	)
+	for _, b in
+		ipairs(attachVolumetricBeamPair(host, "RZ_CoreOrbDownShaft", orbShaftLen, 3.0, 8.8, cyanSeq, 0.58, 0.72))
+	do
 		table.insert(coreBeams, b)
 	end
 
 	-- Visible cool haze cloud at the central doorway behind the orb (03 silhouette depth separation)
 	local doorHost = spawnLocalFxHost("RZ_CoreDoorwayHazeHost", orbPos + Vector3.new(0, -1.2, -17.5))
-	table.insert(coreEmitters, attachVolumetricMist(doorHost, "RZ_CoreDoorHaze", doorHazeSeq, 5.2, 9.0, 0.84, 0.06, 0.16, 180, 2.0))
+	table.insert(
+		coreEmitters,
+		attachVolumetricMist(doorHost, "RZ_CoreDoorHaze", doorHazeSeq, 5.2, 9.0, 0.84, 0.06, 0.16, 180, 2.0)
+	)
 
 	-- Visible dual-layer downward cyan light shaft under the overhead cyan emitter in CoreChamber (never touches core_orb)
 	if coreChamber then
 		local overheadAdded = 0
 		for _, desc in ipairs(coreChamber:GetDescendants()) do
-			if overheadAdded >= 2 then break end
-			if not (desc:IsA("BasePart") and desc.Material == Enum.Material.Neon) then continue end
+			if overheadAdded >= 2 then
+				break
+			end
+			if not (desc:IsA("BasePart") and desc.Material == Enum.Material.Neon) then
+				continue
+			end
 			local ln = string.lower(desc.Name)
 			if string.find(ln, "core_orb", 1, true) ~= nil or string.find(ln, "orb", 1, true) ~= nil then
 				continue
 			end
 			if desc.Color.B > 0.65 and desc.Color.R < 0.55 and desc.Position.Y > orbPos.Y + 3.0 then
 				local ovHost = spawnLocalFxHost("RZ_CoreOverheadShaftHost", desc.Position + Vector3.new(0, -0.35, 0))
-				for _, b in ipairs(attachVolumetricBeamPair(ovHost, "RZ_CoreOverheadBeam", 13.0, 2.8, 9.2, cyanSeq, 0.54, 0.68)) do
+				for _, b in
+					ipairs(attachVolumetricBeamPair(ovHost, "RZ_CoreOverheadBeam", 13.0, 2.8, 9.2, cyanSeq, 0.54, 0.68))
+				do
 					table.insert(coreBeams, b)
 				end
-				table.insert(coreEmitters, attachVolumetricMist(ovHost, "RZ_CoreOverheadMist", cyanSeq, 2.8, 5.2, 0.82, 0.22, 0.48, 28, 2.0))
+				table.insert(
+					coreEmitters,
+					attachVolumetricMist(ovHost, "RZ_CoreOverheadMist", cyanSeq, 2.8, 5.2, 0.82, 0.22, 0.48, 28, 2.0)
+				)
 				overheadAdded += 1
 			end
 		end
@@ -996,7 +1122,9 @@ local function setupSilhouetteRimLights(mapFolder: Instance)
 	-- Focused pools + cool grazing rim lights on dampeners (01, 04), side wall panels (01), and shelving bay (04)
 	local inter = mapFolder:FindFirstChild("Interactive")
 	local dampeners = if inter then inter:FindFirstChild("Dampeners") else nil
-	if not dampeners then return end
+	if not dampeners then
+		return
+	end
 
 	local coolRimCol = Color3.fromRGB(92, 178, 236)
 	for _, dModel in ipairs(dampeners:GetChildren()) do
@@ -1006,55 +1134,61 @@ local function setupSilhouetteRimLights(mapFolder: Instance)
 		elseif dModel:IsA("BasePart") then
 			dPart = dModel
 		end
-		if not dPart then continue end
+		if not dPart then
+			continue
+		end
 
 		local p = dPart.Position
 		local isEngine = p.X < -24 and p.Z >= 50 and p.Z < 120
 		local isArchive = p.Z >= 122 and p.Z <= 165
 		if isEngine then
 			-- Cool rim light behind Engine Dampener #1 to pop its silhouette off the back wall
-			local rimBackHost = spawnLocalFxHost("RZ_RimHost_" .. dModel.Name, p + Vector3.new(0.0, 4.4, 4.6))
+			local rimBackHost = spawnLocalFxHost("RZ_RimHost_" .. dModel.Name, p + Vector3.new(0.0, 4.6, 4.8))
 			local rimBack = Instance.new("PointLight")
 			rimBack.Name = "RZ_GrazingRim"
 			rimBack.Color = coolRimCol
 			rimBack.Brightness = 1.65
-			rimBack.Range = 18
+			rimBack.Range = 16
 			rimBack.Shadows = false
 			rimBack.Parent = rimBackHost
 
-			-- Focused WARM sodium-amber pool strictly on the central Engine Dampener #1 column & copper coils (01)
-			local keyHost = spawnLocalFxHost("RZ_EngineDampKeyHost", p + Vector3.new(0.0, 8.2, -1.6))
+			-- Focused overhead warm pool strictly on the central Engine Dampener #1 column & copper coils (01)
+			local keyHost = spawnLocalFxHost("RZ_EngineDampKeyHost", p + Vector3.new(0.0, 8.0, 0.0))
 			local keySpot = Instance.new("SpotLight")
 			keySpot.Name = "RZ_EngineDampKey"
 			keySpot.Face = Enum.NormalId.Bottom
-			keySpot.Color = Color3.fromRGB(255, 148, 46)
-			keySpot.Brightness = 6.2
-			keySpot.Angle = 42
-			keySpot.Range = 19
+			keySpot.Color = Color3.fromRGB(255, 176, 94)
+			keySpot.Brightness = 6.8
+			keySpot.Angle = 56
+			keySpot.Range = 20
 			keySpot.Shadows = false
 			keySpot.Parent = keyHost
 
-			-- Focused warm front-grazing SpotLight sculpting the dampener front louvers & copper rings (01)
-			local frontHost = spawnLocalFxHost("RZ_EngineDampFrontHost", p + Vector3.new(0.0, 3.8, -5.0))
-			frontHost.CFrame = CFrame.lookAt(p + Vector3.new(0.0, 3.8, -5.0), p + Vector3.new(0.0, 1.2, 0.0))
-			local frontSpot = Instance.new("SpotLight")
-			frontSpot.Name = "RZ_EngineDampFront"
-			frontSpot.Face = Enum.NormalId.Front
-			frontSpot.Color = Color3.fromRGB(255, 154, 58)
-			frontSpot.Brightness = 3.6
-			frontSpot.Angle = 46
-			frontSpot.Range = 13
-			frontSpot.Shadows = false
-			frontSpot.Parent = frontHost
+			-- Short-range warm body-sculpting fills around the dampener so its front louvers & copper rings NEVER crush to black
+			local bodySpecs = {
+				{ off = Vector3.new(0.0, 2.6, -4.2), b = 2.4 },
+				{ off = Vector3.new(0.0, 2.6, 4.2), b = 2.4 },
+				{ off = Vector3.new(4.2, 2.6, 0.0), b = 2.0 },
+			}
+			for _, bs in ipairs(bodySpecs) do
+				local bHost = spawnLocalFxHost("RZ_EngineDampBodyKey", p + bs.off)
+				local bPl = Instance.new("PointLight")
+				bPl.Name = "RZ_DampBodyKey"
+				bPl.Color = Color3.fromRGB(255, 186, 114)
+				bPl.Brightness = bs.b
+				bPl.Range = 10
+				bPl.Shadows = false
+				bPl.Parent = bHost
+			end
 
-			-- Faint cool grazing rims beside both dead-black side wall panels in 01 to catch bevel speculars
-			for _, sideX in ipairs({ -11.5, 11.5 }) do
-				local sideHost = spawnLocalFxHost("RZ_EngineSidePanelRim", p + Vector3.new(sideX, 3.2, -2.5))
+			-- Faint cool grazing rims beside both dark side wall panels in 01 to catch bevel speculars
+			for _, sideX in ipairs({ -11.0, 11.0 }) do
+				local sideHost = spawnLocalFxHost("RZ_EngineSidePanelRim", p + Vector3.new(sideX, 3.2, -2.0))
 				local sideRim = Instance.new("PointLight")
 				sideRim.Name = "RZ_SidePanelRim"
-				sideRim.Color = Color3.fromRGB(96, 178, 228)
-				sideRim.Brightness = 0.85
-				sideRim.Range = 13
+				sideRim.Color = Color3.fromRGB(96, 180, 232)
+				sideRim.Brightness = 1.15
+				sideRim.Range = 14
 				sideRim.Shadows = false
 				sideRim.Parent = sideHost
 			end
@@ -1115,19 +1249,26 @@ local function bindCoreRedAccents(coreChamber: Instance?, coreSystem: Instance?)
 	if coreSystem then
 		table.insert(containers, coreSystem)
 	end
-	if #containers == 0 then return end
+	if #containers == 0 then
+		return
+	end
 
 	local folder = ensureLocalFxFolder()
 	local addedBounceCount = 0
 	for _, root in ipairs(containers) do
 		for _, desc in ipairs(root:GetDescendants()) do
-			if not desc:IsA("BasePart") then continue end
+			if not desc:IsA("BasePart") then
+				continue
+			end
 			local ln = string.lower(desc.Name)
 			-- Never touch core_orb or any core sphere part (owned by map)
 			if string.find(ln, "core_orb", 1, true) ~= nil or string.find(ln, "orb", 1, true) ~= nil then
 				continue
 			end
-			local isRedNeon = desc.Material == Enum.Material.Neon and desc.Color.R > 0.72 and desc.Color.G < 0.35 and desc.Color.B < 0.35
+			local isRedNeon = desc.Material == Enum.Material.Neon
+				and desc.Color.R > 0.72
+				and desc.Color.G < 0.35
+				and desc.Color.B < 0.35
 			local isBeacon = desc.Name == "AlarmBeacon"
 			if isBeacon or isRedNeon then
 				local rawColAttr = desc:GetAttribute("RZ_OrigCoreRedColor")
@@ -1139,7 +1280,7 @@ local function bindCoreRedAccents(coreChamber: Instance?, coreSystem: Instance?)
 				-- Refine oversized glowing red console faces (03) into dark metal bezels with sleek recessed indicator strips + local spill
 				local stripPart: BasePart? = nil
 				local lightHost: BasePart = desc
-				if isRedNeon and (not isBeacon) and desc.Size.Magnitude >= 1.2 then
+				if isRedNeon and not isBeacon and desc.Size.Magnitude >= 1.2 then
 					local sz = desc.Size
 					desc.Material = Enum.Material.Metal
 					desc.Color = Color3.fromRGB(26, 30, 34)
@@ -1147,11 +1288,23 @@ local function bindCoreRedAccents(coreChamber: Instance?, coreSystem: Instance?)
 					local stripSize: Vector3
 					local stripOffset = Vector3.new(0, math.min(sz.Y * 0.18, 0.35), 0)
 					if sz.X <= sz.Z and sz.X <= sz.Y then
-						stripSize = Vector3.new(sz.X + 0.04, math.clamp(sz.Y * 0.16, 0.14, 0.26), math.clamp(sz.Z * 0.74, 0.5, 2.2))
+						stripSize = Vector3.new(
+							sz.X + 0.04,
+							math.clamp(sz.Y * 0.16, 0.14, 0.26),
+							math.clamp(sz.Z * 0.74, 0.5, 2.2)
+						)
 					elseif sz.Z <= sz.X and sz.Z <= sz.Y then
-						stripSize = Vector3.new(math.clamp(sz.X * 0.74, 0.5, 2.2), math.clamp(sz.Y * 0.16, 0.14, 0.26), sz.Z + 0.04)
+						stripSize = Vector3.new(
+							math.clamp(sz.X * 0.74, 0.5, 2.2),
+							math.clamp(sz.Y * 0.16, 0.14, 0.26),
+							sz.Z + 0.04
+						)
 					else
-						stripSize = Vector3.new(math.clamp(sz.X * 0.74, 0.5, 2.2), math.clamp(sz.Y * 0.18, 0.14, 0.26), math.clamp(sz.Z * 0.74, 0.5, 2.2))
+						stripSize = Vector3.new(
+							math.clamp(sz.X * 0.74, 0.5, 2.2),
+							math.clamp(sz.Y * 0.18, 0.14, 0.26),
+							math.clamp(sz.Z * 0.74, 0.5, 2.2)
+						)
 					end
 
 					local sp = Instance.new("Part")
@@ -1172,7 +1325,9 @@ local function bindCoreRedAccents(coreChamber: Instance?, coreSystem: Instance?)
 
 					-- Mirror server PhasePanel state color changes (e.g. primed green/cyan) onto the recessed indicator strip
 					local conn = desc:GetPropertyChangedSignal("Color"):Connect(function()
-						if not (desc.Parent and sp.Parent) then return end
+						if not (desc.Parent and sp.Parent) then
+							return
+						end
 						local c = desc.Color
 						if c.G > 0.45 or c.B > 0.45 then
 							sp.Color = c
@@ -1220,10 +1375,14 @@ local function bindCoreRedAccents(coreChamber: Instance?, coreSystem: Instance?)
 end
 
 local function syncCoreRedAccents(isAct3: boolean)
-	if coreRedWasAct3 == isAct3 then return end
+	if coreRedWasAct3 == isAct3 then
+		return
+	end
 	coreRedWasAct3 = isAct3
 	for _, item in ipairs(coreRedEntries) do
-		if not item.part.Parent then continue end
+		if not item.part.Parent then
+			continue
+		end
 		local targetGlowPart = if item.strip and item.strip.Parent then item.strip else item.part
 		if isAct3 then
 			targetGlowPart.Color = item.origColor
@@ -1291,7 +1450,9 @@ end
 local function bindMapLights(mapFolder: Instance)
 	clearFacilityLights()
 	local arch = mapFolder:FindFirstChild("Architecture")
-	if not arch then return end
+	if not arch then
+		return
+	end
 
 	local coreChamber = arch:FindFirstChild("CoreChamber")
 	local inter = mapFolder:FindFirstChild("Interactive")
@@ -1319,9 +1480,15 @@ local function bindMapLights(mapFolder: Instance)
 	local workshopKeyAssigned = false
 	local idx = 0
 	for _, desc in ipairs(arch:GetDescendants()) do
-		if not (desc:IsA("BasePart") and desc.Material == Enum.Material.Neon) then continue end
-		if desc.Name == "AlarmBeacon" then continue end
-		if coreChamber and desc:IsDescendantOf(coreChamber) then continue end
+		if not (desc:IsA("BasePart") and desc.Material == Enum.Material.Neon) then
+			continue
+		end
+		if desc.Name == "AlarmBeacon" then
+			continue
+		end
+		if coreChamber and desc:IsDescendantOf(coreChamber) then
+			continue
+		end
 		local rawPartColAttr = desc:GetAttribute("RZ_OrigPartColor")
 		local rawPartCol: Color3 = if typeof(rawPartColAttr) == "Color3" then rawPartColAttr else desc.Color
 		if typeof(rawPartColAttr) ~= "Color3" then
@@ -1331,23 +1498,30 @@ local function bindMapLights(mapFolder: Instance)
 		local isWarm = (not isRed) and (rawPartCol.R - rawPartCol.B) > 0.08
 		local avgLuma = (rawPartCol.R + rawPartCol.G + rawPartCol.B) / 3
 		local maxChan = math.max(rawPartCol.R, rawPartCol.G, rawPartCol.B)
-		if (not isRed) and (not isWarm) and avgLuma > 0.45 and maxChan > 0.60 then
+		if (not isRed) and not isWarm and avgLuma > 0.45 and maxChan > 0.60 then
 			local pos = desc.Position
 			local inWorkshop = isInsideNamedAncestor(desc, "workshop") or isInWorkshopBounds(pos)
 			local inEngine = pos.X < -18 and pos.Z >= 45 and pos.Z <= 125
 			local isCyanStrip = (rawPartCol.B - rawPartCol.R) > 0.15
 			local cf = desc.CFrame
 			local sz = desc.Size
-			local worldXExtent = math.abs(cf.XVector.X) * sz.X + math.abs(cf.YVector.X) * sz.Y + math.abs(cf.ZVector.X) * sz.Z
-			local worldYExtent = math.abs(cf.XVector.Y) * sz.X + math.abs(cf.YVector.Y) * sz.Y + math.abs(cf.ZVector.Y) * sz.Z
-			local worldZExtent = math.abs(cf.XVector.Z) * sz.X + math.abs(cf.YVector.Z) * sz.Y + math.abs(cf.ZVector.Z) * sz.Z
+			local worldXExtent = math.abs(cf.XVector.X) * sz.X
+				+ math.abs(cf.YVector.X) * sz.Y
+				+ math.abs(cf.ZVector.X) * sz.Z
+			local worldYExtent = math.abs(cf.XVector.Y) * sz.X
+				+ math.abs(cf.YVector.Y) * sz.Y
+				+ math.abs(cf.ZVector.Y) * sz.Z
+			local worldZExtent = math.abs(cf.XVector.Z) * sz.X
+				+ math.abs(cf.YVector.Z) * sz.Y
+				+ math.abs(cf.ZVector.Z) * sz.Z
 			local worldXZExtent = math.max(worldXExtent, worldZExtent)
 			local isCompactEngineSconce = inEngine and worldXZExtent < 1.8 and worldYExtent < 1.8
-			local isOverheadStrip = (not isCompactEngineSconce) and ((worldYExtent <= worldXZExtent * 0.85) or (pos.Y >= -291.0 and worldYExtent <= 3.5))
+			local isOverheadStrip = not isCompactEngineSconce
+				and ((worldYExtent <= worldXZExtent * 0.85) or (pos.Y >= -291.0 and worldYExtent <= 3.5))
 
 			if isCompactEngineSconce then
-				-- Shift harsh neutral-white Engine pipe bulbs toward cool cyan-ice + tight downward gradient SpotLight (01)
-				desc.Color = Color3.fromRGB(156, 216, 248)
+				-- Restore 01 bulkhead sconce warm bloom & grounded wall/floor pools + downward cone along the red pipes
+				desc.Color = Color3.fromRGB(255, 226, 172)
 				for _, child in ipairs(desc:GetChildren()) do
 					if child:IsA("PointLight") then
 						local rb = tonumber(child:GetAttribute("RZ_OrigBrightness"))
@@ -1355,19 +1529,24 @@ local function bindMapLights(mapFolder: Instance)
 							rb = child.Brightness
 							child:SetAttribute("RZ_OrigBrightness", rb)
 						end
-						child.Brightness = math.clamp((rb :: number) * 0.38, 0.30, 0.65)
-						child.Range = math.min(child.Range, 8.5)
-						child.Color = Color3.fromRGB(156, 214, 246)
+						local rr = tonumber(child:GetAttribute("RZ_OrigRange"))
+						if not rr then
+							rr = child.Range
+							child:SetAttribute("RZ_OrigRange", rr)
+						end
+						child.Brightness = math.clamp((rb :: number) * 1.15, 1.15, 2.5)
+						child.Range = math.clamp(rr :: number, 16, 22)
+						child.Color = Color3.fromRGB(255, 188, 112)
 					end
 				end
 				local sconceHost = spawnLocalFxHost("RZ_EngineSconceDownHost", pos + Vector3.new(0, -0.35, 0))
 				local sconceSpot = Instance.new("SpotLight")
 				sconceSpot.Name = "RZ_SconceDownPool"
 				sconceSpot.Face = Enum.NormalId.Bottom
-				sconceSpot.Color = Color3.fromRGB(156, 210, 244)
-				sconceSpot.Brightness = 4.4
-				sconceSpot.Angle = 48
-				sconceSpot.Range = 16
+				sconceSpot.Color = Color3.fromRGB(255, 178, 96)
+				sconceSpot.Brightness = 5.2
+				sconceSpot.Angle = 62
+				sconceSpot.Range = 22
 				sconceSpot.Shadows = false
 				sconceSpot.Parent = sconceHost
 
@@ -1376,7 +1555,7 @@ local function bindMapLights(mapFolder: Instance)
 				table.insert(facilityLights, {
 					light = sconceSpot,
 					part = desc,
-					origBrightness = 4.4,
+					origBrightness = 5.2,
 					origColor = sconceSpot.Color,
 					flickers = false,
 					phaseOffset = idx * 1.73,
@@ -1408,7 +1587,7 @@ local function bindMapLights(mapFolder: Instance)
 					end
 				end
 
-				local allowWorkshopKey = (not inWorkshop) or (not workshopKeyAssigned)
+				local allowWorkshopKey = (not inWorkshop) or not workshopKeyAssigned
 				if inWorkshop and allowWorkshopKey then
 					workshopKeyAssigned = true
 				end
@@ -1453,8 +1632,20 @@ local function bindMapLights(mapFolder: Instance)
 							elseif isCyanStrip then Color3.fromRGB(72, 204, 255)
 							else Color3.fromRGB(96, 198, 250)
 					)
-					local beams = attachVolumetricBeamPair(downHost, "RZ_TubeShaftBeam", shaftLen, w0, w1, stripSeq, 0.56, 0.70)
-					local mist = attachVolumetricMist(downHost, "RZ_TubeShaftMist", stripSeq, 2.6, 4.8, 0.82, 0.22, 0.48, 26, 2.0)
+					local beams =
+						attachVolumetricBeamPair(downHost, "RZ_TubeShaftBeam", shaftLen, w0, w1, stripSeq, 0.56, 0.70)
+					local mist = attachVolumetricMist(
+						downHost,
+						"RZ_TubeShaftMist",
+						stripSeq,
+						2.6,
+						4.8,
+						0.82,
+						0.22,
+						0.48,
+						26,
+						2.0
+					)
 					tubeFx = {
 						beams = beams,
 						emitters = { mist },
@@ -1486,23 +1677,35 @@ local function bindMapLights(mapFolder: Instance)
 	-- Pass 2: Remaining Architecture lights: shift 01 neutral-white pipe sconces toward cool + tighten into steep downward gradient pools
 	for _, desc in ipairs(arch:GetDescendants()) do
 		if desc:IsA("SurfaceLight") and desc.Parent and desc.Parent:IsA("BasePart") then
-			if desc.Parent.Name == "AlarmBeacon" or handledFixtures[desc.Parent] then continue end
+			if desc.Parent.Name == "AlarmBeacon" or handledFixtures[desc.Parent] then
+				continue
+			end
 			local rawSB = tonumber(desc:GetAttribute("RZ_OrigBrightness"))
 			if not rawSB then
 				rawSB = desc.Brightness
 				desc:SetAttribute("RZ_OrigBrightness", rawSB)
 			end
-			local inWorkshop = isInsideNamedAncestor(desc.Parent, "workshop") or isInWorkshopBounds(desc.Parent.Position)
+			local inWorkshop = isInsideNamedAncestor(desc.Parent, "workshop")
+				or isInWorkshopBounds(desc.Parent.Position)
 			local mul = if inWorkshop then 0.08 else 0.44
 			desc.Brightness = math.clamp((rawSB :: number) * mul, 0.08, 0.75)
 			continue
 		end
 
 		if desc:IsA("PointLight") and desc.Parent and desc.Parent:IsA("BasePart") then
-			if desc.Parent.Name == "AlarmBeacon" then continue end
-			if desc.Name == "RZ_CoreRedBounce" or desc.Name == "RZ_SignSpill" or desc.Name == "RZ_CeilBounce" then continue end
-			if handledFixtures[desc.Parent] then continue end
-			if desc.Parent:IsDescendantOf(arch:FindFirstChild("LiftArrival") or arch) and desc.Parent.Name ~= "CeilingLight" then
+			if desc.Parent.Name == "AlarmBeacon" then
+				continue
+			end
+			if desc.Name == "RZ_CoreRedBounce" or desc.Name == "RZ_SignSpill" or desc.Name == "RZ_CeilBounce" then
+				continue
+			end
+			if handledFixtures[desc.Parent] then
+				continue
+			end
+			if
+				desc.Parent:IsDescendantOf(arch:FindFirstChild("LiftArrival") or arch)
+				and desc.Parent.Name ~= "CeilingLight"
+			then
 				continue
 			end
 			idx += 1
@@ -1532,7 +1735,7 @@ local function bindMapLights(mapFolder: Instance)
 			local tunedOrig: number
 			local flickers: boolean
 			local canShadow = false
-			local forceCoolSconce = false
+			local forceWarmSconce = false
 			if inWorkshop and not isWarmPractical then
 				tunedOrig = math.clamp((rawB :: number) * 0.08, 0.06, 0.18)
 				if (rawRange :: number) > 12 then
@@ -1547,33 +1750,34 @@ local function bindMapLights(mapFolder: Instance)
 				flickers = (idx % 3 == 0)
 				canShadow = true
 			else
-				-- Wall/pipe sconces (01): slash room-wide omnidirectional wash + shift harsh white bulbs cool + couple tight downward pipe-gradient SpotLight
+				-- Wall/pipe sconces (01): preserve bright warm bloom & grounded wall/floor pools + downward cone SpotLight
 				flickers = false
 				if not isRed then
-					forceCoolSconce = true
-					tunedOrig = math.clamp((rawB :: number) * 0.42, 0.35, 0.72)
-					desc.Range = math.min(rawRange :: number, 9)
+					forceWarmSconce = true
+					tunedOrig = math.clamp((rawB :: number) * 1.15, 1.15, 2.5)
+					desc.Range = math.clamp(rawRange :: number, 16, 22)
 					if hostPart.Material == Enum.Material.Neon then
 						local rawHostColAttr = hostPart:GetAttribute("RZ_OrigSconceColor")
 						if typeof(rawHostColAttr) ~= "Color3" then
 							hostPart:SetAttribute("RZ_OrigSconceColor", hostPart.Color)
 						end
-						hostPart.Color = Color3.fromRGB(156, 216, 248)
+						hostPart.Color = Color3.fromRGB(255, 226, 172)
 					end
-					local sconceDownHost = spawnLocalFxHost("RZ_SconceDownHost", hostPart.Position + Vector3.new(0, -0.35, 0))
+					local sconceDownHost =
+						spawnLocalFxHost("RZ_SconceDownHost", hostPart.Position + Vector3.new(0, -0.35, 0))
 					local sconceSpot = Instance.new("SpotLight")
 					sconceSpot.Name = "RZ_SconceDownPool"
 					sconceSpot.Face = Enum.NormalId.Bottom
-					sconceSpot.Color = Color3.fromRGB(156, 210, 244)
-					sconceSpot.Brightness = 4.4
-					sconceSpot.Angle = 48
-					sconceSpot.Range = 16
+					sconceSpot.Color = Color3.fromRGB(255, 178, 96)
+					sconceSpot.Brightness = 5.2
+					sconceSpot.Angle = 62
+					sconceSpot.Range = 22
 					sconceSpot.Shadows = false
 					sconceSpot.Parent = sconceDownHost
 					table.insert(facilityLights, {
 						light = sconceSpot,
 						part = hostPart,
-						origBrightness = 4.4,
+						origBrightness = 5.2,
 						origColor = sconceSpot.Color,
 						flickers = false,
 						phaseOffset = idx * 1.73,
@@ -1591,7 +1795,7 @@ local function bindMapLights(mapFolder: Instance)
 
 			local tunedCol: Color3 = if isRed
 				then rawCol
-				elseif forceCoolSconce then Color3.fromRGB(160, 214, 246)
+				elseif forceWarmSconce then rawCol:Lerp(Color3.fromRGB(255, 188, 112), 0.45)
 				else rawCol:Lerp(Color3.fromRGB(160, 206, 240), 0.65)
 			desc.Color = tunedCol
 
@@ -1634,8 +1838,12 @@ local function bindMapLights(mapFolder: Instance)
 		for _, lamp in ipairs(lamps:GetChildren()) do
 			local bulb = lamp:FindFirstChild("Bulb")
 			local spot = if bulb then bulb:FindFirstChild("LampLight") else nil
-			if not (bulb and bulb:IsA("BasePart") and spot and spot:IsA("Light")) then continue end
-			if lamp:GetAttribute("LampMode") == "Dead" then continue end
+			if not (bulb and bulb:IsA("BasePart") and spot and spot:IsA("Light")) then
+				continue
+			end
+			if lamp:GetAttribute("LampMode") == "Dead" then
+				continue
+			end
 			idx += 1
 
 			local rawSpotB = tonumber(spot:GetAttribute("RZ_OrigBrightness"))
@@ -1650,10 +1858,9 @@ local function bindMapLights(mapFolder: Instance)
 			end
 
 			local inWorkshop = isInsideNamedAncestor(lamp, "workshop") or isInWorkshopBounds(bulb.Position)
-			local isSpecialCol = (rawSpotCol.R > 0.78 and rawSpotCol.G < 0.38) or (rawSpotCol.B > 0.75 and rawSpotCol.R < 0.45)
-			local tunedSpotB = if inWorkshop
-				then 4.4
-				else math.clamp((rawSpotB :: number) * 3.4, 6.8, 9.6)
+			local isSpecialCol = (rawSpotCol.R > 0.78 and rawSpotCol.G < 0.38)
+				or (rawSpotCol.B > 0.75 and rawSpotCol.R < 0.45)
+			local tunedSpotB = if inWorkshop then 4.4 else math.clamp((rawSpotB :: number) * 3.4, 6.8, 9.6)
 			local tunedSpotCol = if isSpecialCol
 				then rawSpotCol
 				else rawSpotCol:Lerp(Color3.fromRGB(255, 146, 44), 0.94)
@@ -1697,9 +1904,7 @@ local function bindMapLights(mapFolder: Instance)
 				bulb:SetAttribute("RZ_OrigColor", rawBulbCol)
 			end
 			-- Rich warm sodium-amber bulb
-			local tunedBulbCol = if isSpecialCol
-				then rawBulbCol
-				else Color3.fromRGB(255, 118, 38)
+			local tunedBulbCol = if isSpecialCol then rawBulbCol else Color3.fromRGB(255, 118, 38)
 			bulb.Color = tunedBulbCol
 
 			local emitDir = if spot:IsA("SpotLight") then spot.Face else Enum.NormalId.Bottom
@@ -1713,7 +1918,8 @@ local function bindMapLights(mapFolder: Instance)
 				local floorHit = raycastFloorBelow(bulb.Position, arch, 15)
 				local pLen = if floorHit then math.clamp(bulb.Position.Y - floorHit.Y - 0.25, 5.0, 13.0) else 10.2
 				local beams = attachVolumetricBeamPair(coneHost, "RZ_PendantBeam", pLen, 1.8, 6.8, coneSeq, 0.56, 0.70)
-				local mist = attachVolumetricMist(coneHost, "RZ_PendantMist", coneSeq, 2.2, 4.2, 0.82, 0.18, 0.42, 24, 1.8)
+				local mist =
+					attachVolumetricMist(coneHost, "RZ_PendantMist", coneSeq, 2.2, 4.2, 0.82, 0.18, 0.42, 24, 1.8)
 				lampFx = {
 					beams = beams,
 					emitters = { mist },
@@ -1799,7 +2005,9 @@ local function spawnMimicBurst(pos: Vector3, count: number)
 	pe:Emit(count)
 
 	task.delay(1.2, function()
-		if host.Parent then host:Destroy() end
+		if host.Parent then
+			host:Destroy()
+		end
 	end)
 end
 
@@ -1836,7 +2044,9 @@ local function stepMimicClientTells(dt: number, playerPos: Vector3)
 	end
 	local model = trackedMimic :: Model
 	local hrp = model.PrimaryPart or model:FindFirstChild("HumanoidRootPart")
-	if not (hrp and hrp:IsA("BasePart")) then return end
+	if not (hrp and hrp:IsA("BasePart")) then
+		return
+	end
 
 	local st = tostring(model:GetAttribute("MimicState") or "Stalk")
 
@@ -1850,7 +2060,8 @@ local function stepMimicClientTells(dt: number, playerPos: Vector3)
 				pe.Name = "RZ_MimicVoidSmoke"
 				pe.Color = ColorSequence.new(Color3.fromRGB(14, 12, 18), Config.Colors.DangerRed)
 				pe.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.7), NumberSequenceKeypoint.new(1, 0) })
-				pe.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.25), NumberSequenceKeypoint.new(1, 1) })
+				pe.Transparency =
+					NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.25), NumberSequenceKeypoint.new(1, 1) })
 				pe.Lifetime = NumberRange.new(0.4, 0.8)
 				pe.Speed = NumberRange.new(1.5, 4.5)
 				pe.SpreadAngle = Vector2.new(90, 90)
@@ -1870,7 +2081,9 @@ local function stepMimicClientTells(dt: number, playerPos: Vector3)
 	-- Uncanny head turn & Twist deformation via Neck Motor6D
 	if not mimicNeckMotor then
 		mimicNeckMotor = findNeckMotor(model)
-		if mimicNeckMotor then mimicNeckOrigC0 = mimicNeckMotor.C0 end
+		if mimicNeckMotor then
+			mimicNeckOrigC0 = mimicNeckMotor.C0
+		end
 	end
 	if mimicNeckMotor and mimicNeckOrigC0 then
 		if st == "Twist" or st == "Lunge" then
@@ -1885,7 +2098,8 @@ local function stepMimicClientTells(dt: number, playerPos: Vector3)
 				-- Uncanny tell: head turns VERY slowly and up to +-102 degrees (past human comfort)
 				local desiredYaw = math.clamp(math.atan2(-localDir.X, -localDir.Z), -math.rad(102), math.rad(102))
 				mimicHeadYaw += (desiredYaw - mimicHeadYaw) * math.min(1, dt * 1.15)
-				mimicNeckMotor.C0 = mimicNeckOrigC0 * CFrame.Angles(0, mimicHeadYaw, math.sin(os.clock() * 0.8) * math.rad(5))
+				mimicNeckMotor.C0 = mimicNeckOrigC0
+					* CFrame.Angles(0, mimicHeadYaw, math.sin(os.clock() * 0.8) * math.rad(5))
 			end
 		end
 	end
@@ -1946,11 +2160,15 @@ function HorrorAtmosphereController.Init()
 	local activeEnts = workspace:FindFirstChild("ActiveEntities")
 	if activeEnts then
 		local ex = activeEnts:FindFirstChild("TheMimic")
-		if ex and ex:IsA("Model") then bindMimicModel(ex) end
+		if ex and ex:IsA("Model") then
+			bindMimicModel(ex)
+		end
 		activeEnts.ChildAdded:Connect(function(c)
 			if c.Name == "TheMimic" and c:IsA("Model") then
 				task.defer(function()
-					if c.Parent == activeEnts then bindMimicModel(c) end
+					if c.Parent == activeEnts then
+						bindMimicModel(c)
+					end
 				end)
 			end
 		end)
@@ -1971,7 +2189,9 @@ function HorrorAtmosphereController.Init()
 				AudioController.SetFearAudio(0)
 				FlashlightController.SetFearAndEntityStress(0, 0)
 				for _, f in ipairs(fearVignetteEdges) do
-					if f.Parent then f.BackgroundTransparency = 1 end
+					if f.Parent then
+						f.BackgroundTransparency = 1
+					end
 				end
 			end
 			return
@@ -2023,7 +2243,9 @@ function HorrorAtmosphereController.Init()
 
 			local char = localPlayer.Character
 			local hrp = if char then char:FindFirstChild("HumanoidRootPart") else nil
-			if not (hrp and hrp:IsA("BasePart")) then continue end
+			if not (hrp and hrp:IsA("BasePart")) then
+				continue
+			end
 			local pPos = hrp.Position
 			local matchState = tostring(Shared:GetAttribute("MatchState") or "Act1")
 			local reduced = isReduced()
@@ -2056,18 +2278,28 @@ function HorrorAtmosphereController.Init()
 			-- 2) Entity distances (Echo & Mimic)
 			local ae = workspace:FindFirstChild("ActiveEntities")
 			local echoModel = if ae then ae:FindFirstChild("TheEcho") else nil
-			local echoRoot = if echoModel and echoModel:IsA("Model") then (echoModel.PrimaryPart or echoModel:FindFirstChild("HumanoidRootPart")) else nil
+			local echoRoot = if echoModel and echoModel:IsA("Model")
+				then (echoModel.PrimaryPart or echoModel:FindFirstChild("HumanoidRootPart"))
+				else nil
 			local echoPos = if echoRoot and echoRoot:IsA("BasePart") then echoRoot.Position else nil
 			local echoDist = if echoPos then (echoPos - pPos).Magnitude else 999
 
-			local mimicRoot = if trackedMimic and trackedMimic.Parent then (trackedMimic.PrimaryPart or trackedMimic:FindFirstChild("HumanoidRootPart")) else nil
-			local mimicDist = if mimicRoot and mimicRoot:IsA("BasePart") then (mimicRoot.Position - pPos).Magnitude else 999
+			local mimicRoot = if trackedMimic and trackedMimic.Parent
+				then (trackedMimic.PrimaryPart or trackedMimic:FindFirstChild("HumanoidRootPart"))
+				else nil
+			local mimicDist = if mimicRoot and mimicRoot:IsA("BasePart")
+				then (mimicRoot.Position - pPos).Magnitude
+				else 999
 
 			-- 3) Teammate proximity check
 			local nearTeammate = false
 			local aliveOthers = 0
 			for _, other in ipairs(Players:GetPlayers()) do
-				if other ~= localPlayer and other:GetAttribute("Alive") == true and other:GetAttribute("InMatch") == true then
+				if
+					other ~= localPlayer
+					and other:GetAttribute("Alive") == true
+					and other:GetAttribute("InMatch") == true
+				then
 					aliveOthers += 1
 					local oChar = other.Character
 					local oHrp = if oChar then oChar:FindFirstChild("HumanoidRootPart") else nil
@@ -2138,8 +2370,12 @@ function HorrorAtmosphereController.Init()
 			local shadowDist3 = SHADOW_PRACTICAL_RANGE
 			if not lowGfx then
 				for _, entry in ipairs(facilityLights) do
-					if not entry.canCastShadow then continue end
-					if not (entry.light.Parent and entry.part.Parent) then continue end
+					if not entry.canCastShadow then
+						continue
+					end
+					if not (entry.light.Parent and entry.part.Parent) then
+						continue
+					end
 					local d = (entry.part.Position - pPos).Magnitude
 					if d < shadowDist1 then
 						shadow3 = shadow2
@@ -2169,7 +2405,9 @@ function HorrorAtmosphereController.Init()
 				end
 			end
 			for _, fh in ipairs(fuseHalos) do
-				if not fh.part.Parent then continue end
+				if not fh.part.Parent then
+					continue
+				end
 				local dFuse = (fh.part.Position - pPos).Magnitude
 				local wantHalo = (not lowGfx) and (dFuse <= 38)
 				if wantHalo ~= fh.enabled then
@@ -2179,7 +2417,9 @@ function HorrorAtmosphereController.Init()
 			end
 
 			for _, entry in ipairs(facilityLights) do
-				if not (entry.light.Parent and entry.part.Parent) then continue end
+				if not (entry.light.Parent and entry.part.Parent) then
+					continue
+				end
 				local lPos = entry.part.Position
 				local distToPlayer = (lPos - pPos).Magnitude
 				-- Skip lights very far from player to stay super fast (disable distant shafts & shadows first)
@@ -2231,7 +2471,9 @@ function HorrorAtmosphereController.Init()
 						if reduced then
 							targetB *= (1 - drain * 0.85)
 						else
-							targetB = if drain > 0.55 then 0 else (if math.random() < drain then 0 else targetB * (1 - drain))
+							targetB = if drain > 0.55
+								then 0
+								else (if math.random() < drain then 0 else targetB * (1 - drain))
 						end
 					end
 				end
@@ -2241,7 +2483,9 @@ function HorrorAtmosphereController.Init()
 				local ratio = math.clamp(targetB / math.max(entry.origBrightness, 0.01), 0, 1)
 
 				if entry.canCastShadow then
-					local wantShadow = (not lowGfx) and (ratio > 0.25) and (entry == shadow1 or entry == shadow2 or entry == shadow3)
+					local wantShadow = not lowGfx
+						and (ratio > 0.25)
+						and (entry == shadow1 or entry == shadow2 or entry == shadow3)
 					if entry.light.Shadows ~= wantShadow then
 						entry.light.Shadows = wantShadow
 					end

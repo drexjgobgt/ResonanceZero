@@ -27,6 +27,7 @@ Baseline: `captures/base_r1` (commit cc0371e, flashlight ON). `base_r0` had the 
 | P2 flashlight | r4 | same (aa3ee18) | WON, margin 2 (brighter defined hot spot, better material reveal, darker edges) | lost 5 vs Amnesia: The Bunker | yes: 3f45b88 |
 | P3 echo presence | r1 | Gemini Neon, acct 2 (863ede1) | LOST, margin 3 (outline and rings read as debug UI) | lost 5 | no |
 | P3 echo presence | r2 | same (803ab4b) | WON, margin 2 (glowing face, bloom, darker contrast) | lost 4 vs SCP: SL | yes: 81f6af6 |
+| P1 lighting | r15 | same (8e99732, r13 plus r14's dampener sconce pools and body keys only) | WON, margin 2 (01 dampener lit and readable; other shots tie r13) | lost 5 vs Alien: Isolation | yes: see git log |
 | P1 lighting | r14 | same (7074265, sconce pools restored, workshop re-keyed dark) | LOST, margin 1 (01 dampener now lit and readable, but 02 workshop crushed black with a flat grey bench) | lost 5 vs Alien: Isolation | no |
 | P1 lighting | r13 | same (0e5eeb5, soft-glow volumetric beams, warm dampener key, teal shadow base, grazing rims) | WON, margin 2 (legible steel-blue shadows and depth in 00/03/04; sconce pools lost in 01, workbench over-lifted in 02) | lost 5 vs Alien: Isolation | yes: see git log |
 | P3 echo presence | r15 | same (d7d95f9, surgical: softer elbows, curled tapered claws, foot contact shadows) | WON, margin 2 (canted head, asymmetric crooked clawed arms read alive in 00/01; side shot turned away) | lost 5 vs SCP: SL | yes: see git log |
@@ -44,6 +45,7 @@ Baseline: `captures/base_r1` (commit cc0371e, flashlight ON). `base_r0` had the 
 | P3 echo presence | r3 | same (453aae3) | WON, margin 2 (light sculpts the body; albedo now too pale) | lost 5 vs SCP: SL | yes: 39dd803 |
 | P4 encounter | r1 | Gemini Neon, acct 3 (23e97ca) | WON, margin 4 | lost 5 vs Alien: Isolation | yes: 68edca7 |
 | P4 encounter | r2 | same (d86c5a6) | LOST, margin 4 (3D head read as a toy in the dark) | lost 5 | no |
+| P4 encounter | r12 | acct 1 (deda622, dark 3D silhouette 0-250 ms, opaque cut, no radial lines) | LOST, margin 3 (200 ms beat whiffs: dark wall, tiny eye dots; 01-05 tie r7) | lost 5 vs Alien: Isolation | no |
 | P4 encounter | r11 | acct 1 (e453268, hybrid: 3D lunge 0-250 ms into r7 2D skull) | LOST, margin 4 (3D opening over-exposed: white blocky head, red square mouth; alpha-bleed speckles, 1px radial lines, rotated seam at 950 ms) | lost 5 vs Alien: Isolation | no |
 | P4 encounter | r10 | acct 1 (db09258, sculpted head, chiaroscuro, crimson strobe, bite recoil) | LOST, margin 5 (stacked grey slabs, no readable eyes, frames mostly black, empty aftermath; next: hybrid 3D lunge into the 2D skull) | lost 5 vs Alien: Isolation | no |
 | P4 encounter | r9 | acct 1 (9638a5d, 3D lunge + jaw, close lights, scare camera) | LOST, margin 4 (escalation and jaw now read; primitive oval head, flat black eye/mouth discs, flat frontal light, wall screen steals focus) | lost 5 vs Alien: Isolation | no |
