@@ -10,6 +10,7 @@ Baseline: `captures/base_r1` (commit cc0371e, flashlight ON). `base_r0` had the 
 | P1 atmosphere | r1 | Gemini Neon, acct 2 (27bf4f5) | LOST, margin 3 (haze and fill washed frames flat) | lost 5 | no |
 | P1 atmosphere | r2 | same (75c15d0) | LOST, margin 3 (overcorrected: crushed black, neon killed) | lost 5 | no |
 | P1 atmosphere | r3 | same (e4f27ac) | WON, margin 2 (cooler grade, deeper shadows, still readable) | lost 5 vs Alien: Isolation | yes: 75127fd |
+| P1 atmosphere | r12 | same (055e30d) | WON, margin 3 (03 red/cyan practicals bloom again, deeper shadows, cool-vs-warm grade; strongest in 03/04) | lost 5 vs Alien: Isolation (no volumetric shafts, flat 01/02) | yes: see git log |
 | P1 atmosphere | r11 | same (492e9a7) | WON, margin 1 (00/01/04 more readable, fuller practical glow; 03 red console panels went flat and unlit) | lost 5 vs Alien: Isolation (no volumetric haze, muddy ambient) | yes: see git log |
 | P1 atmosphere | r10 | same (f06b033) | LOST, margin 3 (overcorrected r9 into crushed black: 00 corner, 04 mid-ground void, 01 lamps dead) | lost 5 | no |
 | P1 atmosphere | r9 | same (2ed9190) | LOST, margin 3 (global ambient lift washed walls and corridors into flat midtones, worst in 00/03/04) | lost 5 | no |
@@ -26,6 +27,7 @@ Baseline: `captures/base_r1` (commit cc0371e, flashlight ON). `base_r0` had the 
 | P2 flashlight | r4 | same (aa3ee18) | WON, margin 2 (brighter defined hot spot, better material reveal, darker edges) | lost 5 vs Amnesia: The Bunker | yes: 3f45b88 |
 | P3 echo presence | r1 | Gemini Neon, acct 2 (863ede1) | LOST, margin 3 (outline and rings read as debug UI) | lost 5 | no |
 | P3 echo presence | r2 | same (803ab4b) | WON, margin 2 (glowing face, bloom, darker contrast) | lost 4 vs SCP: SL | yes: 81f6af6 |
+| P3 echo presence | r11 | same (fcf6c56) | LOST, margin 3 (new striped/blotchy wrap read as camo ragdoll; legs vanish into black) | lost 4 vs SCP: SL (mannequin limbs, oval head, paddle hands) | no |
 | P3 echo presence | r10 | same (35d0be6) | LOST, margin 4 (pale self-lit albedo read as a white plaster mannequin; ball joints and cylinder limbs exposed) | lost 5 vs SCP: SL (cylinder limbs, egg head, zigzag slit) | no |
 | P3 echo presence | r9 | same (3b373eb) | LOST, margin 4 (dark matte leather vanished into crushed black; unreadable grey smudge) | lost 5 | no |
 | P3 echo presence | r8 | same (babed2a) | WON, margin 3 (recessed emissives, darker body, organic stalking pose; 90 degree elbow and bright claws still rigid) | lost 4 vs SCP: SL (neon decals, mist halo, marbled wrap) | yes: 958a38e |
@@ -36,6 +38,7 @@ Baseline: `captures/base_r1` (commit cc0371e, flashlight ON). `base_r0` had the 
 | P3 echo presence | r3 | same (453aae3) | WON, margin 2 (light sculpts the body; albedo now too pale) | lost 5 vs SCP: SL | yes: 39dd803 |
 | P4 encounter | r1 | Gemini Neon, acct 3 (23e97ca) | WON, margin 4 | lost 5 vs Alien: Isolation | yes: 68edca7 |
 | P4 encounter | r2 | same (d86c5a6) | LOST, margin 4 (3D head read as a toy in the dark) | lost 5 | no |
+| P4 encounter | r9 | acct 1 (9638a5d, 3D lunge + jaw, close lights, scare camera) | LOST, margin 4 (escalation and jaw now read; primitive oval head, flat black eye/mouth discs, flat frontal light, wall screen steals focus) | lost 5 vs Alien: Isolation | no |
 | P4 encounter | r8 | Gemini Neon, acct 1 (6fffbec, NEW 3D approach: real Echo clone lunges in-world) | LOST, margin 5 (head small, static and crushed black; flat white zigzag mouth; hard cut to empty black) | lost 5 vs Alien: Isolation | no |
 | P4 encounter | r7 | same (dbc0173, hook 6ce2a73) | WON, margin 3 (both eyes stay framed at 950 ms, clean ember-eye aftermath card; first captured at 5x time scale) | lost 5 vs Alien: Isolation (flat 2D skull, neon veins) | yes: see git log |
 | P4 encounter | r6 | same (6b1db2d) | LOST, margin 3 (zoom cap froze the motion 02-04; first trigger rendered no skull) | lost 5 | no |
