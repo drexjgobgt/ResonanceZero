@@ -253,8 +253,6 @@ local COL_CROWN_RIM_COLD = Color3.fromRGB(154, 184, 194)
 local COL_CROWN_RIM_CHASE = Color3.fromRGB(216, 70, 64)
 local COL_BACKLIGHT_COLD = Color3.fromRGB(92, 124, 134)
 local COL_BACKLIGHT_CHASE = Color3.fromRGB(168, 52, 48)
-local COL_BLIND_SCAR_SLATE = Color3.fromRGB(44, 64, 70)
-local COL_BLIND_SCAR_ALERT = Color3.fromRGB(80, 122, 132)
 local COL_DANGER_RED = Config.Colors.DangerRed -- #C8372D
 local COL_CHASE_LIGHT = Color3.fromRGB(218, 54, 48)
 local COL_CC_COLD_TINT = Color3.fromRGB(206, 222, 230)
@@ -271,14 +269,20 @@ local COL_FLESH_LIMB_MV = Color3.fromRGB(98, 94, 89)
 local COL_FLESH_NECK_MV = Color3.fromRGB(68, 65, 62)
 local COL_FLESH_SHROUD_MV = Color3.fromRGB(76, 73, 70)
 local COL_FLESH_THIGH_MV = Color3.fromRGB(78, 75, 72)
-local COL_FLESH_SHIN_MV = Color3.fromRGB(62, 60, 58)
+local COL_FLESH_SHIN_MV = Color3.fromRGB(74, 71, 68)
+local COL_FLESH_FOOT_MV = Color3.fromRGB(80, 77, 73)
+local COL_FLESH_SINEW_MV = Color3.fromRGB(66, 63, 60)
 local COL_FLESH_HEAD_RAW = Color3.fromRGB(56, 54, 52)
 local COL_FLESH_BODY_RAW = Color3.fromRGB(68, 65, 62)
 local COL_FLESH_NECK_RAW = Color3.fromRGB(44, 42, 40)
 local COL_FLESH_THIGH_RAW = Color3.fromRGB(50, 48, 46)
-local COL_FLESH_SHIN_RAW = Color3.fromRGB(40, 39, 38)
+local COL_FLESH_SHIN_RAW = Color3.fromRGB(48, 46, 44)
 local COL_CABLES_SINEW = Color3.fromRGB(30, 31, 32)
-local COL_CLAWS_CHITIN = Color3.fromRGB(84, 82, 80)
+local COL_CLAWS_KERATIN = Color3.fromRGB(52, 46, 38)
+local COL_TOOTH_BONE = Color3.fromRGB(128, 118, 96)
+local COL_CAVITY_DARK = Color3.fromRGB(7, 6, 7)
+local COL_ORBIT_ACT2 = Color3.fromRGB(86, 214, 232)
+local COL_ORBIT_ACT3 = Color3.fromRGB(238, 64, 72)
 
 -- Pre-allocated ColorSequences (zero per-frame allocations)
 local SEQ_MOTE_PATROL = ColorSequence.new({
@@ -303,6 +307,7 @@ local activeRoot: BasePart? = nil
 local visualJoints: { VisualJointEntry } = {}
 local coreParts: { BasePart } = {}
 local blindEyeParts: { BasePart } = {}
+local orbitalSocketParts: { BasePart } = {}
 local visualFxInstances: { Instance } = {}
 local echoAuraLight: PointLight? = nil
 local echoAuraBaseBrightness = 0.60
@@ -521,6 +526,7 @@ local function detachEcho()
 	table.clear(visualJoints)
 	table.clear(coreParts)
 	table.clear(blindEyeParts)
+	table.clear(orbitalSocketParts)
 
 	for _, inst in ipairs(visualFxInstances) do
 		if inst.Parent then
@@ -573,10 +579,22 @@ local function triggerSpottedStinger(echoRoot: BasePart)
 	AudioController.PlayOneShot("BassRumble", 0.78, if reduced then 0.45 else 0.65)
 end
 
--- Client-side PBR shading pass on Echo visual meshes: warm-desaturated desiccated RZ_EchoFlesh breakup
--- with top-to-bottom shadow falloff, damp specular sheen on dark neck tendons (echo_cables) and splayed claws.
+-- Client-side PBR shading pass on Echo visual meshes: preserves r8's exact charred RZ_EchoFlesh material,
+-- colours and lighting; hides original primitive oval head, flat sawtooth eyes, uniform stick limbs, and
+-- paddle claws so the welded sculpted anatomical geometry replaces them cleanly.
 local function applyEchoPartShading(part: BasePart, lowerName: string, bone: string, hasEchoFlesh: boolean)
-	if bone == "core" or string.find(lowerName, "eye") then
+	if bone == "core" then
+		return
+	end
+	if string.find(lowerName, "eye")
+		or bone == "head"
+		or bone == "uarm"
+		or bone == "farm"
+		or bone == "thigh"
+		or bone == "shin"
+		or string.find(lowerName, "claw")
+	then
+		part.Transparency = 1
 		return
 	end
 	if string.find(lowerName, "cable") then
@@ -584,51 +602,6 @@ local function applyEchoPartShading(part: BasePart, lowerName: string, bone: str
 		part.MaterialVariant = ""
 		part.Color = COL_CABLES_SINEW
 		part.Reflectance = 0.08
-	elseif string.find(lowerName, "claw") then
-		part.Material = Enum.Material.SmoothPlastic
-		part.MaterialVariant = ""
-		part.Color = COL_CLAWS_CHITIN
-		part.Reflectance = 0.10
-	elseif bone == "head" then
-		part.Material = Enum.Material.Slate
-		part.Reflectance = 0
-		if hasEchoFlesh then
-			part.MaterialVariant = "RZ_EchoFlesh"
-			part.Color = COL_FLESH_HEAD_MV
-		else
-			part.MaterialVariant = ""
-			part.Color = COL_FLESH_HEAD_RAW
-		end
-	elseif bone == "uarm" or bone == "farm" then
-		part.Material = Enum.Material.Slate
-		part.Reflectance = 0
-		if hasEchoFlesh then
-			part.MaterialVariant = "RZ_EchoFlesh"
-			part.Color = COL_FLESH_LIMB_MV
-		else
-			part.MaterialVariant = ""
-			part.Color = COL_FLESH_BODY_RAW
-		end
-	elseif bone == "thigh" then
-		part.Material = Enum.Material.Slate
-		part.Reflectance = 0
-		if hasEchoFlesh then
-			part.MaterialVariant = "RZ_EchoFlesh"
-			part.Color = COL_FLESH_THIGH_MV
-		else
-			part.MaterialVariant = ""
-			part.Color = COL_FLESH_THIGH_RAW
-		end
-	elseif bone == "shin" then
-		part.Material = Enum.Material.Slate
-		part.Reflectance = 0
-		if hasEchoFlesh then
-			part.MaterialVariant = "RZ_EchoFlesh"
-			part.Color = COL_FLESH_SHIN_MV
-		else
-			part.MaterialVariant = ""
-			part.Color = COL_FLESH_SHIN_RAW
-		end
 	else
 		part.Material = Enum.Material.Slate
 		part.Reflectance = 0
@@ -642,70 +615,411 @@ local function applyEchoPartShading(part: BasePart, lowerName: string, bone: str
 	end
 end
 
--- Slim fissured dark-flesh cervical mass bridging skull base to collarbone so the 4 dark damp neck cables
--- read as sinewy tendons clinging to a gaunt neck rather than rods spanning an empty gap.
-local function createNeckMass(visual: Instance, root: BasePart, hasEchoFlesh: boolean)
-	local old = visual:FindFirstChild("RZ_EchoNeckMass")
+-- Orthonormal right-handed CFrame centered between a and b with +Y pointing from a to b.
+-- Guarantees zero gaps or floating pieces between joints, bone segments, fingers, and talons.
+local function cframeAlongY(a: Vector3, b: Vector3, fwdHint: Vector3?): (CFrame, number)
+	local d = b - a
+	local len = d.Magnitude
+	if len < 0.001 then
+		return CFrame.new(a), 0.001
+	end
+	local yAxis = d / len
+	local hint = fwdHint or Vector3.new(0, 0, -1)
+	if math.abs(yAxis:Dot(hint)) > 0.96 then
+		hint = Vector3.new(1, 0, 0)
+	end
+	local xAxis = yAxis:Cross(hint).Unit
+	local zAxis = xAxis:Cross(yAxis).Unit
+	return CFrame.fromMatrix((a + b) * 0.5, xAxis, yAxis, zAxis), len
+end
+
+-- Create a non-colliding sculpted anatomy part rigidly welded to its exact bone host part.
+-- Uses ONLY native PBR Part shapes (Cylinder, Ball, WedgePart, Block) so RZ_EchoFlesh PBR renders cleanly
+-- (never legacy SpecialMesh, which drops MaterialVariant PBR). C0 = hostRestLocal:Inverse() * hrpRestCF
+-- guarantees lockstep rigid attachment in every pose with zero floating pieces.
+local function addSculptPart(
+	visual: Instance,
+	hostPart: BasePart,
+	hostRestLocal: CFrame,
+	name: string,
+	size: Vector3,
+	hrpRestCF: CFrame,
+	kind: string, -- "cylY" | "ball" | "wedge" | "block"
+	mat: Enum.Material,
+	matVariant: string,
+	color: Color3,
+	refl: number
+): BasePart
+	local old = visual:FindFirstChild(name)
 	if old then
 		old:Destroy()
 	end
-	local neckPos = joints.Neck + Vector3.new(0, -0.34, 0.03)
-	local restLocal = CFrame.new(neckPos) * CFrame.Angles(math.rad(-12), 0, 0)
-
-	local p = Instance.new("Part")
-	p.Name = "RZ_EchoNeckMass"
-	p.Shape = Enum.PartType.Ball
-	p.Size = Vector3.new(0.42, 0.88, 0.40)
-	p.Anchored = false
-	p.Massless = true
-	p.CanCollide = false
-	p.CanQuery = false
-	p.CanTouch = false
-	p.CastShadow = false
-	p.Material = Enum.Material.Slate
-	p.Reflectance = 0
-	if hasEchoFlesh then
-		p.MaterialVariant = "RZ_EchoFlesh"
-		p.Color = COL_FLESH_NECK_MV
+	local part: BasePart
+	local finalSize = size
+	local finalCF = hrpRestCF
+	if kind == "wedge" then
+		part = Instance.new("WedgePart")
+	elseif kind == "ball" then
+		local p = Instance.new("Part")
+		p.Shape = Enum.PartType.Ball
+		local d = math.min(size.X, size.Y, size.Z)
+		finalSize = Vector3.new(d, d, d)
+		part = p
+	elseif kind == "cylY" then
+		-- Native Cylinder length axis is X; rotate +90 deg around Z so length (size.Y) aligns with hrpRestCF +Y
+		local p = Instance.new("Part")
+		p.Shape = Enum.PartType.Cylinder
+		local diam = math.min(size.X, size.Z)
+		finalSize = Vector3.new(size.Y, diam, diam)
+		finalCF = hrpRestCF * CFrame.Angles(0, 0, math.rad(90))
+		part = p
 	else
-		p.MaterialVariant = ""
-		p.Color = COL_FLESH_NECK_RAW
+		local p = Instance.new("Part")
+		p.Shape = Enum.PartType.Block
+		part = p
 	end
-	p.CFrame = root.CFrame * restLocal
-	p.Parent = visual
 
-	local motor = Instance.new("Motor6D")
-	motor.Name = "RZ_EchoAnimMotor"
-	motor.Part0 = root
-	motor.Part1 = p
-	motor.C0 = restLocal
-	motor.C1 = CFrame.new()
-	motor.Parent = p
+	local c0 = hostRestLocal:Inverse() * finalCF
+	part.Name = name
+	part.Size = finalSize
+	part.Anchored = false
+	part.Massless = true
+	part.CanCollide = false
+	part.CanQuery = false
+	part.CanTouch = false
+	part.CastShadow = false
+	part.Material = mat
+	part.MaterialVariant = matVariant
+	part.Color = color
+	part.Reflectance = refl
+	part.CFrame = hostPart.CFrame * c0
+	part.Parent = visual
 
-	table.insert(visualJoints, {
-		part = p,
-		motor = motor,
-		restLocal = restLocal,
-		bone = "torso",
-		side = "",
-	})
-	table.insert(visualFxInstances, p)
+	local weld = Instance.new("Weld")
+	weld.Name = "RZ_EchoSculptWeld"
+	weld.Part0 = hostPart
+	weld.Part1 = part
+	weld.C0 = c0
+	weld.C1 = CFrame.new()
+	weld.Parent = part
+
+	table.insert(visualFxInstances, part)
+	return part
 end
 
--- Tightly tucked fissured RZ_EchoFlesh dorsal shrouds along echo_core (+Z) so circular spine nodes
--- read as faint recessed fissures without protruding or catching separate highlights in side view.
+-- 1) Hunched trapezius shoulder hood, clavicle bridge, scapular bulk, and sinewy neck core welded to echo_body
+local function buildShouldersAndNeck(visual: Instance, bodyPart: BasePart, bodyRest: CFrame, hasEchoFlesh: boolean)
+	local mv = if hasEchoFlesh then "RZ_EchoFlesh" else ""
+	local trapCol = if hasEchoFlesh then COL_FLESH_BODY_MV else COL_FLESH_BODY_RAW
+	local neckCol = if hasEchoFlesh then COL_FLESH_NECK_MV else COL_FLESH_NECK_RAW
+
+	-- Gaunt sinewy neck core
+	local neckCF = CFrame.new(joints.Neck + Vector3.new(0, -0.34, 0.03)) * CFrame.Angles(math.rad(-12), 0, 0)
+	addSculptPart(visual, bodyPart, bodyRest, "RZ_EchoSculpt_NeckCore", Vector3.new(0.38, 0.86, 0.38), neckCF, "cylY", Enum.Material.Slate, mv, neckCol, 0)
+
+	for _, sideName in ipairs({ "L", "R" }) do
+		local s = if sideName == "L" then 1 else -1
+		local sh = joints["Shoulder" .. sideName]
+
+		-- Hunched trapezius wedge flowing from back of neck straight into shoulder crest (buries ball joint)
+		local trapStart = joints.Neck + Vector3.new(s * 0.14, -0.06, 0.16)
+		local trapEnd = sh + Vector3.new(-s * 0.04, 0.10, 0.04)
+		local trapCF, trapLen = cframeAlongY(trapStart, trapEnd, Vector3.new(0, -1, 0))
+		addSculptPart(
+			visual, bodyPart, bodyRest, "RZ_EchoSculpt_Trap" .. sideName,
+			Vector3.new(0.38, trapLen * 1.14, 0.36), trapCF, "wedge", Enum.Material.Slate, mv, trapCol, 0
+		)
+
+		-- Clavicle / anterior deltoid flow from sternum to shoulder head
+		local clavStart = Vector3.new(s * 0.16, 3.92, -0.22)
+		local clavEnd = sh + Vector3.new(s * 0.04, 0.04, -0.02)
+		local clavCF, clavLen = cframeAlongY(clavStart, clavEnd, Vector3.new(0, 1, 0))
+		addSculptPart(
+			visual, bodyPart, bodyRest, "RZ_EchoSculpt_Clav" .. sideName,
+			Vector3.new(0.28, clavLen * 1.14, 0.28), clavCF, "cylY", Enum.Material.Slate, mv, trapCol, 0
+		)
+
+		-- Dorsal scapular crest backing the hunched shoulder (flat back buried inside torso, sloped blade facing +Z rear)
+		local scapCF = CFrame.new(s * 0.52, 3.68, 0.32)
+			* CFrame.Angles(0, math.rad(180 - s * 16), math.rad(s * 10))
+			* CFrame.Angles(math.rad(-14), 0, 0)
+		addSculptPart(
+			visual, bodyPart, bodyRest, "RZ_EchoSculpt_Scap" .. sideName,
+			Vector3.new(0.28, 0.78, 0.28), scapCF, "wedge", Enum.Material.Slate, mv, neckCol, 0
+		)
+	end
+end
+
+-- Helper: build a 3-segment tapered organic bone (thick at proximal joint, thin mid-shaft, flared distal joint)
+local function buildTaperedBone(
+	visual: Instance,
+	hostPart: BasePart,
+	hostRest: CFrame,
+	prefix: string,
+	pStart: Vector3,
+	pEnd: Vector3,
+	wProx: number,
+	wMid: number,
+	wDist: number,
+	addDistalKnob: boolean,
+	hasEchoFlesh: boolean,
+	color: Color3
+)
+	local mv = if hasEchoFlesh then "RZ_EchoFlesh" else ""
+	local d = pEnd - pStart
+	local segs = {
+		{ tag = "Prox", t0 = -0.02, t1 = 0.38, w = wProx },
+		{ tag = "Mid", t0 = 0.30, t1 = 0.72, w = wMid },
+		{ tag = "Dist", t0 = 0.64, t1 = 1.02, w = wDist },
+	}
+	for _, seg in ipairs(segs) do
+		local a = pStart + d * seg.t0
+		local b = pStart + d * seg.t1
+		local cf, len = cframeAlongY(a, b, Vector3.new(0, 0, -1))
+		addSculptPart(
+			visual, hostPart, hostRest, prefix .. "_" .. seg.tag,
+			Vector3.new(seg.w, len * 1.12, seg.w), cf, "cylY", Enum.Material.Slate, mv, color, 0
+		)
+	end
+	if addDistalKnob then
+		local kd = wDist * 1.04
+		addSculptPart(
+			visual, hostPart, hostRest, prefix .. "_Knob",
+			Vector3.new(kd, kd, kd), CFrame.new(pEnd), "ball", Enum.Material.Slate, mv, color, 0
+		)
+	end
+end
+
+-- 2) Sculpted horror skull (23 native-PBR parts welded to echo_head): breaks smooth oval with heavy brow,
+-- sunken orbital hollows, nasal bridge, cheekbone planes, acoustic temple ridges, angular jaw, recessed dark
+-- mouth cavity, and 7 irregular stained-bone teeth set inside it.
+local function buildSculptedHead(visual: Instance, headPart: BasePart, headRest: CFrame, hasEchoFlesh: boolean)
+	local half = headPart.Size * 0.5
+	local rX = math.abs(headRest.RightVector.X) * half.X + math.abs(headRest.UpVector.X) * half.Y + math.abs(headRest.LookVector.X) * half.Z
+	local rY = math.abs(headRest.RightVector.Y) * half.X + math.abs(headRest.UpVector.Y) * half.Y + math.abs(headRest.LookVector.Y) * half.Z
+	local rZ = math.abs(headRest.RightVector.Z) * half.X + math.abs(headRest.UpVector.Z) * half.Y + math.abs(headRest.LookVector.Z) * half.Z
+	local cx = headRest.Position.X
+	local cy = headRest.Position.Y
+	local cz = headRest.Position.Z
+	local w = math.clamp(rX * 2, 0.92, 1.50)
+	local h = math.clamp(rY * 2, 1.25, 1.85)
+	local d = math.clamp(rZ * 2, 0.95, 1.55)
+
+	local mv = if hasEchoFlesh then "RZ_EchoFlesh" else ""
+	local skullCol = if hasEchoFlesh then COL_FLESH_HEAD_MV else COL_FLESH_HEAD_RAW
+	local ridgeCol = if hasEchoFlesh then COL_FLESH_BODY_MV else COL_FLESH_BODY_RAW
+	local recessCol = if hasEchoFlesh then COL_FLESH_NECK_MV else COL_FLESH_NECK_RAW
+
+	-- Cranium dome + feral rear occipital sweep
+	local cranD = math.min(w, d) * 0.88
+	addSculptPart(
+		visual, headPart, headRest, "RZ_EchoSculpt_Cranium",
+		Vector3.new(cranD, cranD, cranD),
+		CFrame.new(cx, cy + h * 0.16, cz + d * 0.04),
+		"ball", Enum.Material.Slate, mv, skullCol, 0
+	)
+	addSculptPart(
+		visual, headPart, headRest, "RZ_EchoSculpt_Occipital",
+		Vector3.new(w * 0.58, h * 0.38, d * 0.52),
+		CFrame.new(cx, cy + h * 0.22, cz + d * 0.28) * CFrame.Angles(0, math.rad(180), 0) * CFrame.Angles(math.rad(-18), 0, 0),
+		"wedge", Enum.Material.Slate, mv, skullCol, 0
+	)
+
+	-- Heavy overhanging supraorbital brow ridge
+	addSculptPart(
+		visual, headPart, headRest, "RZ_EchoSculpt_Brow",
+		Vector3.new(w * 0.86, h * 0.16, d * 0.32),
+		CFrame.new(cx, cy + h * 0.19, cz - d * 0.31) * CFrame.Angles(math.rad(-10), 0, 0),
+		"wedge", Enum.Material.Slate, mv, ridgeCol, 0
+	)
+
+	-- Two deep sunken eyeless orbital hollows recessed behind brow & nasal bridge
+	local orbD = w * 0.26
+	for _, sideName in ipairs({ "L", "R" }) do
+		local s = if sideName == "L" then 1 else -1
+		local orb = addSculptPart(
+			visual, headPart, headRest, "RZ_EchoSculpt_Orbit" .. sideName,
+			Vector3.new(orbD, orbD, orbD),
+			CFrame.new(cx + s * w * 0.20, cy + h * 0.08, cz - d * 0.27),
+			"ball", Enum.Material.Slate, "", COL_CAVITY_DARK, 0
+		)
+		table.insert(orbitalSocketParts, orb)
+	end
+
+	-- Central nasal bridge separating the orbital hollows
+	addSculptPart(
+		visual, headPart, headRest, "RZ_EchoSculpt_NasalBridge",
+		Vector3.new(w * 0.14, h * 0.24, d * 0.20),
+		CFrame.new(cx, cy + h * 0.08, cz - d * 0.37) * CFrame.Angles(math.rad(10), 0, 0),
+		"wedge", Enum.Material.Slate, mv, ridgeCol, 0
+	)
+
+	-- Prominent gaunt zygomatic cheekbone planes, dual acoustic sensory ridges, and angular jawbones
+	for _, sideName in ipairs({ "L", "R" }) do
+		local s = if sideName == "L" then 1 else -1
+		addSculptPart(
+			visual, headPart, headRest, "RZ_EchoSculpt_Cheek" .. sideName,
+			Vector3.new(w * 0.24, h * 0.20, d * 0.48),
+			CFrame.new(cx + s * w * 0.33, cy - h * 0.03, cz - d * 0.16) * CFrame.Angles(math.rad(6), math.rad(-s * 24), math.rad(-s * 12)),
+			"wedge", Enum.Material.Slate, mv, ridgeCol, 0
+		)
+		-- Upper & lower swept-back auditory sensory ridges
+		addSculptPart(
+			visual, headPart, headRest, "RZ_EchoSculpt_AcoustHi" .. sideName,
+			Vector3.new(w * 0.12, h * 0.09, d * 0.46),
+			CFrame.new(cx + s * w * 0.42, cy + h * 0.12, cz + d * 0.04) * CFrame.Angles(math.rad(-18), math.rad(-s * 16), 0),
+			"wedge", Enum.Material.Slate, mv, ridgeCol, 0
+		)
+		addSculptPart(
+			visual, headPart, headRest, "RZ_EchoSculpt_AcoustLo" .. sideName,
+			Vector3.new(w * 0.11, h * 0.08, d * 0.40),
+			CFrame.new(cx + s * w * 0.40, cy + h * 0.00, cz + d * 0.08) * CFrame.Angles(math.rad(-22), math.rad(-s * 18), 0),
+			"wedge", Enum.Material.Slate, mv, recessCol, 0
+		)
+		-- Angular mandible / jawbone ramus framing the dark mouth cavity
+		addSculptPart(
+			visual, headPart, headRest, "RZ_EchoSculpt_Jaw" .. sideName,
+			Vector3.new(w * 0.20, h * 0.32, d * 0.44),
+			CFrame.new(cx + s * w * 0.27, cy - h * 0.24, cz - d * 0.10) * CFrame.Angles(math.rad(14), math.rad(-s * 22), 0),
+			"wedge", Enum.Material.Slate, mv, skullCol, 0
+		)
+	end
+
+	-- Gaunt pointed chin / mandibular symphysis
+	addSculptPart(
+		visual, headPart, headRest, "RZ_EchoSculpt_Chin",
+		Vector3.new(w * 0.36, h * 0.16, d * 0.28),
+		CFrame.new(cx, cy - h * 0.38, cz - d * 0.28) * CFrame.Angles(math.rad(192), 0, 0),
+		"wedge", Enum.Material.Slate, mv, ridgeCol, 0
+	)
+
+	-- Real recessed pitch-dark mouth cavity tucked between maxilla/cheekbones and lower jaw
+	addSculptPart(
+		visual, headPart, headRest, "RZ_EchoSculpt_MawCavity",
+		Vector3.new(w * 0.52, h * 0.24, d * 0.34),
+		CFrame.new(cx, cy - h * 0.19, cz - d * 0.22),
+		"block", Enum.Material.Slate, "", COL_CAVITY_DARK, 0
+	)
+
+	-- 7 irregular, crooked stained-bone teeth set inside the dark mouth cavity (4 upper, 3 lower)
+	local upperGumY = cy - h * 0.08
+	local lowerGumY = cy - h * 0.30
+	local gumZ = cz - d * 0.35
+	local upperTeeth = {
+		{ xf = -0.20, len = 0.17, dx = 0.02, w = 0.044 },
+		{ xf = -0.06, len = 0.21, dx = -0.015, w = 0.052 },
+		{ xf = 0.08, len = 0.15, dx = 0.015, w = 0.042 },
+		{ xf = 0.21, len = 0.19, dx = -0.025, w = 0.048 },
+	}
+	for i, t in ipairs(upperTeeth) do
+		local gumPt = Vector3.new(cx + w * t.xf, upperGumY, gumZ)
+		local tipPt = Vector3.new(cx + w * t.xf + t.dx, upperGumY - t.len, gumZ + 0.03)
+		local cf, len = cframeAlongY(gumPt, tipPt, Vector3.new(0, 0, -1))
+		addSculptPart(
+			visual, headPart, headRest, "RZ_EchoSculpt_ToothU" .. tostring(i),
+			Vector3.new(t.w, len * 1.12, 0.054), cf, "wedge", Enum.Material.Slate, "", COL_TOOTH_BONE, 0
+		)
+	end
+	local lowerTeeth = {
+		{ xf = -0.14, len = 0.14, dx = -0.015, w = 0.042 },
+		{ xf = 0.01, len = 0.18, dx = 0.012, w = 0.048 },
+		{ xf = 0.15, len = 0.15, dx = -0.018, w = 0.044 },
+	}
+	for i, t in ipairs(lowerTeeth) do
+		local gumPt = Vector3.new(cx + w * t.xf, lowerGumY, gumZ + 0.01)
+		local tipPt = Vector3.new(cx + w * t.xf + t.dx, lowerGumY + t.len, gumZ + 0.035)
+		local cf, len = cframeAlongY(gumPt, tipPt, Vector3.new(0, 0, -1))
+		addSculptPart(
+			visual, headPart, headRest, "RZ_EchoSculpt_ToothL" .. tostring(i),
+			Vector3.new(t.w, len * 1.12, 0.050), cf, "wedge", Enum.Material.Slate, "", COL_TOOTH_BONE, 0
+		)
+	end
+end
+
+-- 3) Long, gnarled, 3-segment articulated fingers ending in curved dark keratin talons (13 parts/hand,
+-- welded directly to echo_farmL/R starting cleanly at the exact wrist).
+local function buildArticulatedHand(
+	visual: Instance,
+	farmPart: BasePart,
+	farmRest: CFrame,
+	sideName: string,
+	elbow: Vector3,
+	wrist: Vector3,
+	hasEchoFlesh: boolean
+)
+	local s = if sideName == "L" then 1 else -1
+	local mv = if hasEchoFlesh then "RZ_EchoFlesh" else ""
+	local palmCol = if hasEchoFlesh then COL_FLESH_THIGH_MV else COL_FLESH_THIGH_RAW
+	local phal1Col = if hasEchoFlesh then COL_FLESH_SHIN_MV else COL_FLESH_SHIN_RAW
+	local phal2Col = if hasEchoFlesh then COL_FLESH_NECK_MV else COL_FLESH_NECK_RAW
+
+	local armDir = (wrist - elbow).Unit
+	local palmEnd = wrist + armDir * 0.36 + Vector3.new(0, 0, -0.04)
+	local palmCF, palmLen = cframeAlongY(wrist - armDir * 0.06, palmEnd, Vector3.new(0, 0, -1))
+	addSculptPart(
+		visual, farmPart, farmRest, "RZ_EchoSculpt_Palm" .. sideName,
+		Vector3.new(0.24, palmLen * 1.12, 0.12), palmCF, "block", Enum.Material.Slate, mv, palmCol, 0
+	)
+
+	-- 4 gnarled 3-segment fingers: Thumb-claw, Index, Middle (longest), Ring
+	local fingers = {
+		{
+			k = Vector3.new(-s * 0.10, -0.22, -0.05),
+			d1 = Vector3.new(-s * 0.32, -0.78, -0.52), l1 = 0.26,
+			d2 = Vector3.new(-s * 0.20, -0.64, -0.74), l2 = 0.24,
+			d3 = Vector3.new(-s * 0.08, -0.42, -0.90), l3 = 0.24,
+		},
+		{
+			k = Vector3.new(-s * 0.08, -0.34, -0.03),
+			d1 = Vector3.new(-s * 0.14, -0.94, -0.30), l1 = 0.34,
+			d2 = Vector3.new(-s * 0.06, -0.78, -0.62), l2 = 0.30,
+			d3 = Vector3.new(0, -0.48, -0.88), l3 = 0.28,
+		},
+		{
+			k = Vector3.new(0.0, -0.36, -0.04),
+			d1 = Vector3.new(0.02, -0.95, -0.32), l1 = 0.38,
+			d2 = Vector3.new(-s * 0.04, -0.76, -0.65), l2 = 0.34,
+			d3 = Vector3.new(-s * 0.02, -0.44, -0.90), l3 = 0.32,
+		},
+		{
+			k = Vector3.new(s * 0.09, -0.33, -0.01),
+			d1 = Vector3.new(s * 0.18, -0.93, -0.28), l1 = 0.31,
+			d2 = Vector3.new(s * 0.10, -0.78, -0.61), l2 = 0.28,
+			d3 = Vector3.new(s * 0.04, -0.50, -0.86), l3 = 0.26,
+		},
+	}
+
+	for fi, f in ipairs(fingers) do
+		local p0 = wrist + f.k
+		local p1 = p0 + f.d1.Unit * f.l1
+		local p2 = p1 + f.d2.Unit * f.l2
+		local p3 = p2 + f.d3.Unit * f.l3
+		local tag = "RZ_EchoSculpt_F" .. sideName .. tostring(fi)
+
+		local cf1, len1 = cframeAlongY(p0, p1, Vector3.new(0, 0, -1))
+		addSculptPart(visual, farmPart, farmRest, tag .. "_1", Vector3.new(0.068, len1 * 1.16, 0.068), cf1, "cylY", Enum.Material.Slate, mv, phal1Col, 0)
+
+		local cf2, len2 = cframeAlongY(p1, p2, Vector3.new(0, 0, -1))
+		addSculptPart(visual, farmPart, farmRest, tag .. "_2", Vector3.new(0.054, len2 * 1.16, 0.054), cf2, "cylY", Enum.Material.Slate, mv, phal2Col, 0)
+
+		-- Curved dark weathered keratin talon tip (WedgePart wide base at p2, sharp curved point at p3)
+		local cf3, len3 = cframeAlongY(p2, p3, Vector3.new(0, 1, 0))
+		addSculptPart(visual, farmPart, farmRest, tag .. "_3", Vector3.new(0.042, len3 * 1.14, 0.052), cf3, "wedge", Enum.Material.Slate, "", COL_CLAWS_KERATIN, 0)
+	end
+end
+
+-- Tightly tucked fissured RZ_EchoFlesh dorsal shrouds along echo_core (+Z) welded directly to echo_body
 local SPINE_SHROUD_SPECS = {
-	{ frac = 0.06, x = -0.02, zOff = -0.02, size = Vector3.new(0.46, 0.56, 0.34), rx = 12, ry = -8, rz = 6 },
-	{ frac = 0.22, x = 0.04, zOff = -0.08, size = Vector3.new(0.36, 0.34, 0.26), rx = -16, ry = 14, rz = -9 },
-	{ frac = 0.40, x = -0.03, zOff = -0.02, size = Vector3.new(0.48, 0.58, 0.36), rx = 14, ry = 10, rz = -7 },
-	{ frac = 0.58, x = -0.04, zOff = -0.08, size = Vector3.new(0.36, 0.34, 0.26), rx = -12, ry = -16, rz = 11 },
-	{ frac = 0.76, x = 0.02, zOff = -0.02, size = Vector3.new(0.44, 0.54, 0.34), rx = 16, ry = -10, rz = -5 },
-	{ frac = 0.90, x = 0.03, zOff = -0.06, size = Vector3.new(0.38, 0.36, 0.26), rx = -16, ry = 12, rz = 8 },
-	{ frac = 1.00, x = -0.01, zOff = -0.04, size = Vector3.new(0.38, 0.36, 0.28), rx = -14, ry = -8, rz = 5 },
+	{ frac = 0.06, x = -0.02, zOff = -0.02, diam = 0.36, rx = 12, ry = -8, rz = 6 },
+	{ frac = 0.22, x = 0.04, zOff = -0.08, diam = 0.28, rx = -16, ry = 14, rz = -9 },
+	{ frac = 0.40, x = -0.03, zOff = -0.02, diam = 0.38, rx = 14, ry = 10, rz = -7 },
+	{ frac = 0.58, x = -0.04, zOff = -0.08, diam = 0.28, rx = -12, ry = -16, rz = 11 },
+	{ frac = 0.76, x = 0.02, zOff = -0.02, diam = 0.36, rx = 16, ry = -10, rz = -5 },
+	{ frac = 0.90, x = 0.03, zOff = -0.06, diam = 0.28, rx = -16, ry = 12, rz = 8 },
+	{ frac = 1.00, x = -0.01, zOff = -0.04, diam = 0.30, rx = -14, ry = -8, rz = 5 },
 }
 
-local function createSpineShrouds(visual: Instance, root: BasePart, corePart: BasePart, hasEchoFlesh: boolean)
-	-- Measure exact back (+Z) and vertical extent of echo_core in root local space
+local function createSpineShrouds(visual: Instance, root: BasePart, hostPart: BasePart, hostRest: CFrame, corePart: BasePart, hasEchoFlesh: boolean)
 	local relCF = root.CFrame:ToObjectSpace(corePart.CFrame)
 	local half = corePart.Size * 0.5
 	local rY = math.abs(relCF.RightVector.Y) * half.X + math.abs(relCF.UpVector.Y) * half.Y + math.abs(relCF.LookVector.Y) * half.Z
@@ -714,55 +1028,17 @@ local function createSpineShrouds(visual: Instance, root: BasePart, corePart: Ba
 	local coreMinY = math.clamp(relCF.Position.Y - rY, 1.15, 2.15)
 	local coreMaxY = math.clamp(relCF.Position.Y + rY, 3.65, 4.55)
 	local spanY = math.max(1.4, coreMaxY - coreMinY)
+	local mv = if hasEchoFlesh then "RZ_EchoFlesh" else ""
+	local col = if hasEchoFlesh then COL_FLESH_SHROUD_MV else COL_FLESH_BODY_RAW
 
 	for i, sp in ipairs(SPINE_SHROUD_SPECS) do
-		local name = "RZ_EchoSpineShroud_" .. tostring(i)
-		local old = visual:FindFirstChild(name)
-		if old then
-			old:Destroy()
-		end
 		local y = coreMinY + spanY * sp.frac
 		local restLocal = CFrame.new(sp.x, y, coreBackZ + sp.zOff)
 			* CFrame.Angles(math.rad(sp.rx), math.rad(sp.ry), math.rad(sp.rz))
-
-		local p = Instance.new("Part")
-		p.Name = name
-		p.Shape = Enum.PartType.Ball
-		p.Size = sp.size
-		p.Anchored = false
-		p.Massless = true
-		p.CanCollide = false
-		p.CanQuery = false
-		p.CanTouch = false
-		p.CastShadow = false
-		p.Material = Enum.Material.Slate
-		p.Reflectance = 0
-		if hasEchoFlesh then
-			p.MaterialVariant = "RZ_EchoFlesh"
-			p.Color = COL_FLESH_SHROUD_MV
-		else
-			p.MaterialVariant = ""
-			p.Color = COL_FLESH_BODY_RAW
-		end
-		p.CFrame = root.CFrame * restLocal
-		p.Parent = visual
-
-		local motor = Instance.new("Motor6D")
-		motor.Name = "RZ_EchoAnimMotor"
-		motor.Part0 = root
-		motor.Part1 = p
-		motor.C0 = restLocal
-		motor.C1 = CFrame.new()
-		motor.Parent = p
-
-		table.insert(visualJoints, {
-			part = p,
-			motor = motor,
-			restLocal = restLocal,
-			bone = "torso",
-			side = "",
-		})
-		table.insert(visualFxInstances, p)
+		addSculptPart(
+			visual, hostPart, hostRest, "RZ_EchoSculpt_SpineShroud_" .. tostring(i),
+			Vector3.new(sp.diam, sp.diam, sp.diam), restLocal, "ball", Enum.Material.Slate, mv, col, 0
+		)
 	end
 end
 
@@ -781,6 +1057,10 @@ local function rigEchoVisual(echoModel: Model)
 	local hasEchoFlesh = MaterialService:FindFirstChild("RZ_EchoFlesh", true) ~= nil
 	local visual = echoModel:FindFirstChild("RZ_Visual") or echoModel:WaitForChild("RZ_Visual", 5)
 	local headPart: BasePart? = nil
+	local headRest: CFrame? = nil
+	local bodyPart: BasePart? = nil
+	local bodyRest: CFrame? = nil
+	local boneHosts: { [string]: { part: BasePart, rest: CFrame } } = {}
 	if visual and echoModel.Parent then
 		joints = table.clone(DEFAULT_JOINTS)
 		for name in pairs(DEFAULT_JOINTS) do
@@ -801,7 +1081,10 @@ local function rigEchoVisual(echoModel: Model)
 		end
 		for _, desc in ipairs(visual:GetDescendants()) do
 			if desc:IsA("BasePart") then
-				if string.sub(desc.Name, 1, 18) == "RZ_EchoSpineShroud" or desc.Name == "RZ_EchoNeckMass" then
+				if string.sub(desc.Name, 1, 14) == "RZ_EchoSculpt_"
+					or string.sub(desc.Name, 1, 18) == "RZ_EchoSpineShroud"
+					or desc.Name == "RZ_EchoNeckMass"
+				then
 					desc:Destroy()
 					continue
 				end
@@ -833,18 +1116,31 @@ local function rigEchoVisual(echoModel: Model)
 					bone = "head"
 					if not headPart then
 						headPart = desc
+						headRest = restLocal
 					end
 				elseif string.find(lowerName, "core") then
 					bone = "core"
 					table.insert(coreParts, desc)
+				elseif string.find(lowerName, "body") then
+					bone = "torso"
+					if not bodyPart then
+						bodyPart = desc
+						bodyRest = restLocal
+					end
 				elseif side ~= "" and (string.find(lowerName, "farm") or string.find(lowerName, "claws")) then
 					bone = "farm"
+					if string.find(lowerName, "farm") then
+						boneHosts["farm" .. side] = { part = desc, rest = restLocal }
+					end
 				elseif side ~= "" and (string.find(lowerName, "uarm") or string.find(lowerName, "arm")) then
 					bone = "uarm" -- uarm or legacy single-piece arm
+					boneHosts["uarm" .. side] = { part = desc, rest = restLocal }
 				elseif side ~= "" and string.find(lowerName, "thigh") then
 					bone = "thigh"
+					boneHosts["thigh" .. side] = { part = desc, rest = restLocal }
 				elseif side ~= "" and string.find(lowerName, "shin") then
 					bone = "shin"
+					boneHosts["shin" .. side] = { part = desc, rest = restLocal }
 				end
 
 				applyEchoPartShading(desc, lowerName, bone, hasEchoFlesh)
@@ -863,12 +1159,95 @@ local function rigEchoVisual(echoModel: Model)
 			end
 		end
 
-		-- Gaunt fissured neck core so the 4 dark damp cables read as tendons rather than floating sticks
-		createNeckMass(visual, root, hasEchoFlesh)
+		-- Build sculpted anatomical replacements rigidly welded to each bone host part (99 sculpted parts total, under 120):
+		local torsoHost = bodyPart or root
+		local torsoRest = bodyRest or CFrame.new()
+		buildShouldersAndNeck(visual, torsoHost, torsoRest, hasEchoFlesh)
 
-		-- Tightly tucked organic dorsal spine shrouds to soften circular back dots without protruding
+		if headPart and headRest then
+			buildSculptedHead(visual, headPart, headRest, hasEchoFlesh)
+		end
+
+		-- Tapered arms + elbow sinew + 3-segment articulated clawed hands; tapered legs + knee sinew + planted feet
+		local mv = if hasEchoFlesh then "RZ_EchoFlesh" else ""
+		local limbCol = if hasEchoFlesh then COL_FLESH_LIMB_MV else COL_FLESH_BODY_RAW
+		local thighCol = if hasEchoFlesh then COL_FLESH_THIGH_MV else COL_FLESH_THIGH_RAW
+		local shinCol = if hasEchoFlesh then COL_FLESH_SHIN_MV else COL_FLESH_SHIN_RAW
+		local footCol = if hasEchoFlesh then COL_FLESH_FOOT_MV else COL_FLESH_THIGH_RAW
+		local sinewCol = if hasEchoFlesh then COL_FLESH_SINEW_MV else COL_FLESH_NECK_RAW
+
+		for _, sideName in ipairs({ "L", "R" }) do
+			local s = if sideName == "L" then 1 else -1
+			local sh = joints["Shoulder" .. sideName]
+			local el = joints["Elbow" .. sideName]
+			local uarmH = boneHosts["uarm" .. sideName]
+			if uarmH then
+				buildTaperedBone(visual, uarmH.part, uarmH.rest, "RZ_EchoSculpt_UArm" .. sideName, sh, el, 0.38, 0.20, 0.30, true, hasEchoFlesh, limbCol)
+			end
+
+			local farmH = boneHosts["farm" .. sideName]
+			if farmH then
+				local fCenter = farmH.rest.Position
+				local rawVec = (fCenter - el) * 2
+				local fLen = math.clamp(rawVec.Magnitude, 1.45, 2.40)
+				local fDir = if rawVec.Magnitude > 0.01 then rawVec.Unit else Vector3.new(s * 0.08, -0.99, 0.02).Unit
+				local wrist = el + fDir * fLen
+				buildTaperedBone(visual, farmH.part, farmH.rest, "RZ_EchoSculpt_FArm" .. sideName, el, wrist, 0.28, 0.16, 0.22, false, hasEchoFlesh, limbCol)
+
+				-- Taut flexor sinew strand seated cleanly inside the inner elbow crease across any bend angle
+				local eSinA = el + Vector3.new(-s * 0.03, 0.14, -0.12)
+				local eSinB = el + Vector3.new(s * 0.02, -0.46, -0.10)
+				local eSinCF, eSinLen = cframeAlongY(eSinA, eSinB, Vector3.new(0, 0, -1))
+				addSculptPart(
+					visual, farmH.part, farmH.rest, "RZ_EchoSculpt_ElbSinew" .. sideName,
+					Vector3.new(0.085, eSinLen * 1.08, 0.085), eSinCF, "cylY", Enum.Material.Slate, mv, sinewCol, 0
+				)
+
+				-- Gnarled 3-segment articulated hand + curved dark keratin talons welded at exact wrist
+				buildArticulatedHand(visual, farmH.part, farmH.rest, sideName, el, wrist, hasEchoFlesh)
+			end
+
+			local hip = joints["Hip" .. sideName]
+			local knee = joints["Knee" .. sideName]
+			local thighH = boneHosts["thigh" .. sideName]
+			if thighH then
+				buildTaperedBone(visual, thighH.part, thighH.rest, "RZ_EchoSculpt_Thigh" .. sideName, hip, knee, 0.44, 0.24, 0.34, true, hasEchoFlesh, thighCol)
+			end
+
+			local shinH = boneHosts["shin" .. sideName]
+			if shinH then
+				local sCenter = shinH.rest.Position
+				local rawLeg = (sCenter - knee) * 2
+				local sLen = math.clamp(rawLeg.Magnitude, 1.55, 2.50)
+				local sDir = if rawLeg.Magnitude > 0.01 then rawLeg.Unit else Vector3.new(0, -1, 0)
+				local ankle = knee + sDir * sLen
+				buildTaperedBone(visual, shinH.part, shinH.rest, "RZ_EchoSculpt_Shin" .. sideName, knee, ankle, 0.32, 0.18, 0.23, false, hasEchoFlesh, shinCol)
+
+				-- Posterior hamstring/knee tendon seated cleanly behind the knee crease across crouch bends
+				local kSinA = knee + Vector3.new(0, 0.16, 0.14)
+				local kSinB = knee + Vector3.new(0, -0.48, 0.13)
+				local kSinCF, kSinLen = cframeAlongY(kSinA, kSinB, Vector3.new(0, 0, -1))
+				addSculptPart(
+					visual, shinH.part, shinH.rest, "RZ_EchoSculpt_KneeSinew" .. sideName,
+					Vector3.new(0.095, kSinLen * 1.08, 0.095), kSinCF, "cylY", Enum.Material.Slate, mv, sinewCol, 0
+				)
+
+				-- Heel + planted elongated gaunt foot counter-pitched +22 deg so sole sits flush with heel on floor in crouch
+				addSculptPart(
+					visual, shinH.part, shinH.rest, "RZ_EchoSculpt_Heel" .. sideName,
+					Vector3.new(0.24, 0.24, 0.24), CFrame.new(ankle), "ball", Enum.Material.Slate, mv, footCol, 0
+				)
+				local footCF = CFrame.new(ankle + Vector3.new(0, 0.04, -0.28)) * CFrame.Angles(math.rad(22), math.rad(s * 6), 0)
+				addSculptPart(
+					visual, shinH.part, shinH.rest, "RZ_EchoSculpt_Foot" .. sideName,
+					Vector3.new(0.30, 0.16, 0.78), footCF, "wedge", Enum.Material.Slate, mv, footCol, 0
+				)
+			end
+		end
+
+		-- Tightly tucked organic dorsal spine shrouds welded to echo_body
 		if coreParts[1] then
-			createSpineShrouds(visual, root, coreParts[1], hasEchoFlesh)
+			createSpineShrouds(visual, root, torsoHost, torsoRest, coreParts[1], hasEchoFlesh)
 		end
 
 		-- Fallback chest aura light if template lacked EchoAura
@@ -1288,20 +1667,23 @@ local function updateEchoPresence(
 		end
 	end
 
-	-- Act 1 blind face scar catch: dark translucent Slate recessed into fissured skull (no flat cartoon sticker)
-	if sightStage <= 0 then
-		local scarColor = COL_BLIND_SCAR_SLATE:Lerp(COL_BLIND_SCAR_ALERT, math.clamp(noiseFlare * 0.70, 0, 1))
-		local scarTrans = math.clamp(0.30 - noiseFlare * 0.15, 0.12, 0.32)
-		for _, eyePart in ipairs(blindEyeParts) do
-			if eyePart.Parent and eyePart.Material ~= Enum.Material.Neon then
-				eyePart.Color = scarColor
-				eyePart.Transparency = scarTrans
-			end
+	-- Keep flat sawtooth echo_eyes permanently hidden; drive sculpted sunken orbital hollows across Act 1/2/3
+	for _, eyePart in ipairs(blindEyeParts) do
+		if eyePart.Parent then
+			eyePart.Transparency = 1
 		end
-	else
-		for _, eyePart in ipairs(blindEyeParts) do
-			if eyePart.Parent then
-				eyePart.Transparency = 0
+	end
+	for _, orb in ipairs(orbitalSocketParts) do
+		if orb.Parent then
+			if sightStage <= 0 then
+				orb.Material = Enum.Material.Slate
+				orb.Color = COL_CAVITY_DARK
+			elseif sightStage == 1 then
+				orb.Material = Enum.Material.Neon
+				orb.Color = COL_ORBIT_ACT2
+			else
+				orb.Material = Enum.Material.Neon
+				orb.Color = COL_ORBIT_ACT3
 			end
 		end
 	end

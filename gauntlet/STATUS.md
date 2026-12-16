@@ -27,6 +27,7 @@ Baseline: `captures/base_r1` (commit cc0371e, flashlight ON). `base_r0` had the 
 | P2 flashlight | r4 | same (aa3ee18) | WON, margin 2 (brighter defined hot spot, better material reveal, darker edges) | lost 5 vs Amnesia: The Bunker | yes: 3f45b88 |
 | P3 echo presence | r1 | Gemini Neon, acct 2 (863ede1) | LOST, margin 3 (outline and rings read as debug UI) | lost 5 | no |
 | P3 echo presence | r2 | same (803ab4b) | WON, margin 2 (glowing face, bloom, darker contrast) | lost 4 vs SCP: SL | yes: 81f6af6 |
+| P3 echo presence | r12 | same (92ff416, geometry round: sculpted skull, tapered limbs, jointed fingers) | WON, margin 3 (hollow eyeless face cavity and craggy silhouette beat the oval head and zigzag grin; slab torso, plank fingers, cyan LED spine dots remain) | lost 4 vs SCP: SL | yes: see git log |
 | P3 echo presence | r11 | same (fcf6c56) | LOST, margin 3 (new striped/blotchy wrap read as camo ragdoll; legs vanish into black) | lost 4 vs SCP: SL (mannequin limbs, oval head, paddle hands) | no |
 | P3 echo presence | r10 | same (35d0be6) | LOST, margin 4 (pale self-lit albedo read as a white plaster mannequin; ball joints and cylinder limbs exposed) | lost 5 vs SCP: SL (cylinder limbs, egg head, zigzag slit) | no |
 | P3 echo presence | r9 | same (3b373eb) | LOST, margin 4 (dark matte leather vanished into crushed black; unreadable grey smudge) | lost 5 | no |
