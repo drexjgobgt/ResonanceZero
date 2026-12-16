@@ -61,16 +61,16 @@ local IDLE_HEAD_ROLL = 0.28
 local IDLE_TORSO_YAW = -math.rad(15)
 local IDLE_TORSO_ROLL = math.rad(6.5)
 local IDLE_SWAY = -0.08
-local IDLE_ARM_FWD = 0.18
-local IDLE_ARM_OUT_L = -0.04
+local IDLE_ARM_FWD = 0.16
+local IDLE_ARM_OUT_L = 0.02
 local IDLE_ARM_OUT_R = 0.06
-local IDLE_ARM_L = 0.08
-local IDLE_ARM_R = 0.22
-local IDLE_ELBOW = 0.64
-local IDLE_ELB_L = 0.04
-local IDLE_ELB_R = 0.24
-local IDLE_ELB_ROLL_L = -0.10
-local IDLE_ELB_ROLL_R = 0.12
+local IDLE_ARM_L = 0.06
+local IDLE_ARM_R = 0.18
+local IDLE_ELBOW = 0.66
+local IDLE_ELB_L = 0.02
+local IDLE_ELB_R = 0.22
+local IDLE_ELB_ROLL_L = -0.18
+local IDLE_ELB_ROLL_R = 0.20
 local IDLE_STANCE_L = -0.22
 local IDLE_STANCE_R = 0.22
 
@@ -954,38 +954,38 @@ local function buildArticulatedHand(
 	local phal2Col = if hasEchoFlesh then COL_FLESH_NECK_MV else COL_FLESH_NECK_RAW
 
 	local armDir = (wrist - elbow).Unit
-	local palmEnd = wrist + armDir * 0.36 + Vector3.new(0, 0, -0.04)
-	local palmCF, palmLen = cframeAlongY(wrist - armDir * 0.06, palmEnd, Vector3.new(0, 0, -1))
+	local palmEnd = wrist + armDir * 0.28 + Vector3.new(-s * 0.03, 0, -0.03)
+	local palmCF, palmLen = cframeAlongY(wrist - armDir * 0.05, palmEnd, Vector3.new(0, 0, -1))
 	addSculptPart(
 		visual, farmPart, farmRest, "RZ_EchoSculpt_Palm" .. sideName,
-		Vector3.new(0.24, palmLen * 1.12, 0.12), palmCF, "block", Enum.Material.Slate, mv, palmCol, 0
+		Vector3.new(0.18, palmLen * 1.12, 0.10), palmCF, "block", Enum.Material.Slate, mv, palmCol, 0
 	)
 
-	-- 4 gnarled 3-segment fingers: Thumb-claw, Index, Middle (longest), Ring
+	-- 4 tapered 3-segment fingers curled inward toward the palm (-s*X) so claws hook naturally instead of sticking up like planks
 	local fingers = {
 		{
-			k = Vector3.new(-s * 0.10, -0.22, -0.05),
-			d1 = Vector3.new(-s * 0.32, -0.78, -0.52), l1 = 0.26,
-			d2 = Vector3.new(-s * 0.20, -0.64, -0.74), l2 = 0.24,
-			d3 = Vector3.new(-s * 0.08, -0.42, -0.90), l3 = 0.24,
+			k = Vector3.new(-s * 0.07, -0.18, -0.05),
+			d1 = Vector3.new(-s * 0.42, -0.78, -0.45), l1 = 0.21,
+			d2 = Vector3.new(-s * 0.72, -0.52, -0.45), l2 = 0.19,
+			d3 = Vector3.new(-s * 0.88, -0.14, 0.18), l3 = 0.19,
 		},
 		{
-			k = Vector3.new(-s * 0.08, -0.34, -0.03),
-			d1 = Vector3.new(-s * 0.14, -0.94, -0.30), l1 = 0.34,
-			d2 = Vector3.new(-s * 0.06, -0.78, -0.62), l2 = 0.30,
-			d3 = Vector3.new(0, -0.48, -0.88), l3 = 0.28,
+			k = Vector3.new(-s * 0.05, -0.28, -0.04),
+			d1 = Vector3.new(-s * 0.22, -0.90, -0.36), l1 = 0.26,
+			d2 = Vector3.new(-s * 0.62, -0.60, -0.42), l2 = 0.23,
+			d3 = Vector3.new(-s * 0.84, -0.18, 0.16), l3 = 0.21,
 		},
 		{
-			k = Vector3.new(0.0, -0.36, -0.04),
-			d1 = Vector3.new(0.02, -0.95, -0.32), l1 = 0.38,
-			d2 = Vector3.new(-s * 0.04, -0.76, -0.65), l2 = 0.34,
-			d3 = Vector3.new(-s * 0.02, -0.44, -0.90), l3 = 0.32,
+			k = Vector3.new(0.0, -0.30, -0.03),
+			d1 = Vector3.new(-s * 0.16, -0.92, -0.34), l1 = 0.29,
+			d2 = Vector3.new(-s * 0.60, -0.62, -0.38), l2 = 0.25,
+			d3 = Vector3.new(-s * 0.82, -0.16, 0.20), l3 = 0.23,
 		},
 		{
-			k = Vector3.new(s * 0.09, -0.33, -0.01),
-			d1 = Vector3.new(s * 0.18, -0.93, -0.28), l1 = 0.31,
-			d2 = Vector3.new(s * 0.10, -0.78, -0.61), l2 = 0.28,
-			d3 = Vector3.new(s * 0.04, -0.50, -0.86), l3 = 0.26,
+			k = Vector3.new(s * 0.06, -0.27, -0.01),
+			d1 = Vector3.new(-s * 0.08, -0.92, -0.30), l1 = 0.24,
+			d2 = Vector3.new(-s * 0.56, -0.64, -0.34), l2 = 0.21,
+			d3 = Vector3.new(-s * 0.80, -0.20, 0.22), l3 = 0.20,
 		},
 	}
 
@@ -997,14 +997,14 @@ local function buildArticulatedHand(
 		local tag = "RZ_EchoSculpt_F" .. sideName .. tostring(fi)
 
 		local cf1, len1 = cframeAlongY(p0, p1, Vector3.new(0, 0, -1))
-		addSculptPart(visual, farmPart, farmRest, tag .. "_1", Vector3.new(0.068, len1 * 1.16, 0.068), cf1, "cylY", Enum.Material.Slate, mv, phal1Col, 0)
+		addSculptPart(visual, farmPart, farmRest, tag .. "_1", Vector3.new(0.054, len1 * 1.18, 0.054), cf1, "cylY", Enum.Material.Slate, mv, phal1Col, 0)
 
 		local cf2, len2 = cframeAlongY(p1, p2, Vector3.new(0, 0, -1))
-		addSculptPart(visual, farmPart, farmRest, tag .. "_2", Vector3.new(0.054, len2 * 1.16, 0.054), cf2, "cylY", Enum.Material.Slate, mv, phal2Col, 0)
+		addSculptPart(visual, farmPart, farmRest, tag .. "_2", Vector3.new(0.040, len2 * 1.18, 0.040), cf2, "cylY", Enum.Material.Slate, mv, phal2Col, 0)
 
 		-- Curved dark weathered keratin talon tip (WedgePart wide base at p2, sharp curved point at p3)
 		local cf3, len3 = cframeAlongY(p2, p3, Vector3.new(0, 1, 0))
-		addSculptPart(visual, farmPart, farmRest, tag .. "_3", Vector3.new(0.042, len3 * 1.14, 0.052), cf3, "wedge", Enum.Material.Slate, "", COL_CLAWS_KERATIN, 0)
+		addSculptPart(visual, farmPart, farmRest, tag .. "_3", Vector3.new(0.032, len3 * 1.16, 0.040), cf3, "wedge", Enum.Material.Slate, "", COL_CLAWS_KERATIN, 0)
 	end
 end
 
@@ -1242,6 +1242,12 @@ local function rigEchoVisual(echoModel: Model)
 					visual, shinH.part, shinH.rest, "RZ_EchoSculpt_Foot" .. sideName,
 					Vector3.new(0.30, 0.16, 0.78), footCF, "wedge", Enum.Material.Slate, mv, footCol, 0
 				)
+				local shadowPart = addSculptPart(
+					visual, shinH.part, shinH.rest, "RZ_EchoSculpt_ContactShadow" .. sideName,
+					Vector3.new(1.12, 0.03, 1.12), footCF * CFrame.new(0, -0.09, 0.02),
+					"cylY", Enum.Material.Fabric, "", Color3.fromRGB(4, 3, 3), 0
+				)
+				shadowPart.Transparency = 0.34
 			end
 		end
 
