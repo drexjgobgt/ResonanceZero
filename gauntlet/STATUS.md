@@ -45,6 +45,7 @@ Baseline: `captures/base_r1` (commit cc0371e, flashlight ON). `base_r0` had the 
 | P3 echo presence | r3 | same (453aae3) | WON, margin 2 (light sculpts the body; albedo now too pale) | lost 5 vs SCP: SL | yes: 39dd803 |
 | P4 encounter | r1 | Gemini Neon, acct 3 (23e97ca) | WON, margin 4 | lost 5 vs Alien: Isolation | yes: 68edca7 |
 | P4 encounter | r2 | same (d86c5a6) | LOST, margin 4 (3D head read as a toy in the dark) | lost 5 | no |
+| P4 encounter | r13 | acct 1 (3913adc, r7 base + jaw snap/lunge, irregular flicker, collapse aftermath) | LOST, margin 3 (stayed monotonously cyan in 00-03 without r7's crimson beat-01 strobe; red bottom-center overlay obscured teeth and clipped at bottom border; smear banding in 04-05) | lost 5 vs Alien: Isolation | no |
 | P4 encounter | r12 | acct 1 (deda622, dark 3D silhouette 0-250 ms, opaque cut, no radial lines) | LOST, margin 3 (200 ms beat whiffs: dark wall, tiny eye dots; 01-05 tie r7) | lost 5 vs Alien: Isolation | no |
 | P4 encounter | r11 | acct 1 (e453268, hybrid: 3D lunge 0-250 ms into r7 2D skull) | LOST, margin 4 (3D opening over-exposed: white blocky head, red square mouth; alpha-bleed speckles, 1px radial lines, rotated seam at 950 ms) | lost 5 vs Alien: Isolation | no |
 | P4 encounter | r10 | acct 1 (db09258, sculpted head, chiaroscuro, crimson strobe, bite recoil) | LOST, margin 5 (stacked grey slabs, no readable eyes, frames mostly black, empty aftermath; next: hybrid 3D lunge into the 2D skull) | lost 5 vs Alien: Isolation | no |
