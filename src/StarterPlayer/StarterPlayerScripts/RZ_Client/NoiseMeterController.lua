@@ -48,6 +48,7 @@ local noiseTeaserUntil = 0
 local hudGlitchUntil = 0
 local hudGlitchMessage = ""
 local wasEchoDanger = false
+local dangerLevel, dangerSince = 0, 0
 
 -- === Sound-level meter (needle instrument) ===
 -- A printed arc, ticks and a red zone drawn with Path2D, plus one swinging needle. It has no panel: the
@@ -644,6 +645,21 @@ function NoiseMeterController.Init()
 				local loudNow = noise >= Config.EchoHighNoiseChaseThreshold or teaserActive or hudGlitchActive
 				local noisePct = math.floor(displayNorm * 100 + 0.5)
 
+				-- Real danger for the heartbeat trace in HudController: 2 = Echo is close or loud enough to be
+				-- hunted, 1 = getting there. Fake spikes do not count. It rises at once and falls after 1.5 s,
+				-- so a value on the edge cannot make the colour flicker.
+				local danger = if echoDanger or noise >= Config.EchoHighNoiseChaseThreshold
+					then 2
+					elseif echoDistance <= Config.EchoDangerRadius * 1.75 or noise >= Config.EchoHighNoiseChaseThreshold * 0.6 then 1
+					else 0
+				if danger >= dangerLevel then
+					dangerSince = now
+				end
+				if danger > dangerLevel or (danger < dangerLevel and now - dangerSince > 1.5) then
+					dangerLevel, dangerSince = danger, now
+					localPlayer:SetAttribute("RZ_DangerLevel", danger)
+				end
+
 				local valueStr = string.format(if mimicAnomaly and not loudNow then "%d%%?" else "%d%%", noisePct)
 
 				-- Nothing to report for 4 s: the instrument drops back to a dim idle
@@ -677,9 +693,10 @@ function NoiseMeterController.Init()
 					hudTunerActiveBar.Visible = false
 				end
 				if hudTunerStroke then
-					hudTunerStroke.Color = if dangerSpike then P.Danger elseif pingActive then P.Signal else P.Stroke
+					hudTunerStroke.Color = if dangerSpike then P.Danger elseif pingActive then P.Signal else P.Muted
 					hudTunerStroke.Thickness = 1
-					hudTunerStroke.Transparency = if dangerSpike or pingActive then 0 else 1 -- outlined only while it has news
+					-- Outlined only while it has news, except on touch, where the outline is what makes it a button
+					hudTunerStroke.Transparency = if dangerSpike or pingActive or currentInputMode == "Touch" then 0 else 1
 				end
 
 				if hudNoiseLabel then
