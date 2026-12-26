@@ -1189,7 +1189,7 @@ local function syncLobbyLiftsVisualState()
 	end
 	if lobbyLiftsPanelRef then
 		lobbyLiftsPanelRef.Size = if collapsed
-			then UDim2.new(0, 384, 0, 48)
+			then UDim2.new(0, 236, 0, 48)
 			elseif not hasLifts then UDim2.new(0, 384, 0, 108)
 			else UDim2.new(0, 384, 0, 260)
 	end
@@ -1558,6 +1558,7 @@ local function syncOwnGateBeams()
 	folder.Name = "RZ_OwnGate"
 	local paint = Color3.fromRGB(128, 98, 34)
 	local steel = Color3.fromRGB(62, 58, 52)
+	local rust = Color3.fromRGB(74, 54, 38)
 	for i, b in ipairs(beams) do
 		b.LocalTransparencyModifier = 1
 		if i <= 2 then
@@ -1565,8 +1566,23 @@ local function syncOwnGateBeams()
 			local bar = gatePart(folder, "Bar", Vector3.new(long, 0.24, 0.24), b.CFrame * CFrame.Angles(0, math.rad(90), 0), paint, Enum.Material.SmoothPlastic)
 			bar.Shape = Enum.PartType.Cylinder
 			for _, s in ipairs({ -1, 1 }) do
-				gatePart(folder, "Collar", Vector3.new(0.4, 0.4, 0.5), b.CFrame * CFrame.new(0, 0, s * (long / 2 - 0.55)), steel, Enum.Material.Metal)
-				gatePart(folder, "Bracket", Vector3.new(0.5, 0.8, 0.28), b.CFrame * CFrame.new(0, 0, s * (long / 2 - 0.1)), steel, Enum.Material.Metal)
+				-- Each end sits in an open cradle: a plate on the post, a jaw above and below the bar, two bolts
+				local seat = b.CFrame * CFrame.new(0, 0, s * (long / 2 - 0.12))
+				gatePart(folder, "Plate", Vector3.new(0.62, 1.05, 0.12), seat, steel, Enum.Material.SmoothPlastic)
+				for _, v in ipairs({ -1, 1 }) do
+					gatePart(folder, "Jaw", Vector3.new(0.4, 0.1, 0.62), seat * CFrame.new(0, v * 0.18, -s * 0.34), steel, Enum.Material.SmoothPlastic)
+					local bolt = gatePart(folder, "Bolt", Vector3.new(0.1, 0.15, 0.15), seat * CFrame.new(0, v * 0.38, -s * 0.09) * CFrame.Angles(0, math.rad(90), 0), Color3.fromRGB(96, 90, 80), Enum.Material.SmoothPlastic)
+					bolt.Shape = Enum.PartType.Cylinder
+				end
+				-- Paint rubbed down to rust where the bar slides in its cradle
+				local worn = gatePart(folder, "Worn", Vector3.new(0.8, 0.25, 0.25), b.CFrame * CFrame.new(0, 0, s * (long / 2 - 0.85)) * CFrame.Angles(0, math.rad(90), 0), rust, Enum.Material.SmoothPlastic)
+				worn.Shape = Enum.PartType.Cylinder
+			end
+			-- ...and chipped where hands and boots land on it
+			local rng = Random.new(20 + i)
+			for _ = 1, 5 do
+				local chip = gatePart(folder, "Chip", Vector3.new(rng:NextNumber(0.12, 0.55), 0.247, 0.247), b.CFrame * CFrame.new(0, 0, rng:NextNumber(-0.36, 0.36) * long) * CFrame.Angles(0, math.rad(90), 0), rust, Enum.Material.SmoothPlastic)
+				chip.Shape = Enum.PartType.Cylinder
 			end
 		end
 	end
@@ -1928,8 +1944,11 @@ local function layoutQueueHud()
 	local panel = hudPanel
 	if not panel then return end
 	local touch = UiTheme.GetPreferredInput() == "Touch"
-	panel.AnchorPoint = if touch then Vector2.new(0, 0) else Vector2.new(0.5, 0)
-	panel.Position = if touch then UDim2.new(0, 16, 0, 12) else UDim2.new(0.5, 0, 0, 12)
+	-- On a big screen it takes the same corner: centred, it and the START strip under it covered the player's head
+	panel.AnchorPoint = Vector2.new(0, 0)
+	panel.Position = if touch then UDim2.new(0, 16, 0, 12)
+		elseif UiTheme.GetPreferredInput() == "Gamepad" then UDim2.new(0.05, 0, 0.03, 12)
+		else UDim2.new(0, 24, 0, 12)
 	local pg = localPlayer:FindFirstChild("PlayerGui")
 	local lg = if pg then pg:FindFirstChild("LobbyGui") else nil
 	local lifts = if lg then lg:FindFirstChild("DescentLiftsPanel") else nil
@@ -3737,7 +3756,7 @@ local function wireLobbyGuiRuntimePolish(playerGui: PlayerGui)
 					toggleBtn.Position = UDim2.new(1, 0, 0.5, 0)
 					toggleBtn.Size = UDim2.fromOffset(72, 44)
 					toggleBtn.Text = "HIDE"
-					toggleBtn.TextSize = 15
+					toggleBtn.TextSize = 18
 					toggleBtn.Active = true
 					toggleBtn.ZIndex = 8
 					toggleBtn.Parent = hdrRow
@@ -3814,7 +3833,7 @@ local function wireLobbyGuiRuntimePolish(playerGui: PlayerGui)
 					local text = if lbl and lbl:IsA("TextLabel") then lbl else btn
 					local cap = text:FindFirstChildOfClass("UITextSizeConstraint")
 					if cap then cap:Destroy() end
-					text.TextSize = 16
+					text.TextSize = if UiTheme.GetPreferredInput() == "Touch" then 16 else 20
 					text.TextColor3 = UiTheme.Palette.Bone
 				end
 			end
@@ -3845,7 +3864,7 @@ local function wireLobbyGuiRuntimePolish(playerGui: PlayerGui)
 				tipBtn.Position = UDim2.new(0.5, 0, 1, 0)
 				tipBtn.Size = UDim2.fromOffset(126, 44)
 				tipBtn.Text = "CONTROLS"
-				tipBtn.TextSize = 15
+				tipBtn.TextSize = 18
 				tipBtn.Active = true
 				tipBtn.ZIndex = 3
 				tipBtn.Parent = actions

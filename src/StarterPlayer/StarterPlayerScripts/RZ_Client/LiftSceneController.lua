@@ -225,28 +225,40 @@ local function setLiftOverlayFloor(floorLabel: string, isDanger: boolean?)
 	end
 end
 
--- One short red alert while the car hangs there. Blackout hides it; the next phase puts the normal bar back.
+-- One short red alert while the car hangs there, in place of the small bar. Blackout hides it.
 local IMPACT_TEXT = Color3.fromRGB(246, 242, 234) -- 5.8:1 on Danger, where Bone is only 4.4:1
-local function showImpactBanner()
-	setLiftOverlayVisible(true)
+local impactBanner: TextLabel? = nil
+local function clearImpactBanner()
+	local banner = impactBanner
+	impactBanner = nil
+	if banner then banner:Destroy() end
 	local sg = liftOverlayGui
 	local bar = if sg then sg:FindFirstChild("LiftTelemetryBar") else nil
-	if not (bar and bar:IsA("Frame")) then return end
-	setLiftOverlayAccent(true)
-	setLiftOverlayPhase("IMPACT. LIFT STOPPED", IMPACT_TEXT)
-	bar.BackgroundColor3 = UiTheme.Palette.Danger
-	bar.BackgroundTransparency = 0.05
-	if liftOverlayFloorChip then liftOverlayFloorChip.Visible = false end
+	if bar and bar:IsA("Frame") then bar.Visible = true end
 end
 
-local function clearImpactBanner()
+local function showImpactBanner()
+	setLiftOverlayVisible(true)
+	clearImpactBanner()
 	local sg = liftOverlayGui
 	local bar = if sg then sg:FindFirstChild("LiftTelemetryBar") else nil
-	if bar and bar:IsA("Frame") then
-		bar.BackgroundColor3 = UiTheme.Palette.Panel
-		bar.BackgroundTransparency = 0.12
-	end
-	if liftOverlayFloorChip then liftOverlayFloorChip.Visible = true end
+	if not (sg and bar and bar:IsA("Frame")) then return end
+	bar.Visible = false
+	local lbl = Instance.new("TextLabel")
+	lbl.Name = "ImpactBanner"
+	lbl.AnchorPoint = Vector2.new(0.5, 0)
+	lbl.Position = bar.Position
+	lbl.Size = UDim2.fromOffset(340, 60)
+	lbl.BackgroundColor3 = UiTheme.Palette.Danger
+	lbl.BackgroundTransparency = 0.05
+	lbl.BorderSizePixel = 0
+	lbl.FontFace = UiTheme.FontFaces.HeaderHeavy
+	lbl.Text = "IMPACT. LIFT STOPPED"
+	lbl.TextColor3 = IMPACT_TEXT
+	lbl.TextSize = 32
+	lbl.ZIndex = 10
+	lbl.Parent = sg
+	impactBanner = lbl
 end
 
 local function setLiftOverlaySignal(isLost: boolean)
@@ -337,6 +349,37 @@ function LiftSceneController.BuildEcho(parent: Instance): EchoRig?
 	return rig
 end
 
+-- Dry skin for the ride. The body's own surface is slick all over, which under a close lamp reads as polished bronze;
+-- the same colours on a rough material keep the shape, and only the mouth stays wet. A running game may not read the
+-- colour map off a SurfaceAppearance, so the place stores its id on each body part (RZ_SkinMap).
+local function drySkin(rig: EchoRig)
+	for _, it in ipairs(rig.parts) do
+		local p = it.part
+		local look = p:FindFirstChildOfClass("SurfaceAppearance")
+		local map = p:GetAttribute("RZ_SkinMap")
+		if look and it.bone ~= "jaw" and p:IsA("MeshPart") and type(map) == "string" and map ~= "" then
+			p.TextureID = map
+			p.Color = look.Color:Lerp(Color3.new(), 0.25) -- dry skin catches more of the lamp than the slick one did
+			p.Material = Enum.Material.Slate
+			look:Destroy()
+		end
+	end
+end
+
+-- Fetched while the doors close: a colour map asked for at the swap leaves the Echo plaster white for a second
+local function preloadSkin()
+	local src = findEchoTemplate()
+	if not src then return end
+	local maps: { [string]: boolean } = {}
+	for _, d in ipairs(src:GetDescendants()) do
+		local map = d:GetAttribute("RZ_SkinMap")
+		if type(map) == "string" and map ~= "" then maps[map] = true end
+	end
+	local list = {}
+	for map in pairs(maps) do table.insert(list, map) end
+	pcall(function() game:GetService("ContentProvider"):PreloadAsync(list) end)
+end
+
 local function pivotAt(p: Vector3, r: CFrame): CFrame
 	return CFrame.new(p) * r * CFrame.new(-p)
 end
@@ -417,7 +460,7 @@ end
 -- short piece of lift shaft climbs past: brackets, cable clamps, level marks and one lamp per turn, and the lamp's
 -- light comes through the openings into the cab. Nothing here moves the camera.
 type Crack = { frame: Frame, at: number }
-type Shard = { part: BasePart, at: number, rel: CFrame, vel: Vector3?, spin: Vector3 }
+type Shard = { part: BasePart, at: number, rel: CFrame, pivot: CFrame, vel: Vector3?, spin: Vector3, still: boolean? }
 type Pane = {
 	door: BasePart,
 	parts: { { part: BasePart, rel: CFrame, bend: CFrame? } },
@@ -432,6 +475,7 @@ type DescentFx = {
 	climbers: { { part: BasePart, rel: CFrame, phase: number } },
 	marks: { TextLabel },
 	hidden: { [Instance]: any },
+	unshadowed: { Light },
 	lampGlow: BasePart,
 	lampLight: PointLight,
 	faceLight: SpotLight,
@@ -472,6 +516,7 @@ local function destroyDescentFx()
 			inst.Enabled = was
 		end
 	end
+	for _, l in ipairs(fx.unshadowed) do l.Shadows = true end
 	fx.folder:Destroy()
 end
 
@@ -504,11 +549,13 @@ local function hideLocally(fx: DescentFx, inst: Instance)
 	end
 end
 
--- Cracks from the points that take the blow. Glass breaks in straight runs that fork and thin out, so there are no
--- rings: closed rings are what made an earlier version read as a spider web.
--- Nothing is drawn inside the first point's `hollow`, so the face pressed there can be read.
+-- One fracture, grown from the single point that takes the blow. Long runs leave it in every direction except across
+-- the face, bend a little and fork; short chords tie neighbouring runs together near the middle, and that is what
+-- makes them read as pieces of one sheet. A few of those pieces are gone. No closed rings: those read as a web.
 local CRACK_RES = 3 -- laid out at 60 px per stud, drawn at three times that for true hairlines
-local function drawCracks(glass: BasePart, points: { { at: Vector2, hollow: number, rays: number, reach: number } }): { Crack }
+local FRACTURE_RUNS = 9
+local FRACTURE_GAPS = { [2] = true, [4] = true, [7] = true } -- the pieces between run i and run i + 1 that fall out
+local function drawFracture(glass: BasePart, hit: Vector2, face: Vector2, hollow: number): ({ Crack }, { { Vector2 } }, { { Vector2 } })
 	local sg = Instance.new("SurfaceGui")
 	sg.Name = "Cracks"
 	sg.Face = Enum.NormalId.Front
@@ -520,10 +567,18 @@ local function drawCracks(glass: BasePart, points: { { at: Vector2, hollow: numb
 	local rng = Random.new(11)
 	local cracks: { Crack } = {}
 	local w, h = PANE_W * 60, PANE_H * 60
-	local face = points[1]
-	local function line(a: Vector2, b: Vector2, thick: number, clear: number, at: number): boolean
-		if math.min(a.X, b.X) < 1 or math.max(a.X, b.X) > w - 1 or math.min(a.Y, b.Y) < 1 or math.max(a.Y, b.Y) > h - 1 then return false end
-		if ((a + b) / 2 - face.at).Magnitude < face.hollow - 1 then return false end
+	local function inside(p: Vector2): boolean
+		return p.X > 1 and p.X < w - 1 and p.Y > 1 and p.Y < h - 1
+	end
+	-- Where a run leaves the pane it ends on the frame
+	local function clip(a: Vector2, b: Vector2): Vector2
+		local k, d = 1, b - a
+		if b.X < 1 then k = math.min(k, (1 - a.X) / d.X) elseif b.X > w - 1 then k = math.min(k, (w - 1 - a.X) / d.X) end
+		if b.Y < 1 then k = math.min(k, (1 - a.Y) / d.Y) elseif b.Y > h - 1 then k = math.min(k, (h - 1 - a.Y) / d.Y) end
+		return a + d * math.clamp(k, 0, 1)
+	end
+	local function line(a: Vector2, b: Vector2, thick: number, clear: number, at: number)
+		if ((a + b) / 2 - face).Magnitude < hollow - 1 or (b - a).Magnitude < 1 then return end
 		local turn = math.deg(math.atan2(b.Y - a.Y, b.X - a.X))
 		local mid = (a + b) / 2 * CRACK_RES
 		local len = (b - a).Magnitude * CRACK_RES + 1
@@ -531,7 +586,7 @@ local function drawCracks(glass: BasePart, points: { { at: Vector2, hollow: numb
 		for k = 1, 2 do
 			local f = Instance.new("Frame")
 			f.AnchorPoint = Vector2.new(0.5, 0.5)
-			f.Position = UDim2.fromOffset(mid.X + (if k == 1 then 2 else 0), mid.Y + (if k == 1 then 2 else 0))
+			f.Position = UDim2.fromOffset(mid.X + (if k == 1 then thick else 0), mid.Y + (if k == 1 then thick else 0))
 			f.Size = UDim2.fromOffset(len, if k == 1 then thick + 1 else thick)
 			f.Rotation = turn
 			f.BackgroundColor3 = if k == 1 then Color3.fromRGB(8, 9, 10) else Color3.fromRGB(196, 206, 206)
@@ -541,69 +596,127 @@ local function drawCracks(glass: BasePart, points: { { at: Vector2, hollow: numb
 			f.Parent = sg
 			table.insert(cracks, { frame = f, at = at })
 		end
-		return true
 	end
-	for _, point in ipairs(points) do
-		for i = 1, point.rays do
-			local ang = (i + rng:NextNumber(-0.38, 0.38)) / point.rays * math.pi * 2
-			local from = point.at + Vector2.new(math.cos(ang), math.sin(ang)) * (point.hollow + rng:NextNumber(0, 6))
-			local far = point.reach * rng:NextNumber(0.45, 1)
-			local clear = rng:NextNumber(0.3, 0.66) -- each run keeps its own strength from end to end
-			local dist = 0
-			while dist < far do
-				local len = rng:NextNumber(14, 34)
-				local to = from + Vector2.new(math.cos(ang), math.sin(ang)) * len
-				local k = dist / far
-				if not line(from, to, if k < 0.25 then 2 else 1, math.min(0.88, clear + k * 0.35), dist) then break end
-				if rng:NextNumber() < 0.42 then
-					local fork = ang + (if rng:NextNumber() < 0.5 then 1 else -1) * rng:NextNumber(0.35, 0.8)
-					line(to, to + Vector2.new(math.cos(fork), math.sin(fork)) * len * rng:NextNumber(0.5, 1.2), 1, math.min(0.9, clear + 0.25 + k * 0.2), dist + len)
-				end
-				ang += rng:NextNumber(-0.13, 0.13)
-				dist += len
-				from = to
+
+	local toFace = face - hit
+	local toward = math.atan2(toFace.Y, toFace.X)
+	local half = math.asin(math.clamp(hollow / math.max(toFace.Magnitude, 1), 0, 0.95)) + 0.08
+	local near: { Vector2 }, mid: { Vector2 } = {}, {}
+	for i = 1, FRACTURE_RUNS do
+		local side = if i == 1 then 1 elseif i == FRACTURE_RUNS then -1 else 0 -- the two runs that pass the face
+		local ang = toward + half + (i - 1) / (FRACTURE_RUNS - 1) * (math.pi * 2 - half * 2) + (if side == 0 then rng:NextNumber(-0.13, 0.13) else 0)
+		local function step(from: Vector2, len: number): Vector2
+			return from + Vector2.new(math.cos(ang), math.sin(ang)) * len
+		end
+		near[i] = clip(hit, step(hit, rng:NextNumber(12, 20)))
+		ang += if side == 0 then rng:NextNumber(-0.1, 0.1) else side * 0.05
+		mid[i] = clip(near[i], step(near[i], rng:NextNumber(40, 70)))
+		local clear = rng:NextNumber(0.12, 0.4) -- each run keeps its own strength from end to end
+		line(near[i], mid[i], 2, clear, 20)
+		local from, dist = mid[i], 70
+		local far = rng:NextNumber(190, 340)
+		while dist < far and inside(from) do
+			ang += if side == 0 then rng:NextNumber(-0.17, 0.17) else side * rng:NextNumber(0, 0.1)
+			local len = rng:NextNumber(24, 50)
+			local to = clip(from, step(from, len))
+			local k = dist / far
+			line(from, to, if k < 0.55 then 2 else 1, math.min(0.85, clear + k * 0.4), dist)
+			if inside(to) and rng:NextNumber() < 0.45 then
+				local fork = ang + (if rng:NextNumber() < 0.5 then 1 else -1) * rng:NextNumber(0.4, 0.85)
+				local tip = clip(to, to + Vector2.new(math.cos(fork), math.sin(fork)) * len * rng:NextNumber(0.6, 1.3))
+				line(to, tip, 1, math.min(0.88, clear + 0.2 + k * 0.3), dist + len)
+			end
+			dist += len
+			from = to
+		end
+	end
+	local gaps: { { Vector2 } }, plates: { { Vector2 } } = {}, {}
+	for i = 1, FRACTURE_RUNS do
+		local j = i % FRACTURE_RUNS + 1
+		line(near[i], near[j], 3, 0.15, 0)
+		if i < FRACTURE_RUNS then
+			local cell = { near[i], mid[i], mid[j], near[j] }
+			if FRACTURE_GAPS[i] then
+				table.insert(gaps, cell)
+				line(mid[i], mid[j], 3, 0.15, 30)
+			else
+				table.insert(plates, cell)
+				line(mid[i], mid[j], 1, 0.4, 60)
 			end
 		end
 	end
-	return cracks
+	return cracks, gaps, plates
 end
 
--- Loose glass: splinters that stay tilted in the pane and bend what is behind them, and a few that fall into the cab.
-local function breakGlass(fx: DescentFx, pane: Pane, face: Vector3, hand: Vector3, reduced: boolean)
+-- Any triangle is two right-angled wedges back to back.
+local function triangle(a: Vector3, b: Vector3, c: Vector3, thick: number): { { size: Vector3, cf: CFrame } }
+	local ab, ac, bc = b - a, c - a, c - b
+	local abd, acd, bcd = ab:Dot(ab), ac:Dot(ac), bc:Dot(bc)
+	if abd > acd and abd > bcd then
+		a, c = c, a
+	elseif acd > bcd and acd > abd then
+		a, b = b, a
+	end
+	ab, ac, bc = b - a, c - a, c - b
+	local normal = ac:Cross(ab)
+	if normal.Magnitude < 1e-3 then return {} end
+	local right, back = normal.Unit, bc.Unit
+	local up = bc:Cross(right).Unit
+	local height = math.abs(ab:Dot(up))
+	return {
+		{ size = Vector3.new(thick, height, math.abs(ab:Dot(back))), cf = CFrame.fromMatrix((a + b) / 2, right, up, back) },
+		{ size = Vector3.new(thick, height, math.abs(ac:Dot(back))), cf = CFrame.fromMatrix((a + c) / 2, -right, up, -back) },
+	}
+end
+
+-- The pieces themselves: those still in the pane sit a little out of true and catch the light, the missing ones drop
+-- into the cab with a handful of splinters.
+local function breakGlass(fx: DescentFx, pane: Pane, gaps: { { Vector2 } }, plates: { { Vector2 } }, hit: Vector2, reduced: boolean)
 	local rng = Random.new(5)
-	local function splinter(size: number, clear: number): BasePart
+	local function wedge(size: Vector3, clear: number): BasePart
 		local p = Instance.new("WedgePart")
 		p.Name = "Splinter"
-		p.Size = Vector3.new(0.03, size * rng:NextNumber(0.5, 1), size)
+		p.Size = size
 		p.Color = Color3.fromRGB(150, 164, 164)
-		p.Material = Enum.Material.Glass
+		p.Material = Enum.Material.SmoothPlastic
 		p.Transparency = clear
-		p.Reflectance = 0.12
+		p.Reflectance = 0.06
 		p.Anchored = true
 		p.CanCollide = false
 		p.CanQuery = false
 		p.CanTouch = false
 		p.CastShadow = false
+		p.CFrame = CFrame.new(0, -500, 0)
 		p.Parent = fx.folder
 		return p
 	end
-	local flat = CFrame.Angles(0, math.rad(90), 0) -- the wedge's triangle turned into the plane of the pane
-	for i = 1, 13 do
-		local around = if i <= 8 then face else hand
-		local ang = i * 2.4
-		local ring = if i <= 8 then rng:NextNumber(0.85, 1.35) else rng:NextNumber(0.2, 0.6)
-		local x, y = around.X + math.cos(ang) * ring, around.Y + math.sin(ang) * ring
-		if math.abs(x) < PANE_W / 2 - 0.2 and math.abs(y) < PANE_H / 2 - 0.2 then
-			table.insert(pane.shards, {
-				part = splinter(rng:NextNumber(0.3, 0.62), 0.62), at = ring * 0.12, vel = nil, spin = Vector3.zero,
-				rel = CFrame.new(x, y, -0.05) * CFrame.Angles(rng:NextNumber(-0.2, 0.2), rng:NextNumber(-0.2, 0.2), rng:NextNumber(0, 6.2)) * flat,
-			})
+	-- GUI x runs against the part's X on the cab side of the glass
+	local function onPane(p: Vector2): Vector3
+		return Vector3.new(PANE_W / 2 - p.X / 60, PANE_H / 2 - p.Y / 60, 0)
+	end
+	local function piece(cell: { Vector2 }, falls: boolean)
+		local a, b, c, d = onPane(cell[1]), onPane(cell[2]), onPane(cell[3]), onPane(cell[4])
+		local pivot = CFrame.new((a + b + c + d) / 4)
+		local tilt = CFrame.Angles(rng:NextNumber(-0.09, 0.09), rng:NextNumber(-0.09, 0.09), 0)
+		local vel = if falls then Vector3.new(-rng:NextNumber(1.2, 2.6), rng:NextNumber(0, 0.6), -rng:NextNumber(1, 2.2)) else nil -- to the claw side, clear of the face
+		local spin = Vector3.new(rng:NextNumber(-3.5, -1.5), rng:NextNumber(-2, 2), rng:NextNumber(-1.5, 1.5))
+		for _, tri in ipairs({ { a, b, c }, { a, c, d } }) do
+			for _, t in ipairs(triangle(tri[1], tri[2], tri[3], 0.025)) do
+				table.insert(pane.shards, {
+					part = wedge(t.size, if falls then 0.45 else 0.68), at = 0.02, vel = vel, spin = spin, pivot = pivot,
+					rel = if falls then t.cf else pivot * tilt * pivot:Inverse() * t.cf,
+				})
+			end
 		end
 	end
+	for _, cell in ipairs(plates) do piece(cell, false) end
+	for _, cell in ipairs(gaps) do piece(cell, true) end
+	local at = onPane(hit)
 	for _ = 1, if reduced then 4 else 12 do
+		local size = rng:NextNumber(0.08, 0.24)
+		local rel = CFrame.new(at.X + rng:NextNumber(-0.4, 0.4), at.Y + rng:NextNumber(-0.5, 0.5), -0.15) * CFrame.Angles(0, 0, rng:NextNumber(0, 6.2)) * CFrame.Angles(0, math.rad(90), 0)
 		table.insert(pane.shards, {
-			part = splinter(rng:NextNumber(0.08, 0.24), 0.35), at = 0.02,
-			rel = CFrame.new(hand.X + rng:NextNumber(-0.4, 0.4), hand.Y + rng:NextNumber(-0.5, 0.5), -0.15) * CFrame.Angles(0, 0, rng:NextNumber(0, 6.2)) * flat,
+			part = wedge(Vector3.new(0.03, size * rng:NextNumber(0.5, 1), size), 0.35), at = 0.02, rel = rel, pivot = CFrame.new(rel.Position),
 			vel = Vector3.new(rng:NextNumber(-1.6, 1.6), rng:NextNumber(0.4, 2.6), -rng:NextNumber(1.2, 3.4)),
 			spin = Vector3.new(rng:NextNumber(-7, 7), rng:NextNumber(-7, 7), rng:NextNumber(-7, 7)),
 		})
@@ -696,7 +809,11 @@ local function buildPane(fx: DescentFx, door: BasePart, side: number)
 		add(fxPart(folder, "RailMount", Vector3.new(0.26, 0.42, 0.34), steel, Enum.Material.CorrodedMetal), side + half * (PANE_W / 2 + 0.06), b + 0.62, zFace - 0.2)
 	end
 	-- Outside, the car's own apron closes off everything below the chest of whatever climbs up to the glass
-	add(fxPart(folder, "Apron", Vector3.new(PANE_W + 0.6, 1.1, 0.3), Color3.fromRGB(58, 48, 42), Enum.Material.CorrodedMetal), side, b + 0.3, D / 2 + 0.45)
+	-- (in two plates, so the blow can fold them apart instead of leaving one level edge under the body)
+	for _, half in ipairs({ -1, 1 }) do
+		add(fxPart(folder, "Apron", Vector3.new(PANE_W / 2 + 0.34, 1.1, 0.3), Color3.fromRGB(58, 48, 42), Enum.Material.CorrodedMetal), side + half * (PANE_W / 4 + 0.14), b + 0.3, D / 2 + 0.45,
+			CFrame.new(0, -0.16, 0.14) * CFrame.Angles(0.3, half * 0.12, half * (if half < 0 then 0.24 else 0.15)))
+	end
 	local glass = fxPart(folder, "Glass", Vector3.new(PANE_W, PANE_H, 0.06), Color3.fromRGB(120, 128, 126), Enum.Material.SmoothPlastic)
 	glass.Transparency = 0.9
 	glass.CastShadow = false
@@ -740,7 +857,7 @@ local function buildDescentFx(cab: Model?)
 	faceHost.Transparency = 1
 	local face = Instance.new("SpotLight")
 	face.Face = Enum.NormalId.Front
-	face.Angle = 46
+	face.Angle = 34 -- head and claws only: the light runs out before the body does
 	face.Range = 14
 	face.Color = Color3.fromRGB(255, 214, 184)
 	face.Brightness = 0
@@ -760,7 +877,7 @@ local function buildDescentFx(cab: Model?)
 	rim.Parent = rimHost
 
 	local fx: DescentFx = {
-		folder = folder, panes = {}, climbers = {}, marks = {}, hidden = {},
+		folder = folder, panes = {}, climbers = {}, marks = {}, hidden = {}, unshadowed = {},
 		lampGlow = lampGlow, lampLight = light, faceLight = face, rimLight = rim, fill = fill, origin = origin, conn = nil,
 		streaks = {}, cabLights = {}, briefings = 0, hintAt = nil, hintX = 2.7,
 		travel = 0, speed = 0, targetSpeed = 0.5, stopped = false,
@@ -779,8 +896,28 @@ local function buildDescentFx(cab: Model?)
 		end
 	end
 
+	-- Behind closed doors the lobby and the map still cost their shadow maps: 38 ms a frame with them, 24 without.
+	-- Their lamps go out for this client until the ride ends, and the four cab lamps light it without shadows.
+	for _, l in ipairs(workspace:GetDescendants()) do
+		if not l:IsA("Light") then continue end
+		if l:IsDescendantOf(cab) then
+			if l.Shadows then
+				l.Shadows = false
+				table.insert(fx.unshadowed, l)
+			end
+		elseif l.Enabled and fx.hidden[l] == nil then
+			local m = l:FindFirstAncestorOfClass("Model")
+			while m and not m:FindFirstChildOfClass("Humanoid") do m = m:FindFirstAncestorOfClass("Model") end
+			if not m then -- a player's torch stays on
+				fx.hidden[l] = true
+				l.Enabled = false
+			end
+		end
+	end
+
 	buildPane(fx, doorL, 2.7)
 	buildPane(fx, doorR, -2.7)
+	task.spawn(preloadSkin)
 
 	local concrete = Color3.fromRGB(70, 66, 60)
 	local dark = Color3.fromRGB(26, 24, 23)
@@ -877,7 +1014,11 @@ local function buildDescentFx(cab: Model?)
 		if rig and fx.hintAt and not fx.arrivedAt then
 			-- The hint: it hangs on the far wall and slides past the opening with the brackets, turning its head to look in
 			local t = os.clock() - fx.hintAt
-			LiftSceneController.PoseEcho(rig, shaft * CFrame.new(fx.hintX, -9 + t * 3.6, SHAFT_DEPTH - 1.5) * CFrame.Angles(0, math.pi, 0), {
+			local y = -7.4 + t * 3.6
+			-- One lamp on the wall behind it, only while it crosses: arm and fingers go by as an outline
+			rimHost.CFrame = shaft * CFrame.lookAt(Vector3.new(fx.hintX + 0.5, y + 4.6, SHAFT_DEPTH - 0.25), Vector3.new(fx.hintX - 0.2, y + 2.4, 0))
+			fx.rimLight.Brightness = 14 * math.clamp((t - 0.35) / 0.4, 0, 1) * math.clamp((2.4 - t) / 0.7, 0, 1)
+			LiftSceneController.PoseEcho(rig, shaft * CFrame.new(fx.hintX, y, SHAFT_DEPTH - 1.5) * CFrame.Angles(0, math.pi, 0), {
 				lean = 0.12, headPitch = 0.1, headYaw = math.clamp((t - 1.2) * 0.9, 0, 1.25), headRoll = 0.2,
 				handL = Vector3.new(1.5, 4.4, -0.9), handR = Vector3.new(-1.35, 2.9, -0.9), stanceL = 0.5, stanceR = -0.15,
 			})
@@ -896,6 +1037,9 @@ local function buildDescentFx(cab: Model?)
 			local headFar = Vector3.new(0.25, 0.75 - rise * 3.4, 2.0)
 			local headNear = Vector3.new(0.08, 0.5, 0.66)
 			local handLFar, handLNear = Vector3.new(1.35, -1.6 - rise * 2, 1.5), Vector3.new(1.12, 0.1, 0.2)
+			-- After the blow that hand drops and hooks over the torn sill: it is hauling itself in
+			local grip = if hit < 0 then 0 else math.clamp((hit - 0.12) / 0.22, 0, 1)
+			local handLGrip = Vector3.new(0.72, -1.02, 0.14)
 			local handRFar, handRNear = Vector3.new(-1.0, -2.6, 1.7), Vector3.new(-1.18, -0.75, 0.2)
 			local paneCf = pane.glass.CFrame * CFrame.new(0, 0, 0.05)
 			-- On impact the face turns to whoever is watching on this client
@@ -911,9 +1055,9 @@ local function buildDescentFx(cab: Model?)
 				headYaw = 0.16 * (1 - slam) + look * slam,
 				headRoll = 0.34 - 0.12 * slam + tremble,
 				jaw = 0.12 + 0.68 * slam + tremble * 2,
-				handL = handLFar:Lerp(handLNear, press),
+				handL = handLFar:Lerp(handLNear, press):Lerp(handLGrip, grip),
 				handR = handRFar:Lerp(handRNear, slam),
-				handRollL = -0.22,
+				handRollL = -0.22 + grip * 2.9,
 				handRollR = 0.35,
 			})
 			-- Key from the viewer's side and above, so brow and jaw both catch it; the rim comes from the shaft
@@ -926,20 +1070,23 @@ local function buildDescentFx(cab: Model?)
 			fx.faceLight.Brightness = 8 * beat
 			fx.rimLight.Brightness = if hit < 0 then 2 * press else 20 - 8 * math.clamp((hit - 0.75) / 0.25, 0, 1)
 			if hit >= 0 then
-				local reach = if reduced then 400 * math.clamp(hit / 0.7, 0, 1) else 46 + (if hit > 0.16 then 60 else 0) + 190 * math.clamp((hit - 0.3) / 0.5, 0, 1)
+				local reach = if reduced then 400 * math.clamp(hit / 0.7, 0, 1) else 90 + (if hit > 0.16 then 70 else 0) + 260 * math.clamp((hit - 0.3) / 0.4, 0, 1)
 				for _, c in ipairs(pane.cracks) do
 					if c.at < reach then c.frame.Visible = true end
 				end
 				for _, sh in ipairs(pane.shards) do
 					local t = hit - sh.at
 					local v = sh.vel
-					if t < 0 then
-						sh.part.CFrame = CFrame.new(0, -500, 0)
-					elseif v then
-						local turn = sh.spin * t
-						sh.part.CFrame = paneCf * (CFrame.new(v * t + Vector3.new(0, -9 * t * t, 0)) * sh.rel * CFrame.Angles(turn.X, turn.Y, turn.Z))
-					else
+					if sh.still or t < 0 then continue end
+					if not v then
 						sh.part.CFrame = paneCf * sh.rel
+						sh.still = true
+					elseif t > 1.1 then
+						sh.part.CFrame = CFrame.new(0, -500, 0) -- through the cab floor by now
+						sh.still = true
+					else
+						local turn = sh.spin * t
+						sh.part.CFrame = paneCf * CFrame.new(v * t + Vector3.new(0, -9 * t * t, 0)) * sh.pivot * CFrame.Angles(turn.X, turn.Y, turn.Z) * sh.pivot:Inverse() * sh.rel
 					end
 				end
 				-- The cab lamps drop out twice, well under three flashes a second; with Reduce Flashing they only sag
@@ -991,14 +1138,14 @@ local function stopDescentAtGlass(cab: Model?)
 	local eye = if cam then pane.glass.CFrame:PointToObjectSpace(cam.CFrame.Position) else Vector3.new(0, 0, -4)
 	local at = if eye.Z < -0.2 then face:Lerp(eye, face.Z / (face.Z - eye.Z)) else face
 	local x, y = math.clamp(at.X, -1, 1), math.clamp(at.Y, -1.4, 1.4)
-	-- GUI x runs against the part's X on the cab side of the glass
-	local hand = Vector3.new(-1.1, -0.2, 0)
-	pane.cracks = drawCracks(pane.glass, {
-		{ at = Vector2.new((PANE_W / 2 - x) * 60, (PANE_H / 2 - y) * 60), hollow = 46, rays = 9, reach = 130 },
-		{ at = Vector2.new((PANE_W / 2 - hand.X) * 60, (PANE_H / 2 - hand.Y) * 60), hollow = 3, rays = 8, reach = 90 },
-	})
+	-- GUI x runs against the part's X on the cab side of the glass. The blow lands beside the face, toward the claws.
+	local faceAt = Vector2.new((PANE_W / 2 - x) * 60, (PANE_H / 2 - y) * 60)
+	local hit = faceAt + Vector2.new(62, -34)
+	hit = Vector2.new(math.clamp(hit.X, 40, PANE_W * 60 - 34), math.clamp(hit.Y, 40, PANE_H * 60 - 40))
 	local reduced = isReduced()
-	breakGlass(fx, pane, Vector3.new(x, y, 0), hand, reduced)
+	local cracks, gaps, plates = drawFracture(pane.glass, hit, faceAt, 48)
+	pane.cracks = cracks
+	breakGlass(fx, pane, gaps, plates, hit, reduced)
 	burst(pane.glass, reduced)
 end
 
@@ -1027,7 +1174,16 @@ local function countBriefing()
 		local best = watchedPane(fx)
 		local rig = if best then LiftSceneController.BuildEcho(fx.folder) else nil
 		if not (best and rig) then return end
-		fx.echo, fx.hintX, fx.hintAt = rig, best.side, os.clock()
+		drySkin(rig)
+		-- On the far wall, straight behind the middle of the opening as this player sees it
+		local x = fx.origin:PointToObjectSpace(best.glass.Position).X
+		local cam = workspace.CurrentCamera
+		if cam then
+			local shaft = best.glass.CFrame
+			local eye = shaft:PointToObjectSpace(cam.CFrame.Position)
+			if eye.Z < -0.5 then x += math.clamp(-eye.X * (SHAFT_DEPTH - 1.5) / -eye.Z, -2.4, 2.4) end
+		end
+		fx.echo, fx.hintX, fx.hintAt = rig, x, os.clock()
 	end)
 end
 
@@ -1039,7 +1195,52 @@ local function showOutside()
 	if not best then return end
 	local rig = fx.echo or LiftSceneController.BuildEcho(fx.folder)
 	if not rig then return end
+	if rig ~= fx.echo then drySkin(rig) end
 	fx.echo, fx.echoPane, fx.arrivedAt = rig, best, os.clock()
+end
+
+-- The caption card sits at bottom centre, over the sill of the opening. During the ride it moves to the side the
+-- player is not looking at, above the noise meter, and its small speaker line grows. HudController puts the place
+-- back on the next caption it shows; the size is put back when the ride ends.
+local captionSpeakerSize: number? = nil
+local captionHold: RBXScriptConnection? = nil
+local function rideCaption(on: boolean)
+	local pg = localPlayer:FindFirstChild("PlayerGui")
+	local gui = if pg then pg:FindFirstChild("RZ_SubtitleGui") else nil
+	local card = if gui then gui:FindFirstChild("SubtitleCard") else nil
+	local speaker = if card then card:FindFirstChild("SpeakerTag", true) else nil
+	if not (card and card:IsA("Frame") and speaker and speaker:IsA("TextLabel")) then return end
+	if not on then
+		if captionHold then captionHold:Disconnect() end
+		captionHold = nil
+		if captionSpeakerSize then speaker.TextSize = captionSpeakerSize end
+		captionSpeakerSize = nil
+		return
+	end
+	if not captionSpeakerSize then captionSpeakerSize = speaker.TextSize end
+	speaker.TextSize = 16
+	local fx = descentFx
+	if not fx or UiTheme.GetPreferredInput() == "Touch" then return end
+	local pane = watchedPane(fx)
+	-- Seen from inside, the car's +X side is on the left
+	local paneOnLeft = pane ~= nil and fx.origin:PointToObjectSpace(pane.glass.Position).X > 0
+	local size = UDim2.new(0.27, 0, 0, 0)
+	local at = if paneOnLeft then UDim2.new(0.8, 0, 1, -96) else UDim2.new(0.28, 0, 1, -72)
+	local function hold()
+		if card.Position ~= at then
+			card.Size = size
+			card.Position = at
+		end
+	end
+	if captionHold then captionHold:Disconnect() end
+	captionHold = card:GetPropertyChangedSignal("Position"):Connect(hold) -- captions wait in a queue and place the card when shown
+	hold()
+end
+
+local function showCaption(text: string, sec: number)
+	if not onSubtitleCb then return end
+	onSubtitleCb(text, sec)
+	rideCaption(true)
 end
 
 -- Moving players into the cab drops their camera inside their own avatar for a moment. Black covers it from the
@@ -1714,6 +1915,7 @@ function LiftSceneController.Reset()
 		joltShakeConn = nil
 	end
 	stopMonitorWaveform()
+	rideCaption(false)
 	if flickerConn then
 		flickerConn:Disconnect()
 		flickerConn = nil
@@ -1769,9 +1971,7 @@ local function handleLiftPayload(payload: any)
 				activeRadioSound = AudioController.PlayKey("RadioBriefing", 1.0, 1.0)
 			end
 		end
-		if sub ~= "" and onSubtitleCb then
-			onSubtitleCb(sub, dur)
-		end
+		if sub ~= "" then showCaption(sub, dur) end
 	elseif phase == "RadioCut" then
 		stopActiveRadio()
 		setLiftOverlayAccent(true)
@@ -1785,8 +1985,8 @@ local function handleLiftPayload(payload: any)
 			AudioController.PlayKey("RadioStaticCut", 1.0, 0.95)
 		end
 		setMonitorFlatlineAllCabs(true)
-		if typeof(payload.subtitle) == "string" and onSubtitleCb then
-			onSubtitleCb(payload.subtitle, tonumber(payload.duration) or 2.8)
+		if typeof(payload.subtitle) == "string" then
+			showCaption(payload.subtitle, tonumber(payload.duration) or 2.8)
 		end
 	elseif phase == "Jolt" then
 		showImpactBanner()
@@ -1848,6 +2048,7 @@ local function handleLiftPayload(payload: any)
 		end
 	elseif phase == "Complete" then
 		destroyDescentFx()
+		rideCaption(false)
 		stopMonitorWaveform()
 		setLiftOverlayVisible(false)
 		setBlackoutVeil(false, 0.25)

@@ -579,6 +579,7 @@ local doorLights: { [Light]: number } = {}
 local figure: Model? = nil
 local figureRest: CFrame? = nil
 local echoRig: LiftSceneController.EchoRig? = nil
+local shadowRig: LiftSceneController.EchoRig? = nil
 local showBeat: (number) -> ()
 local figureBeat = 1
 
@@ -690,6 +691,11 @@ local function dressMenuSet(root: Folder, token: number)
 				d.Color = if d.Name == "tx_vu" then Color3.fromRGB(120, 92, 52) else Color3.fromRGB(120, 30, 24)
 			end
 		end
+		-- The desk is open at the camera end and one loose triangle of its top showed there: a cabinet end closes it
+		local paint = Color3.fromRGB(46, 50, 48)
+		setPart(root, "DeskEnd", Vector3.new(4.3, 4.3, 0.6), Vector3.new(6.7, 2.15, -13.1), paint, Enum.Material.SmoothPlastic)
+		setPart(root, "DeskEndEdge", Vector3.new(4.4, 0.14, 0.7), Vector3.new(6.7, 4.32, -13.1), Color3.fromRGB(82, 58, 42), Enum.Material.CorrodedMetal)
+		setPart(root, "DeskKick", Vector3.new(0.14, 0.5, 13), Vector3.new(4.55, 0.3, -20), Color3.fromRGB(82, 58, 42), Enum.Material.CorrodedMetal)
 		local wave = c:FindFirstChild("tx_wave", true)
 		if wave and wave:IsA("BasePart") then
 			hallLights[addPoint(wave, UiTheme.Palette.Signal, 0.8, 12)] = 0.8
@@ -716,6 +722,7 @@ local function dressMenuSet(root: Folder, token: number)
 	local grimeDecal = if grime then grime:FindFirstChildOfClass("Decal") else nil
 	if grimeDecal then
 		for _, spec in ipairs({
+			{ pos = Vector3.new(4.5, 1.7, -17), size = Vector3.new(0.1, 3, 6) }, -- years of boots and spilled coffee on the desk front
 			{ pos = Vector3.new(8.35, 7, -11), size = Vector3.new(0.1, 8, 7) },
 			{ pos = Vector3.new(8.35, 7, -40), size = Vector3.new(0.1, 8, 7) },
 			{ pos = Vector3.new(-8.35, 7, -26), size = Vector3.new(0.1, 8, 7) },
@@ -734,6 +741,22 @@ local function dressMenuSet(root: Folder, token: number)
 	local rig = LiftSceneController.BuildEcho(root)
 	if rig then
 		echoRig = rig
+		-- The lamp's own shadow blurs thin arms and legs away and starts well past the feet, so the figure casts none:
+		-- a flat black copy lies on the floor in its place
+		for _, it in ipairs(rig.parts) do it.part.CastShadow = false end
+		local flat = LiftSceneController.BuildEcho(root)
+		if flat then
+			for _, it in ipairs(flat.parts) do
+				local look = it.part:FindFirstChildOfClass("SurfaceAppearance")
+				if look then look:Destroy() end
+				it.part.CastShadow = false
+				it.part.MaterialVariant = ""
+				it.part.Material = Enum.Material.Neon -- unlit: any other material mirrors the lamp at this angle
+				it.part.Color = Color3.fromRGB(4, 2, 1)
+				it.part.Reflectance = 0
+			end
+			shadowRig = flat
+		end
 		showBeat(figureBeat)
 		return
 	end
@@ -818,6 +841,12 @@ local function buildMenuSet(): Folder
 	fill.Transparency = 1
 	hallLights[addPoint(fill, Color3.fromRGB(150, 168, 172), 0.7, 11)] = 0.7
 
+	-- Light 3: grazes the pipes, the beams and the left wall from beside the doorway, so the hall keeps its edges
+	local graze = setPart(root, "GrazeLamp", Vector3.new(0.2, 0.2, 0.2), Vector3.new(-5.4, 7.4, -42.6), dark, Enum.Material.SmoothPlastic)
+	graze.Transparency = 1
+	graze.CFrame = CFrame.lookAt(graze.Position, (SET_ORIGIN * CFrame.new(-8.2, 9.2, -14)).Position)
+	doorLights[addSpot(graze, Enum.NormalId.Front, Color3.fromRGB(255, 126, 70), 2.4, 44, 62, false)] = 2.4
+
 	local air = setPart(root, "Air", Vector3.new(12, 8, 34), Vector3.new(1, 5, -20), dark, Enum.Material.SmoothPlastic)
 	air.Transparency = 1
 	local dust = Instance.new("ParticleEmitter")
@@ -875,27 +904,60 @@ local function fadeLights(set: { [Light]: number }, k: number, sec: number)
 end
 
 -- What the doorway shows after each time the light drops. false means it is empty.
-type FigureBeat = { at: Vector3, turn: number, pose: LiftSceneController.EchoPose }
+type FigureBeat = { at: Vector3, turn: number, shadow: number, pose: LiftSceneController.EchoPose } -- shadow: its length against the body's height
 local FIGURE_BEATS: { FigureBeat | false } = {
 	-- In front of the doorway, head on one side, listening. Back straight, so the head stands clear of the shoulders;
 	-- arms off the body, so the shadow on the floor shows the claws
-	{ at = Vector3.new(0.45, 0, -38), turn = 172, pose = {
+	{ at = Vector3.new(0.45, 0, -38), turn = 172, shadow = 3, pose = {
 		crouch = 0.3, lean = 0.2, twist = -0.2, headPitch = -0.12, headYaw = 0.25, headRoll = 0.4, jaw = 0.1,
 		armFwdL = 0.12, armFwdR = 0.2, armOutL = 0.24, armOutR = 0.3, elbowL = 0.35, elbowR = 0.55, stanceL = -0.2, stanceR = 0.2,
 	} },
 	false,
 	-- Closer: bent low with both arms hanging to the floor, facing the camera
-	{ at = Vector3.new(0.9, 0, -33), turn = 186, pose = {
+	{ at = Vector3.new(0.9, 0, -33), turn = 186, shadow = 1.7, pose = {
 		crouch = 0.9, lean = 0.6, twist = 0.1, headPitch = -0.2, headYaw = -0.08, headRoll = -0.3, jaw = 0.45,
 		armFwdL = 0.4, armFwdR = 0.15, armOutL = 0.32, armOutR = 0.24, elbowL = 0.25, elbowR = 0.4, stanceL = 0.22, stanceR = -0.22,
 	} },
 	false,
 }
 
+-- Lays the black copy down from the feet toward the camera, away from the lamp. The pose has no depth to it (arms
+-- out to the sides, nothing bent forward), so squashing every part on one axis leaves a clean outline.
+-- The lamp hangs barely above the head, so the shadow runs most of the hall and widens as it goes.
+local SHADOW_WIDEN = 0.06
+local function layShadow(rig: LiftSceneController.EchoRig, beat: FigureBeat?)
+	if not beat then
+		for _, it in ipairs(rig.parts) do it.part.CFrame = SET_ORIGIN * CFrame.new(0, -60, 0) end
+		return
+	end
+	local p, long = beat.pose, beat.shadow
+	LiftSceneController.PoseEcho(rig, CFrame.identity, {
+		headRoll = p.headRoll, armOutL = (p.armOutL or 0) + 0.3, armOutR = (p.armOutR or 0) + 0.3,
+	})
+	local floor = SET_ORIGIN * CFrame.new(beat.at.X, 0.1, beat.at.Z) * CFrame.Angles(math.rad(90), 0, 0)
+	for _, it in ipairs(rig.parts) do
+		local c = it.part.CFrame
+		local base = it.part:GetAttribute("RZ_Size")
+		if typeof(base) ~= "Vector3" then
+			base = it.part.Size
+			it.part:SetAttribute("RZ_Size", base)
+		end
+		local size = base :: Vector3
+		local up = c.Y - rig.soleY
+		local wide = 1 + SHADOW_WIDEN * up
+		-- Every bone runs along its part's Y: stretch that line, then turn the part to follow it
+		-- (the second term is the widening along the bone itself, without it elbows and wrists come apart)
+		local dir = Vector3.new(c.UpVector.X * wide + c.X * SHADOW_WIDEN * c.UpVector.Y, c.UpVector.Y * long, 0)
+		it.part.Size = Vector3.new(size.X * wide, size.Y * dir.Magnitude * 1.12, 0.03)
+		it.part.CFrame = floor * CFrame.new(c.X * wide, up * long, 0) * CFrame.Angles(0, 0, math.atan2(-dir.X, dir.Y)) * CFrame.Angles(0, math.pi, 0)
+	end
+end
+
 showBeat = function(i: number)
 	figureBeat = i
 	local beat = FIGURE_BEATS[i]
 	local rig = echoRig
+	if shadowRig then layShadow(shadowRig, if beat then beat else nil) end
 	if rig then
 		local cf = CFrame.new(0, -60, 0)
 		if beat then
@@ -956,6 +1018,7 @@ local function stopMenuCamera()
 	figure = nil
 	figureRest = nil
 	echoRig = nil
+	shadowRig = nil
 	local cam = workspace.CurrentCamera
 	if cam and savedFov then
 		cam.FieldOfView = savedFov
@@ -1020,6 +1083,19 @@ local function isMatchServer(): boolean
 	return workspace:GetAttribute("RZ_ServerRole") == "Match"
 end
 
+-- Dead behind the player, their own head covers the departures board at the end of the lift hall. A small turn to the
+-- right leaves the doorway in view and the board beside them. Set once as the menu closes; the player steers from there.
+local function faceLiftHall(cam: Camera, root: BasePart?)
+	if not root or isMatchServer() or localPlayer:GetAttribute("InMatch") == true then return end
+	local view = CFrame.lookAlong(root.Position, root.CFrame.LookVector) * CFrame.Angles(0, math.rad(-11), 0) * CFrame.Angles(math.rad(-6), 0, 0)
+	cam.CameraType = Enum.CameraType.Scriptable
+	cam.CFrame = view * CFrame.new(0, 1.5, 12)
+	task.spawn(function()
+		RunService.Heartbeat:Wait() -- the camera script adopts the view it finds when it takes over from Scriptable
+		if not active and cam.CameraType == Enum.CameraType.Scriptable then cam.CameraType = Enum.CameraType.Custom end
+	end)
+end
+
 function MenuController.SetActive(isActive: boolean)
 	if isActive and isMatchServer() then
 		isActive = false
@@ -1050,6 +1126,7 @@ function MenuController.SetActive(isActive: boolean)
 			if hum then
 				cam.CameraSubject = hum
 			end
+			faceLiftHall(cam, if hum then hum.RootPart else nil)
 		end
 	end
 end
@@ -1299,7 +1376,7 @@ applyMenuLayout = function()
 						local lbl = btn:FindFirstChild("Label")
 						if lbl and lbl:IsA("TextLabel") then
 							lbl.Position = UDim2.fromOffset(if touch then 14 else 2, 0)
-							lbl.TextSize = if compact then 22 else 21
+							lbl.TextSize = if compact then 22 else 27
 						end
 					end
 				end
@@ -1316,7 +1393,7 @@ applyMenuLayout = function()
 		hint.Size = UDim2.fromOffset(colW + 160, 24)
 	end
 	-- Read from a sofa: nothing on a TV goes under 24 real px
-	local smallText = if input == "Gamepad" then 18 else 16
+	local smallText = if compact then 16 else 20
 	local freq = if sub then sub:FindFirstChild("FreqText", true) else nil
 	if freq and freq:IsA("TextLabel") then freq.TextSize = smallText end
 	if hint and hint:IsA("TextLabel") then hint.TextSize = smallText end

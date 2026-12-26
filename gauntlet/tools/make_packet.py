@@ -7,6 +7,7 @@
 # The key (which letter is which) goes to <keys_dir>/<packet_name>.json, outside the judge's folder.
 import json, os, random, shutil, subprocess, sys
 
+MAX = int(os.environ.get("RZ_FRAMES", 6))  # up to 8 frames per sheet
 name, best, cand, keys = sys.argv[1:5]
 refs = sys.argv[5:]
 root = os.path.join(r"D:\Resonanze Zero\gauntlet\judge", name)
@@ -15,13 +16,15 @@ os.makedirs(os.path.join(root, "pairs"))
 
 
 def sheet(d, out):
-    files = sorted(f for f in os.listdir(d) if f.endswith(".png"))[:6]
+    files = sorted(f for f in os.listdir(d) if f.endswith(".png"))[:MAX]
     args = ["ffmpeg", "-loglevel", "error", "-y"]
     for f in files:
         args += ["-i", os.path.join(d, f)]
     n = len(files)
     chains = "".join(f"[{i}]scale=640:360:force_original_aspect_ratio=decrease,pad=640:360:-1:-1[s{i}];" for i in range(n))
-    if n == 6:
+    if n == 8:
+        fc = chains + "[s0][s1][s2][s3]hstack=4[t];[s4][s5][s6][s7]hstack=4[u];[t][u]vstack"
+    elif n == 6:
         fc = chains + "[s0][s1][s2]hstack=3[t];[s3][s4][s5]hstack=3[u];[t][u]vstack"
     else:
         fc = chains + "".join(f"[s{i}]" for i in range(n)) + f"hstack={n}"
@@ -34,7 +37,7 @@ random.shuffle(ab)
 key = {"A": ab[0][0], "B": ab[1][0]}
 for letter, (_, d) in zip("AB", ab):
     sheet(d, os.path.join(root, f"{letter}.jpg"))
-    for f in sorted(x for x in os.listdir(d) if x.endswith(".png"))[:6]:
+    for f in sorted(x for x in os.listdir(d) if x.endswith(".png"))[:MAX]:
         idx = f.split("_")[0]
         shutil.copy(os.path.join(d, f), os.path.join(root, "pairs", f"{idx}_{letter}.png"))
 

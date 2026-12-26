@@ -6,7 +6,7 @@
 --   * The camera is borrowed for the render only and handed back every frame (see CreatureStage).
 --   * Reduce Flashing plays its own track: no cuts, no snap, no strobe.
 --   * If the model is missing, the earlier 2D skull sequence plays instead with the same timing.
---   * os.clock deadlines keep the server timing: aftermath card from 1040 ms, veil and release from 1840 ms.
+--   * os.clock deadlines keep the server timing: aftermath card from 910 ms, veil and release from 1830 ms.
 -- No shake, sway, bob or FOV kick ever reaches the gameplay camera.
 
 local ContentProvider = game:GetService("ContentProvider")
@@ -1693,7 +1693,7 @@ end
 -- The camera is only BORROWED: moved in the last RenderStepped listener, handed back in PreAnimation right after the
 -- frame is drawn. CameraType and CameraSubject are never written, and the game's own camera keeps running underneath.
 type CreatureTrack = {
-	length: number, -- seconds until black; the keys after it are the aftermath silhouette
+	length: number, -- seconds until the aftermath card; later keys play out dimly behind it
 	fromStart: boolean, -- true: the lights die at once, false: the encounter's own build beat plays first
 	hit: number,
 	crack: number?,
@@ -1702,118 +1702,116 @@ type CreatureTrack = {
 	keys: { { any } },
 }
 
--- One key: time, ease INTO this key, x, y, distance, pitch, yaw, roll, jaw (rad), FOV, key, rim, wet light, claws (0 out, 1 closing)
-local AFTERMATH_TAIL: { { any } } = {
-	{ 0.02, "cut", 0.00, 0.46, 2.10, 12, 14, -12, 0.10, 62, 0.0, 0.00, 0.00, 0.00 },
-	{ 0.34, "smooth", 0.00, 0.46, 2.16, 11, 13, -11, 0.12, 62, 0.8, 2.60, 0.00, 0.00 },
-	{ 0.90, "smooth", 0.00, 0.46, 2.40, 8, 8, -5, 0.05, 62, 0.3, 1.20, 0.00, 0.00 },
-}
-
-local function withAftermath(track: CreatureTrack): CreatureTrack
-	for _, key in ipairs(AFTERMATH_TAIL) do
-		local k = table.clone(key)
-		k[1] += track.length
-		table.insert(track.keys, k)
-	end
-	return track
-end
-
+-- One key: time, ease INTO this key, x, y, distance, pitch, yaw, roll, jaw (rad), FOV, key, rim, wet light,
+-- claws (0 out, 1 closing), red (0 the track's key colour, 1 impact red)
 local WARM_KEY = Color3.fromRGB(255, 236, 214)
 local COLD_KEY = Color3.fromRGB(196, 220, 236)
+local IMPACT_RED = Color3.fromRGB(255, 34, 22)
 
 local CREATURE_TRACKS: { [string]: CreatureTrack } = {
-	-- Glint in the dark, hit, short hold, neck snap in a blink of dark, claws close in, recoil, maw, bite, black
-	Capture = withAftermath({
-		length = 0.98,
+	-- Lit by 70 ms, a held look, one long lunge, neck snap in a blink of dark, claws, recoil, bite past the frame
+	Capture = {
+		length = 1.030,
 		fromStart = true,
-		hit = 0.08,
-		crack = 0.39,
-		bite = 0.93,
+		hit = 0.04,
+		crack = 0.37,
+		bite = 0.98,
 		keyColor = WARM_KEY,
 		keys = {
-			{ 0.000, "cut", 0.30, 0.02, 2.00, 8, -34, 14, 0.03, 60, 0.0, 0.0, 0.00, 0.00 },
-			{ 0.060, "in", 0.26, 0.04, 1.80, 8, -30, 16, 0.05, 60, 0.0, 1.6, 0.00, 0.00 },
-			{ 0.080, "cut", 0.10, 0.04, 1.10, 6, -18, 12, 0.22, 66, 5.5, 1.2, 0.35, 0.00 },
-			{ 0.140, "out", 0.04, 0.09, 0.90, 2, -14, 22, 0.72, 70, 6.0, 1.3, 0.50, 0.00 },
-			{ 0.370, "linear", -0.03, 0.15, 0.70, -4, -8, 33, 1.12, 70, 6.0, 1.3, 0.55, 0.15 },
-			{ 0.380, "cut", -0.03, 0.15, 0.70, -4, -8, 33, 1.12, 70, 0.0, 1.3, 0.00, 0.15 },
-			{ 0.410, "cut", -0.02, 0.14, 0.77, -6, 12, -27, 1.10, 72, 6.0, 1.3, 0.55, 0.50 },
-			{ 0.460, "out", -0.02, 0.14, 0.75, -6, 12, -36, 1.20, 72, 6.0, 1.3, 0.55, 0.92 },
-			{ 0.660, "linear", -0.02, 0.15, 0.72, -6, 10, -33, 1.24, 72, 6.0, 1.3, 0.55, 1.05 },
-			{ 0.720, "out", -0.02, 0.12, 0.86, 4, 6, -24, 1.02, 72, 6.0, 1.3, 0.45, 0.90 },
-			{ 0.840, "in", 0.00, 0.23, 0.52, -6, -6, 8, 1.30, 76, 6.0, 1.5, 0.60, 1.20 },
-			{ 0.905, "linear", 0.00, 0.25, 0.47, -7, -6, 10, 1.34, 78, 6.0, 1.5, 0.60, 1.30 },
-			{ 0.935, "in", 0.00, 0.10, 0.42, -2, -4, 12, 0.10, 78, 6.0, 1.5, 0.40, 1.40 },
-			{ 0.950, "cut", 0.00, 0.10, 0.42, -2, -4, 12, 0.10, 78, 0.0, 0.0, 0.00, 0.00 },
+			{ 0.000, "cut", 0.04, 0.04, 1.42, 8, -10, 2, 0.02, 62, 0.00, 1.00, 0.00, -0.40, 0.00 },
+			{ 0.040, "cut", 0.03, 0.06, 1.30, 6, -8, 4, 0.06, 62, 5.00, 1.00, 0.30, -0.40, 0.00 },
+			{ 0.130, "linear", 0.03, 0.07, 1.24, 6, -7, 5, 0.08, 62, 5.00, 1.00, 0.30, -0.40, 0.00 },
+			{ 0.165, "out", 0.05, 0.17, 0.94, -6, -20, 30, 0.80, 68, 5.00, 1.00, 1.20, -0.20, 0.00 },
+			{ 0.220, "linear", 0.05, 0.18, 0.91, -8, -20, 32, 0.88, 68, 5.00, 1.00, 1.20, -0.10, 0.00 },
+			{ 0.315, "push", -0.05, 0.26, 0.62, -16, -22, 10, 1.10, 73, 5.00, 1.00, 1.60, 0.30, 0.00 },
+			{ 0.355, "linear", -0.05, 0.27, 0.58, -17, -22, 9, 1.14, 74, 5.00, 1.00, 1.60, 0.35, 0.00 },
+			{ 0.365, "cut", -0.05, 0.27, 0.58, -17, -22, 9, 1.14, 74, 0.00, 1.00, 0.00, 0.35, 0.00 },
+			{ 0.390, "cut", 0.00, 0.23, 0.86, -12, 20, -18, 0.95, 72, 5.00, 1.00, 1.20, 0.50, 0.00 },
+			{ 0.435, "out", 0.00, 0.23, 0.80, -12, 20, -39, 1.16, 72, 5.00, 1.00, 1.40, 1.00, 0.00 },
+			{ 0.600, "linear", 0.00, 0.24, 0.76, -12, 19, -35, 1.20, 72, 5.00, 1.00, 1.40, 1.05, 0.00 },
+			{ 0.660, "out", 0.02, 0.10, 1.06, 5, 4, -12, 0.40, 70, 5.00, 1.00, 0.80, 0.80, 0.00 },
+			{ 0.775, "push", -0.08, 0.29, 0.60, -22, -25, 13, 1.20, 75, 5.00, 0.70, 1.70, 1.05, 0.00 },
+			{ 0.940, "linear", -0.09, 0.31, 0.51, -24, -26, 15, 1.27, 78, 5.00, 0.70, 1.90, 1.12, 0.00 },
+			{ 0.945, "cut", -0.08, 0.31, 0.50, -16, -27, 13, 1.25, 78, 2.60, 0.70, 1.20, 1.12, 1.00 },
+			{ 0.990, "in", -0.05, 0.33, 0.49, 4, -27, 10, 0.02, 78, 2.60, 0.70, 0.50, 1.18, 1.00 },
+			{ 1.025, "linear", -0.05, 0.33, 0.43, 5, -27, 11, 0.00, 78, 2.60, 0.70, 0.50, 1.22, 1.00 },
+			{ 1.030, "cut", -0.05, 0.33, 0.43, 5, -27, 11, 0.00, 78, 1.60, 0.30, 0.20, 1.22, 1.00 },
+			{ 1.250, "smooth", -0.05, 0.33, 0.43, 5, -27, 11, 0.00, 78, 0.00, 0.00, 0.00, 1.22, 1.00 },
 		},
-	}),
+	},
 	-- Stands there upright with its mouth shut, like a person, then the head tips over and the face comes apart
-	Mimic = withAftermath({
-		length = 0.98,
+	Mimic = {
+		length = 1.010,
 		fromStart = true,
-		hit = 0.42,
-		crack = 0.36,
-		bite = 0.93,
+		hit = 0.40,
+		crack = 0.34,
+		bite = 0.96,
 		keyColor = COLD_KEY,
 		keys = {
-			{ 0.000, "cut", 0.00, 0.05, 1.55, 6, 0, 0, 0.00, 56, 0.0, 0.0, 0.00, 0.00 },
-			{ 0.100, "out", 0.00, 0.05, 1.55, 6, 0, 0, 0.00, 56, 2.4, 0.6, 0.12, 0.00 },
-			{ 0.340, "linear", 0.00, 0.05, 1.52, 6, 2, 0, 0.00, 56, 2.4, 0.6, 0.12, 0.00 },
-			{ 0.400, "out", -0.02, 0.08, 1.35, 2, 8, -34, 0.18, 60, 4.5, 1.0, 0.30, 0.00 },
-			{ 0.480, "out", -0.02, 0.12, 0.98, -4, 10, -30, 1.15, 68, 5.5, 1.3, 0.50, 0.40 },
-			{ 0.700, "linear", -0.02, 0.14, 0.86, -5, 9, -27, 1.22, 70, 5.5, 1.3, 0.55, 0.95 },
-			{ 0.830, "in", 0.00, 0.23, 0.52, -6, -6, 8, 1.30, 76, 5.5, 1.5, 0.60, 1.20 },
-			{ 0.905, "linear", 0.00, 0.25, 0.47, -7, -6, 10, 1.34, 78, 5.5, 1.5, 0.60, 1.30 },
-			{ 0.935, "in", 0.00, 0.10, 0.42, -2, -4, 12, 0.10, 78, 5.5, 1.5, 0.40, 1.40 },
-			{ 0.950, "cut", 0.00, 0.10, 0.42, -2, -4, 12, 0.10, 78, 0.0, 0.0, 0.00, 0.00 },
+			{ 0.000, "cut", 0.00, 0.05, 1.50, 6, 0, 0, 0.00, 56, 0.00, 0.80, 0.00, -0.40, 0.00 },
+			{ 0.050, "out", 0.00, 0.05, 1.50, 6, 0, 0, 0.00, 56, 3.40, 1.00, 0.00, -0.40, 0.00 },
+			{ 0.320, "linear", 0.00, 0.05, 1.44, 6, 2, 0, 0.00, 56, 3.40, 1.00, 0.00, -0.40, 0.00 },
+			{ 0.380, "out", -0.02, 0.08, 1.30, 2, 8, -34, 0.18, 60, 4.20, 1.00, 0.40, 0.00, 0.00 },
+			{ 0.460, "out", 0.00, 0.20, 0.97, -10, 18, -32, 1.12, 68, 5.00, 1.00, 1.20, 0.50, 0.00 },
+			{ 0.640, "linear", 0.00, 0.23, 0.84, -12, 18, -28, 1.20, 70, 5.00, 1.00, 1.40, 1.00, 0.00 },
+			{ 0.765, "push", -0.08, 0.29, 0.60, -22, -25, 13, 1.20, 75, 5.00, 0.70, 1.70, 1.05, 0.00 },
+			{ 0.920, "linear", -0.09, 0.31, 0.51, -24, -26, 15, 1.27, 78, 5.00, 0.70, 1.90, 1.12, 0.00 },
+			{ 0.925, "cut", -0.08, 0.31, 0.50, -16, -27, 13, 1.25, 78, 2.60, 0.70, 1.20, 1.12, 1.00 },
+			{ 0.970, "in", -0.05, 0.33, 0.49, 4, -27, 10, 0.02, 78, 2.60, 0.70, 0.50, 1.18, 1.00 },
+			{ 1.005, "linear", -0.05, 0.33, 0.43, 5, -27, 11, 0.00, 78, 2.60, 0.70, 0.50, 1.22, 1.00 },
+			{ 1.010, "cut", -0.05, 0.33, 0.43, 5, -27, 11, 0.00, 78, 1.60, 0.30, 0.20, 1.22, 1.00 },
+			{ 1.230, "smooth", -0.05, 0.33, 0.43, 5, -27, 11, 0.00, 78, 0.00, 0.00, 0.00, 1.22, 1.00 },
 		},
-	}),
+	},
 	-- The build beat already did the waiting: straight into the open mouth
-	Slam = withAftermath({
-		length = 0.60,
+	Slam = {
+		length = 0.600,
 		fromStart = false,
-		hit = 0.05,
-		bite = 0.54,
+		hit = 0.04,
+		bite = 0.55,
 		keyColor = COLD_KEY,
 		keys = {
-			{ 0.000, "cut", 0.00, 0.10, 1.60, 4, 14, -14, 0.10, 64, 0.0, 0.4, 0.00, 0.00 },
-			{ 0.050, "cut", 0.00, 0.10, 0.98, 0, 14, -18, 0.60, 68, 5.5, 1.3, 0.45, 0.30 },
-			{ 0.120, "out", -0.02, 0.14, 0.77, -6, 12, -32, 1.16, 72, 6.0, 1.3, 0.55, 0.90 },
-			{ 0.360, "linear", -0.02, 0.15, 0.72, -6, 10, -30, 1.22, 72, 6.0, 1.3, 0.55, 1.05 },
-			{ 0.470, "in", 0.00, 0.23, 0.52, -6, -6, 8, 1.30, 76, 6.0, 1.5, 0.60, 1.20 },
-			{ 0.520, "linear", 0.00, 0.25, 0.47, -7, -6, 10, 1.34, 78, 6.0, 1.5, 0.60, 1.30 },
-			{ 0.550, "in", 0.00, 0.10, 0.42, -2, -4, 12, 0.10, 78, 6.0, 1.5, 0.40, 1.40 },
-			{ 0.565, "cut", 0.00, 0.10, 0.42, -2, -4, 12, 0.10, 78, 0.0, 0.0, 0.00, 0.00 },
+			{ 0.000, "cut", 0.00, 0.10, 1.30, 4, 14, -10, 0.10, 64, 0.00, 1.00, 0.00, 0.00, 0.00 },
+			{ 0.040, "cut", 0.00, 0.10, 1.00, -4, 16, -16, 0.60, 68, 4.60, 1.00, 0.80, 0.30, 0.00 },
+			{ 0.100, "out", 0.00, 0.21, 0.86, -11, 19, -34, 1.10, 72, 5.00, 1.00, 1.20, 0.90, 0.00 },
+			{ 0.240, "linear", 0.00, 0.23, 0.78, -12, 19, -31, 1.20, 72, 5.00, 1.00, 1.40, 1.05, 0.00 },
+			{ 0.350, "push", -0.08, 0.29, 0.60, -22, -25, 13, 1.20, 75, 5.00, 0.70, 1.70, 1.05, 0.00 },
+			{ 0.510, "linear", -0.09, 0.31, 0.51, -24, -26, 15, 1.27, 78, 5.00, 0.70, 1.90, 1.12, 0.00 },
+			{ 0.515, "cut", -0.08, 0.31, 0.50, -16, -27, 13, 1.25, 78, 2.60, 0.70, 1.20, 1.12, 1.00 },
+			{ 0.560, "in", -0.05, 0.33, 0.49, 4, -27, 10, 0.02, 78, 2.60, 0.70, 0.50, 1.18, 1.00 },
+			{ 0.595, "linear", -0.05, 0.33, 0.43, 5, -27, 11, 0.00, 78, 2.60, 0.70, 0.50, 1.22, 1.00 },
+			{ 0.600, "cut", -0.05, 0.33, 0.43, 5, -27, 11, 0.00, 78, 1.60, 0.30, 0.20, 1.22, 1.00 },
+			{ 0.820, "smooth", -0.05, 0.33, 0.43, 5, -27, 11, 0.00, 78, 0.00, 0.00, 0.00, 1.22, 1.00 },
 		},
-	}),
+	},
 	-- Cosmetic and small scares: it only leans in from the edge, looks, and is gone
-	Peek = withAftermath({
-		length = 0.54,
+	Peek = {
+		length = 0.520,
 		fromStart = false,
 		hit = 0.04,
 		keyColor = COLD_KEY,
 		keys = {
-			{ 0.000, "cut", 1.30, 0.00, 1.05, 0, -36, 40, 0.10, 66, 0.0, 0.0, 0.00, 0.00 },
-			{ 0.040, "cut", 1.10, 0.00, 1.05, 0, -34, 38, 0.10, 66, 4.0, 1.5, 0.30, 0.00 },
-			{ 0.160, "out", 0.36, 0.08, 0.98, 0, -22, 28, 0.45, 66, 4.5, 1.5, 0.35, 0.00 },
-			{ 0.400, "linear", 0.31, 0.08, 0.94, -2, -18, 25, 0.66, 66, 4.5, 1.5, 0.40, 0.00 },
-			{ 0.480, "in", 1.70, 0.00, 1.10, 0, -36, 42, 0.20, 66, 4.0, 1.5, 0.30, 0.00 },
-			{ 0.500, "cut", 1.70, 0.00, 1.10, 0, -36, 42, 0.20, 66, 0.0, 0.0, 0.00, 0.00 },
+			{ 0.000, "cut", 1.30, 0.00, 1.05, 0, -36, 40, 0.10, 66, 0.0, 0.0, 0.00, 0.00, 0.0 },
+			{ 0.040, "cut", 1.05, 0.00, 1.05, 0, -34, 38, 0.10, 66, 4.5, 1.5, 0.72, 0.00, 0.0 },
+			{ 0.150, "out", 0.36, 0.08, 0.98, 0, -22, 28, 0.45, 66, 4.5, 1.5, 0.84, 0.00, 0.0 },
+			{ 0.400, "linear", 0.28, 0.09, 0.88, -2, -18, 24, 0.80, 66, 4.5, 1.5, 0.96, 0.00, 0.0 },
+			{ 0.480, "in", 1.70, 0.00, 1.10, 0, -36, 42, 0.20, 66, 4.0, 1.5, 0.72, 0.00, 0.0 },
+			{ 0.500, "cut", 1.70, 0.00, 1.10, 0, -36, 42, 0.20, 66, 0.0, 0.0, 0.00, 0.00, 0.0 },
 		},
-	}),
-	-- Reduce Flashing: no cuts, no snap, no strobe; the light swells once and sinks once
-	Reduced = withAftermath({
-		length = 0.98,
+	},
+	-- Reduce Flashing: no cuts, no snap, no red, no strobe; the light swells once and sinks once
+	Reduced = {
+		length = 0.960,
 		fromStart = true,
 		hit = 0.10,
 		keyColor = WARM_KEY,
 		keys = {
-			{ 0.000, "cut", 0.00, 0.08, 1.50, 4, -10, 10, 0.10, 62, 0.0, 0.0, 0.00, 0.00 },
-			{ 0.450, "smooth", 0.00, 0.10, 1.18, 0, -8, 14, 0.45, 64, 3.6, 1.0, 0.30, 0.00 },
-			{ 0.760, "smooth", 0.00, 0.13, 0.98, -3, -5, 18, 0.88, 66, 4.0, 1.0, 0.35, 0.60 },
-			{ 0.970, "smooth", 0.00, 0.13, 0.96, -3, -5, 18, 0.88, 66, 0.0, 0.0, 0.00, 0.60 },
+			{ 0.000, "cut", 0.00, 0.08, 1.50, 4, -10, 10, 0.10, 62, 0.00, 0.00, 0.00, -0.40, 0.00 },
+			{ 0.400, "smooth", 0.00, 0.11, 1.18, -2, -13, 14, 0.45, 64, 3.80, 0.80, 0.60, -0.20, 0.00 },
+			{ 0.720, "smooth", -0.02, 0.18, 0.90, -12, -20, 18, 0.95, 66, 4.20, 0.80, 1.10, 0.80, 0.00 },
+			{ 0.950, "smooth", -0.02, 0.18, 0.88, -12, -20, 18, 0.95, 66, 0.00, 0.00, 0.00, 0.80, 0.00 },
 		},
-	}),
+	},
 }
 
 local CREATURE_PARTS = {
@@ -1848,8 +1846,14 @@ type CreatureRig = {
 	keyHost: BasePart,
 	key: SpotLight,
 	rimHost: BasePart,
-	rim: PointLight,
+	rim: SpotLight,
+	wetHost: BasePart,
 	wet: PointLight,
+	place: PointLight,
+	keyColor: Color3,
+	dust: ParticleEmitter,
+	breath: ParticleEmitter,
+	breathHost: BasePart,
 }
 
 local CreatureStage = {
@@ -1857,7 +1861,7 @@ local CreatureStage = {
 	active = false,
 	step = nil :: (() -> ())?,
 	grade = nil :: ColorCorrectionEffect?,
-	pose = table.create(12, 0) :: { number },
+	pose = table.create(13, 0) :: { number },
 	-- Borrowed state, handed back after every drawn frame
 	borrowed = false,
 	camera = nil :: Camera?,
@@ -1896,6 +1900,10 @@ function CreatureStage.Build(): CreatureRig?
 		part.CanQuery = false
 		part.CanTouch = false
 		part.CastShadow = true
+		local skin = part:FindFirstChildOfClass("SurfaceAppearance")
+		if skin then
+			skin.Color = Color3.fromRGB(143, 133, 130) -- greyer, less bronze under the warm key
+		end
 		part.Parent = folder
 		parts[name] = { part = part, rest = source.CFrame }
 	end
@@ -1934,25 +1942,88 @@ function CreatureStage.Build(): CreatureRig?
 	local keyHost = makeBox("KeyLight", Vector3.one * 0.05, Vector3.zero, 1)
 	local key = Instance.new("SpotLight")
 	key.Face = Enum.NormalId.Front
-	key.Angle = 70
+	key.Angle = 140 -- wide enough for both hands
 	key.Range = 4
 	key.Shadows = true
 	key.Brightness = 0
 	key.Parent = keyHost
 	local rimHost = makeBox("RimLight", Vector3.one * 0.05, Vector3.zero, 1)
-	local rim = Instance.new("PointLight")
+	local rim = Instance.new("SpotLight") -- a cone, so it reaches the teeth but not the corridor walls
+	rim.Face = Enum.NormalId.Front
+	rim.Angle = 55
 	rim.Range = 5
 	rim.Shadows = false
 	rim.Brightness = 0
 	rim.Color = Color3.fromRGB(150, 190, 215)
 	rim.Parent = rimHost
-	local wetHost = makeBox("WetLight", Vector3.one * 0.05, Vector3.new(0, -0.35, 0.1), 1)
+	local wetHost = makeBox("WetLight", Vector3.one * 0.05, Vector3.zero, 1)
 	local wet = Instance.new("PointLight")
-	wet.Range = 2.6
+	wet.Range = 0.5
 	wet.Shadows = false
 	wet.Brightness = 0
-	wet.Color = Color3.fromRGB(255, 215, 195)
+	wet.Color = Color3.fromRGB(255, 66, 44) -- red wet gums and throat
 	wet.Parent = wetHost
+
+	-- Where you are: the end of a corridor behind it, ribs and pipes by one weak wall lamp, dust and wet breath
+	local function makeConcrete(size: Vector3, offset: Vector3)
+		local p = makeBox("Corridor", size, offset, 0)
+		p.Material = Enum.Material.Concrete
+		p.Color = Color3.fromRGB(17, 19, 20)
+		p.CastShadow = false
+	end
+	makeConcrete(Vector3.new(0.5, 6, 14), Vector3.new(-3.1, -0.3, -4.1))
+	makeConcrete(Vector3.new(0.5, 6, 14), Vector3.new(3.1, -0.3, -4.1))
+	makeConcrete(Vector3.new(6.7, 0.5, 14), Vector3.new(0, 2.5, -4.1))
+	makeConcrete(Vector3.new(6.7, 0.5, 14), Vector3.new(0, -3.1, -4.1))
+	-- Ribs stand dark in front of the lit wall, so it reads as a passage with depth
+	for _, z in ipairs({ -3.2, -5.2, -7.6 }) do
+		makeConcrete(Vector3.new(0.5, 6, 0.35), Vector3.new(-2.7, -0.3, z))
+		makeConcrete(Vector3.new(0.5, 6, 0.35), Vector3.new(2.7, -0.3, z))
+		makeConcrete(Vector3.new(6, 0.4, 0.35), Vector3.new(0, 2.1, z))
+	end
+	for _, y in ipairs({ 1.35, 1.05 }) do
+		makeConcrete(Vector3.new(0.16, 0.16, 14), Vector3.new(2.62, y, -4.1))
+	end
+	local placeHost = makeBox("PlaceLight", Vector3.new(0.05, 0.9, 0.08), Vector3.new(-2.8, 0.85, -4.2), 0)
+	placeHost.Material = Enum.Material.Neon
+	placeHost.Color = Color3.fromRGB(40, 52, 56)
+	local placeLight = Instance.new("PointLight")
+	placeLight.Range = 9
+	placeLight.Shadows = false
+	placeLight.Brightness = 2.2
+	placeLight.Color = Color3.fromRGB(120, 164, 178)
+	placeLight.Parent = placeHost
+
+	local function makeEmitter(host: BasePart, texture: string): ParticleEmitter
+		local emitter = Instance.new("ParticleEmitter")
+		emitter.Enabled = false
+		emitter.Texture = texture
+		emitter.LightInfluence = 1
+		emitter.Rotation = NumberRange.new(0, 360)
+		emitter.Parent = host
+		return emitter
+	end
+	local dust = makeEmitter(
+		makeBox("Dust", Vector3.new(4.5, 2.6, 2.4), Vector3.new(0, 0, -2.6), 1),
+		"rbxasset://textures/particles/sparkles_main.dds"
+	)
+	dust.Size = NumberSequence.new(0.02, 0.012)
+	dust.Transparency = NumberSequence.new(0.55)
+	dust.Lifetime = NumberRange.new(2, 3)
+	dust.Speed = NumberRange.new(0.05, 0.3)
+	dust.SpreadAngle = Vector2.new(180, 180)
+	local breathHost = makeBox("Breath", Vector3.one * 0.05, Vector3.zero, 1)
+	local breath = makeEmitter(breathHost, "rbxasset://textures/particles/smoke_main.dds")
+	breath.EmissionDirection = Enum.NormalId.Front
+	breath.Size = NumberSequence.new(0.10, 0.55)
+	breath.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1),
+		NumberSequenceKeypoint.new(0.2, 0.86),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	breath.Lifetime = NumberRange.new(0.35, 0.6)
+	breath.Speed = NumberRange.new(0.8, 1.6)
+	breath.SpreadAngle = Vector2.new(24, 24)
 
 	folder.Parent = workspace
 	local rig: CreatureRig = {
@@ -1963,8 +2034,15 @@ function CreatureStage.Build(): CreatureRig?
 		key = key,
 		rimHost = rimHost,
 		rim = rim,
+		wetHost = wetHost,
 		wet = wet,
+		place = placeLight,
+		keyColor = WARM_KEY,
+		dust = dust,
+		breath = breath,
+		breathHost = breathHost,
 	}
+	CreatureStage.SetLit(rig, false)
 	CreatureStage.rig = rig
 	task.spawn(function()
 		pcall(function()
@@ -1972,6 +2050,14 @@ function CreatureStage.Build(): CreatureRig?
 		end)
 	end)
 	return rig
+end
+
+-- The rig stays built between scares, so its lights must cost nothing while idle
+function CreatureStage.SetLit(rig: CreatureRig, lit: boolean)
+	rig.key.Enabled = lit
+	rig.rim.Enabled = lit
+	rig.wet.Enabled = lit
+	rig.place.Enabled = lit
 end
 
 -- Hands camera, exposure and the other post effects back exactly as they were taken
@@ -2037,9 +2123,9 @@ function CreatureStage.Stop()
 	end
 	local rig = CreatureStage.rig
 	if rig then
-		rig.key.Brightness = 0
-		rig.rim.Brightness = 0
-		rig.wet.Brightness = 0
+		CreatureStage.SetLit(rig, false)
+		rig.dust:Clear()
+		rig.breath:Clear()
 	end
 end
 
@@ -2059,12 +2145,14 @@ function CreatureStage.Sample(keys: { { any } }, t: number)
 			alpha = 1 - (1 - alpha) ^ 4
 		elseif ease == "in" then
 			alpha = alpha ^ 3
+		elseif ease == "push" then
+			alpha = alpha ^ 1.6
 		elseif ease == "smooth" then
 			alpha = alpha * alpha * (3 - 2 * alpha)
 		end
 	end
 	local pose = CreatureStage.pose
-	for i = 1, 12 do
+	for i = 1, 13 do
 		local a = from[i + 2]
 		pose[i] = if alpha > 0 then a + (to[i + 2] - a) * alpha else a
 	end
@@ -2099,6 +2187,7 @@ function CreatureStage.Render(rig: CreatureRig, cam: Camera, t: number, tremor: 
 		* CFrame.new(-FACE_CENTER)
 	place("echo_head", headCF)
 	place("echo_jaw", headCF * hinge(joints.Jaw, CFrame.Angles(-jaw, 0, jaw * 0.06)))
+	rig.breathHost.CFrame = headCF * CFrame.new(0, 3.5, -1.25)
 	-- The body hangs from the neck and only follows part of the tilt, so the neck reads as broken
 	place(
 		"echo_torso",
@@ -2114,7 +2203,7 @@ function CreatureStage.Render(rig: CreatureRig, cam: Camera, t: number, tremor: 
 		local wrist = joints["Wrist" .. side]
 		local arm = STAGE_CF * CLAW_OUT[side]:Lerp(CLAW_IN[side], reach) * CFrame.new(-wrist)
 		place("echo_farm" .. side, arm)
-		place("echo_claws" .. side, arm * hinge(wrist, CFrame.Angles(0.2 + reach * 0.6, 0, 0)))
+		place("echo_claws" .. side, arm) -- rigid: bending the wrist opens the seam between the two meshes
 	end
 
 	-- Hard key from below left; it slides toward the lens as the face comes closer so the mouth never drowns
@@ -2122,13 +2211,22 @@ function CreatureStage.Render(rig: CreatureRig, cam: Camera, t: number, tremor: 
 	local keyPos = Vector3.new(-0.4, -0.3, 0.35):Lerp(Vector3.new(-0.9, -0.75, -0.15), near)
 	rig.keyHost.CFrame = CFrame.lookAt(STAGE_CF * keyPos, STAGE_CF * face.Position)
 	rig.key.Brightness = pose[9]
-	rig.rimHost.CFrame = STAGE_CF * CFrame.new(1.35, 1.15, -(dist + 1.15))
+	rig.key.Color = rig.keyColor:Lerp(IMPACT_RED, pose[13])
+	rig.rimHost.CFrame = CFrame.lookAt(STAGE_CF * Vector3.new(1.35, 1.15, -(dist + 1.15)), STAGE_CF * face.Position)
 	rig.rim.Brightness = pose[10]
+	rig.wetHost.CFrame = headCF * CFrame.new(0, 3.3, -1.0)
 	rig.wet.Brightness = pose[11]
 
 	cam.CFrame = STAGE_CF
 	cam.Focus = STAGE_CF * face
 	cam.FieldOfView = pose[8]
+end
+
+function CreatureStage.Exhale(count: number)
+	local rig = CreatureStage.rig
+	if rig and CreatureStage.active then
+		rig.breath:Emit(count)
+	end
 end
 
 function CreatureStage.Start(track: CreatureTrack, startClock: number, ts: number, tok: number, tremor: number): boolean
@@ -2144,7 +2242,13 @@ function CreatureStage.Start(track: CreatureTrack, startClock: number, ts: numbe
 	grade.Enabled = true
 	grade.Parent = Lighting
 	CreatureStage.grade = grade
-	rig.key.Color = track.keyColor
+	rig.keyColor = track.keyColor
+	CreatureStage.SetLit(rig, true)
+	for _, emitter in ipairs({ rig.dust, rig.breath }) do
+		emitter.TimeScale = math.clamp(1 / ts, 0.01, 1)
+		emitter:Clear()
+	end
+	rig.dust:Emit(34)
 
 	CreatureStage.active = true
 	CreatureStage.step = function()
@@ -2767,7 +2871,7 @@ local function playEncounterSequence(spec: EncounterSpec)
 
 	-- Real creature strike: dark, glint, hit, snap, maw, bite, black
 	local function runCreatureStrike(active: CreatureTrack): number?
-		local leadSec = if active.fromStart then 0.06 else spec.buildSec
+		local leadSec = if active.fromStart then 0.03 else spec.buildSec
 		local tOpen = tStart + leadSec * ts
 		-- The lights die: the world is gone before the camera is
 		if active.fromStart then
@@ -2791,6 +2895,7 @@ local function playEncounterSequence(spec: EncounterSpec)
 		if not waitUntilDeadline(tOpen + active.hit * ts, tok) then
 			return nil
 		end
+		CreatureStage.Exhale(6)
 		-- The mimic cracks its neck before it screams, the others after
 		local crackAt = active.crack
 		if crackAt and crackAt < active.hit and spec.onCrack then
@@ -2892,12 +2997,12 @@ local function playEncounterSequence(spec: EncounterSpec)
 		if aftermathSurface then
 			aftermathSurface.Visible = true
 			aftermathSurface.BackgroundColor3 = INK_BLACK
-			aftermathSurface.BackgroundTransparency = if onStage then 0 elseif reduced then 0.34 else 0.24
+			aftermathSurface.BackgroundTransparency = if onStage then 0.35 elseif reduced then 0.34 else 0.24
 			playTrackedTween(
 				activeOverlayTweens,
 				aftermathSurface,
 				TweenInfo.new((if reduced then 0.22 else 0.16) * ts, Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
-				{ BackgroundTransparency = if onStage then 0.60 else 0.04 }
+				{ BackgroundTransparency = if onStage then 0.20 else 0.04 }
 			)
 		end
 
@@ -3420,7 +3525,7 @@ local function playCaptureScare(payload: any)
 		useDangerAccent = true,
 		aftermathTitle = tostring(payload.text or "CAPTURED BY THE ECHO"),
 		aftermathSub = "0.0 Hz  |  CARRIER LOST",
-		aftermathSec = 0.80,
+		aftermathSec = 0.78,
 		releaseSec = 0.28,
 		withTransitionVeil = true,
 		fearDelta = 0.55,
