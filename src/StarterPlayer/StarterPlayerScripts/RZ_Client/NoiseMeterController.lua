@@ -46,7 +46,6 @@ local lastPingTime = -999
 local pingHighlightUntil = 0
 local noiseTeaserUntil = 0
 local hudGlitchUntil = 0
-local hudGlitchMessage = ""
 local wasEchoDanger = false
 local dangerLevel, dangerSince = 0, 0
 
@@ -326,9 +325,9 @@ function NoiseMeterController.SetMimicDistance(distStuds: number)
 	mimicDistance = distStuds
 end
 
-function NoiseMeterController.TriggerHudGlitch(durationSec: number, fakeText: string)
+-- The false warning itself is shown once, in the caption bar (ClientBootstrap). The meter only fails.
+function NoiseMeterController.TriggerHudGlitch(durationSec: number, _fakeText: string)
 	hudGlitchUntil = os.clock() + math.clamp(durationSec, 1.0, 6.0)
-	hudGlitchMessage = fakeText
 	triggerNoisePanelGlitch(0.28)
 end
 
@@ -893,7 +892,7 @@ function NoiseMeterController.Init()
 						hudTunerChevron.Rotation = if arrow == ">" then 90 elseif arrow == "v" then 180 elseif arrow == "<" then 270 else 0
 					end
 					if hudGlitchActive then
-						hudTunerBearing.Text = if hudGlitchMessage ~= "" then hudGlitchMessage else "OBJECTIVE: DO NOT TURN AROUND"
+						hudTunerBearing.Text = "--.- Hz"
 						hudTunerBearing.TextColor3 = P.DangerText
 					elseif echoDanger then
 						local spikeHz = 12.0 + math.clamp((Config.EchoDangerRadius - echoDistance) / Config.EchoDangerRadius, 0, 1) * 12.0

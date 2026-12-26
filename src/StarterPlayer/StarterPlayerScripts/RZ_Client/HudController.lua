@@ -2080,20 +2080,22 @@ local function renderObjective(objT: TextLabel, raw: string)
 			local full = UDim2.fromScale(1, 1)
 			local inset = UDim2.new(1, -2 * edge, 1, -2 * edge)
 			local lamp: Frame
-			-- Empty is a dim outline round a black hole. Only a fitted part has a lit body and bright metal. A fuse
-			-- is a glass tube in two deep end caps, so it keeps that outline when it is empty.
+			-- Empty is a dim outline round a black hole, end caps too: nothing in it is solid. Only a fitted part
+			-- has a lit body and bright metal.
 			if asFuse then
+				local dim = P.Muted:Lerp(P.Bg, 0.25)
 				lamp = box(row, UDim2.fromOffset(18, 30), UDim2.new(), P.Bg, 6, false)
 				lamp.BackgroundTransparency = 1
-				local glass = box(lamp, UDim2.new(1, -2, 1, -8), UDim2.fromOffset(1, 4), if on then P.Signal else P.Muted, 6, false)
+				local glass = box(lamp, UDim2.new(1, -2, 1, -8), UDim2.fromOffset(1, 4), if on then P.Signal else dim, 6, false)
 				if on then
 					box(glass, UDim2.new(0, 2, 1, 0), UDim2.new(0.5, -1, 0, 0), P.Bg, 7, false) -- the wire inside
 				else
 					box(glass, UDim2.new(1, -2 * edge, 1, 0), UDim2.fromOffset(edge, 0), P.Bg, 7, false)
 				end
-				local cap = if on then P.Bone else P.Muted
-				box(lamp, UDim2.new(1, 0, 0, 8), UDim2.new(), cap, 8, false)
-				box(lamp, UDim2.new(1, 0, 0, 8), UDim2.new(0, 0, 1, -8), cap, 8, false)
+				for _, y in ipairs({ 0, 1 }) do
+					local cap = box(lamp, UDim2.new(1, 0, 0, 9), UDim2.new(0, 0, y, -9 * y), if on then P.Bone else dim, 8, false)
+					if not on then box(cap, inset, UDim2.fromOffset(edge, edge), P.Bg, 9, false) end
+				end
 			else
 				lamp = box(row, UDim2.fromOffset(22, 22), UDim2.new(), if on then P.Signal else P.Muted, 6, true)
 				if on then
@@ -3597,6 +3599,14 @@ refreshPromptUi = function()
 		then UDim2.fromOffset(80, 48 + KEY_TRAVEL)
 		else UDim2.fromOffset(if wide then 66 else 44, 44 + KEY_TRAVEL)
 	promptObject.TextSize = 16
+	-- On touch the words lie beside the dot, on top of the thing they name, so they bring their own dark backing
+	local wordsCol = promptAction.Parent :: Frame
+	wordsCol.BackgroundTransparency = if isTouch then 0.2 else 1
+	local wordsPad = wordsCol:FindFirstChildOfClass("UIPadding")
+	if wordsPad then
+		local x, y = UDim.new(0, if isTouch then 10 else 0), UDim.new(0, if isTouch then 5 else 0)
+		wordsPad.PaddingLeft, wordsPad.PaddingRight, wordsPad.PaddingTop, wordsPad.PaddingBottom = x, x, y, y
+	end
 
 	-- Touch: beside the dot, on the side of the thumb that holds it and clear of the caption above the hotbar.
 	-- Elsewhere: just under the dot, where the eye already is.
@@ -3703,8 +3713,14 @@ local function buildPromptUi(playerGui: Instance)
 	col.Name = "Words"
 	col.LayoutOrder = 2
 	col.BackgroundTransparency = 1
+	col.BackgroundColor3 = P.Bg
+	col.BorderSizePixel = 0
 	col.AutomaticSize = Enum.AutomaticSize.XY
 	col.Parent = btn
+	local colCorner = Instance.new("UICorner")
+	colCorner.CornerRadius = UDim.new(0, 5)
+	colCorner.Parent = col
+	Instance.new("UIPadding").Parent = col
 	local colList = Instance.new("UIListLayout")
 	colList.SortOrder = Enum.SortOrder.LayoutOrder
 	colList.Padding = UDim.new(0, 1)

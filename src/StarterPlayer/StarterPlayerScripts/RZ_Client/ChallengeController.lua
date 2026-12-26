@@ -147,6 +147,7 @@ type Trace = { tol: Path2D, target: Path2D, player: Path2D }
 local machine: {
 	trace: Trace?,
 	matchNeedle: Path2D?,
+	matchShadow: Path2D?,
 	matchLbl: TextLabel?,
 	matchPos: number,
 	matchVel: number,
@@ -158,6 +159,7 @@ local machine: {
 	phasePointer: Frame?,
 	bandLamps: Frame?,
 	fitNote: () -> (),
+	dimLockKey: () -> (),
 	resultLamp: Lamp?,
 	feedbackOk: boolean,
 	feedbackUntil: number,
@@ -171,6 +173,7 @@ local machine: {
 	matchPos = 0,
 	matchVel = 0,
 	fitNote = function() end,
+	dimLockKey = function() end,
 	feedbackOk = false,
 	feedbackUntil = 0,
 	snapFreq = 0,
@@ -644,9 +647,89 @@ end
 
 -- Dial geometry in fractions of the dial's face, so a face can be any size with the same proportions.
 type Dial = { w: number, h: number, pivotY: number, r: number, span: number }
-local MATCH_DIAL: Dial = { w = 200, h = 90, pivotY = 126, r = 106, span = math.rad(48) }
+local MATCH_DIAL: Dial = { w = 124, h = 100, pivotY = 116, r = 82, span = math.rad(41) }
 local SWEEP_DIAL: Dial = { w = 560, h = 170, pivotY = 410, r = 380, span = math.rad(41) }
 local MATCH_LOCK_FROM = 0.86 -- the reading only passes this when both axes are inside tolerance
+
+-- Built from the same parts as the noise meter: a steel body, a slotted screw and a pane of glass.
+local hardware = {
+	-- Teal that holds 4.5:1 as print on the cream dial paper
+	tealInk = SIGNAL:Lerp(INK, 0.84),
+}
+
+function hardware.steel(f: GuiObject, radius: number)
+	f.BackgroundColor3 = Color3.new(1, 1, 1)
+	f.BackgroundTransparency = 0
+	f.BorderSizePixel = 0
+	addCorner(f, radius)
+	local g = Instance.new("UIGradient")
+	g.Rotation = 90
+	g.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, STROKE:Lerp(MUTED, 0.3)), -- the top edge catches the light
+		ColorSequenceKeypoint.new(0.03, STROKE:Lerp(MUTED, 0.04)),
+		ColorSequenceKeypoint.new(1, PANEL_HI),
+	})
+	g.Parent = f
+	makeStroke(f, BG, 2, 0)
+	local wear = Instance.new("ImageLabel")
+	wear.Name = "Wear"
+	wear.Size = UDim2.fromScale(1, 1)
+	wear.BackgroundTransparency = 1
+	wear.Image = UiTheme.Textures.Scratches
+	wear.ImageColor3 = BONE
+	wear.ImageTransparency = 0.72
+	wear.ScaleType = Enum.ScaleType.Crop
+	wear.ZIndex = f.ZIndex
+	wear.Parent = f
+end
+
+function hardware.screw(host: Instance, name: string, pos: UDim2, rot: number, z: number): Frame
+	local screw = Instance.new("Frame")
+	screw.Name = name
+	screw.AnchorPoint = Vector2.new(0.5, 0.5)
+	screw.Position = pos
+	screw.Size = UDim2.fromOffset(9, 9)
+	screw.Rotation = rot
+	screw.BackgroundColor3 = MUTED
+	screw.BorderSizePixel = 0
+	screw.ZIndex = z
+	screw.Parent = host
+	addCorner(screw, 5)
+	makeStroke(screw, BG, 1, 0)
+	local slot = Instance.new("Frame")
+	slot.Name = "Slot"
+	slot.AnchorPoint = Vector2.new(0.5, 0.5)
+	slot.Position = UDim2.fromScale(0.5, 0.5)
+	slot.Size = UDim2.new(1, 0, 0, 2)
+	slot.BackgroundColor3 = BG
+	slot.BorderSizePixel = 0
+	slot.ZIndex = z + 1
+	slot.Parent = screw
+	return screw
+end
+
+-- Light lying across the pane, strongest at the top left
+function hardware.glass(host: Instance, radius: number, strength: number, z: number)
+	local pane = Instance.new("Frame")
+	pane.Name = "Glass"
+	pane.Size = UDim2.fromScale(1, 1)
+	pane.BackgroundColor3 = Color3.new(1, 1, 1)
+	pane.BorderSizePixel = 0
+	pane.Active = false
+	pane.Interactable = false
+	pane.ZIndex = z
+	pane.Parent = host
+	addCorner(pane, radius)
+	local shine = Instance.new("UIGradient")
+	shine.Rotation = 28
+	shine.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1 - strength),
+		NumberSequenceKeypoint.new(0.34, 1 - strength * 0.36),
+		NumberSequenceKeypoint.new(0.35, 1),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	shine.Parent = pane
+end
 
 local function dialPoint(d: Dial, frac: number, r: number): UDim2
 	local a = -d.span + 2 * d.span * frac
@@ -951,7 +1034,7 @@ end
 -- One trace: 44 points joined by tangents that match the sine's slope, so the line stays smooth at 9 Hz.
 -- wobble (0..1) breaks the trace up after a rejected lock.
 local TRACE_POINTS = 44
-local TRACE_MID, TRACE_AMP = 0.54, 0.32
+local TRACE_MID, TRACE_AMP = 0.5, 0.39
 local function tracePoints(freq: number, phaseDeg: number, t: number, wobble: number): { Path2DControlPoint }
 	local pts = table.create(TRACE_POINTS)
 	local w = freq * math.pi * 1.4
@@ -961,7 +1044,7 @@ local function tracePoints(freq: number, phaseDeg: number, t: number, wobble: nu
 		local x = (i - 1) / (TRACE_POINTS - 1)
 		local y = TRACE_MID + math.sin(x * w + base) * TRACE_AMP
 		if wobble > 0 then
-			y = math.clamp(y + math.noise(x * 31, t * 24) * 0.7 * wobble, 0.08, 0.96)
+			y = math.clamp(y + math.noise(x * 31, t * 24) * 0.7 * wobble, 0.04, 0.96)
 			pts[i] = Path2DControlPoint.new(UDim2.fromScale(x, y))
 		else
 			local slope = math.cos(x * w + base) * w * TRACE_AMP * reach
@@ -980,7 +1063,10 @@ local function stepMatchNeedle(goal: number, dt: number, color: Color3)
 	machine.matchVel += ((goal - machine.matchPos) * 196 - machine.matchVel * damping) * h
 	machine.matchPos = math.clamp(machine.matchPos + machine.matchVel * h, -0.03, 1.03)
 	p.Color3 = color
-	setDialNeedle(p, MATCH_DIAL, machine.matchPos, 72, MATCH_DIAL.r + 4)
+	setDialNeedle(p, MATCH_DIAL, machine.matchPos, 22, MATCH_DIAL.r + 3)
+	if machine.matchShadow then
+		setDialNeedle(machine.matchShadow, MATCH_DIAL, machine.matchPos - 0.02, 22, MATCH_DIAL.r)
+	end
 end
 
 local function updateWaveforms(t: number, dt: number)
@@ -1017,7 +1103,7 @@ local function updateWaveforms(t: number, dt: number)
 	end
 
 	if scopeStroke then
-		scopeStroke.Color = if broken then DANGER elseif bothLocked or snapped then SIGNAL else STROKE
+		scopeStroke.Color = if broken then DANGER elseif bothLocked or snapped then SIGNAL else BG
 	end
 
 	local freqScore = math.clamp(1 - (absFreq / 3.5), 0, 1)
@@ -1026,12 +1112,13 @@ local function updateWaveforms(t: number, dt: number)
 	stepMatchNeedle(
 		if snapped then 1 else combined,
 		dt,
-		if broken then DANGER_TEXT elseif bothLocked or snapped then SIGNAL else BONE
+		if broken then P.Stamp elseif bothLocked or snapped then hardware.tealInk else BG
 	)
 	if machine.matchLbl then
 		local lit = bothLocked or snapped
-		machine.matchLbl.Text = if snapped then "LOCKED" elseif lit then "MATCHED" else string.format("MATCH %d%%", math.floor(combined * 100 + 0.5))
-		machine.matchLbl.TextColor3 = if lit then SIGNAL else BONE
+		machine.matchLbl.Text = if snapped then "LOCKED" elseif lit then "MATCHED" else string.format(if cardCompact then "MATCH\n%d%%" else "MATCH %d%%", math.floor(combined * 100 + 0.5))
+		-- On a phone the reading is printed on the paper, beside the scale
+		machine.matchLbl.TextColor3 = if cardCompact then (if lit then hardware.tealInk else INK) elseif lit then SIGNAL else BONE
 	end
 
 	-- The arrow points at the keys to press (raise is on the right). It says what the + and - here always
@@ -1081,10 +1168,11 @@ local function updateWaveforms(t: number, dt: number)
 			-- A flat, faintly outlined strip until the band can be locked. It still takes a press: locking too
 			-- early is the player's mistake to make.
 			setButtonText(tuneLockBtn, string.format("BAND %d/%d NOT MATCHED", tuneBandIndex, tuneBandsTotal))
-			UiTheme.ApplyButton(tuneLockBtn, nil, { strokeColor = STROKE, textColor = BONE:Lerp(MUTED, 0.55), strokeThickness = 1 })
+			UiTheme.ApplyButton(tuneLockBtn, nil, { strokeColor = STROKE, textColor = if cardCompact then BONE else BONE:Lerp(MUTED, 0.55), strokeThickness = 1 })
 			tuneLockBtn:SetAttribute("RZ_BaseTrans", 1)
 			tuneLockBtn.BackgroundTransparency = 1
 		end
+		machine.dimLockKey()
 		local lip = tuneLockBtn:FindFirstChild("KeySkirt")
 		if lip and lip:IsA("Frame") then lip.BackgroundTransparency = if bothLocked then 0.35 else 1 end
 	end
@@ -1656,7 +1744,7 @@ local function buildChallengeGui(): ScreenGui
 		"Btn_Help",
 		"HELP",
 		"secondary",
-		UDim2.fromOffset(160, 44),
+		UDim2.fromOffset(130, 44),
 		UDim2.fromOffset(0, 0),
 		14
 	)
@@ -1674,8 +1762,9 @@ local function buildChallengeGui(): ScreenGui
 		"Btn_Abort",
 		"ABORT",
 		"danger",
-		UDim2.fromOffset(232, 44),
-		UDim2.new(1, -232, 0, 0),
+		-- Set apart from THROW LURE: one costs a lure, the other the whole attempt
+		UDim2.fromOffset(190, 44),
+		UDim2.new(1, -190, 0, 0),
 		14
 	)
 	attachButtonKeyBadge(abortBtn, Enum.KeyCode.Escape, Enum.KeyCode.ButtonB, 46, true, false)
@@ -1704,8 +1793,8 @@ local function buildChallengeGui(): ScreenGui
 		"Btn_QuickLure",
 		"THROW LURE",
 		"secondary",
-		UDim2.fromOffset(232, 44),
-		UDim2.fromOffset(170, 0),
+		UDim2.fromOffset(200, 44),
+		UDim2.fromOffset(140, 0),
 		14
 	)
 	attachButtonKeyBadge(lureBtn, Enum.KeyCode.G, Enum.KeyCode.ButtonY, 34, true, false)
@@ -1773,28 +1862,48 @@ local function buildChallengeGui(): ScreenGui
 	tb.Parent = card
 	tuneBody = tb
 
+	-- The wave is seen through a tube set in a steel bezel. The bezel's top edge carries the lamps and the legend.
+	local bezel = Instance.new("Frame")
+	bezel.Name = "Oscilloscope"
+	bezel.Size = UDim2.new(1, -150, 0, 152)
+	bezel.ZIndex = 34
+	bezel.Parent = tb
+	hardware.steel(bezel, 6)
+	for i, spec in ipairs({ { 0, 9, 0, 12, 24 }, { 1, -9, 0, 12, 118 }, { 0, 9, 1, -9, 71 }, { 1, -9, 1, -9, 8 } }) do
+		hardware.screw(bezel, "BezelScrew_" .. i, UDim2.new(spec[1], spec[2], spec[3], spec[4]), spec[5], 35)
+	end
 	local scope = Instance.new("Frame")
-	scope.Name = "Oscilloscope"
-	scope.Size = UDim2.new(1, -150, 0, 152)
+	scope.Name = "Tube"
+	scope.Position = UDim2.fromOffset(18, 24)
+	scope.Size = UDim2.new(1, -36, 1, -33)
+	scope.BackgroundColor3 = BG:Lerp(SIGNAL, 0.035)
+	scope.BorderSizePixel = 0
 	scope.ClipsDescendants = true
-	scope.ZIndex = 34
-	scope.Parent = tb
-	UiTheme.ApplyPanel(scope, {
-		bg = BG,
-		cornerRadius = 4,
-		strokeColor = STROKE,
-		strokeThickness = 2,
-		transparency = 0,
-	})
-	scopeStroke = scope:FindFirstChildOfClass("UIStroke")
+	scope.ZIndex = 35
+	scope.Parent = bezel
+	addCorner(scope, 8)
+	scopeStroke = makeStroke(scope, BG, 3, 0)
+	-- The tube curves away at its edges
+	local curve = Instance.new("ImageLabel")
+	curve.Name = "TubeEdge"
+	curve.Size = UDim2.fromScale(1, 1)
+	curve.BackgroundTransparency = 1
+	curve.Image = UiTheme.Textures.Vignette
+	curve.ImageColor3 = Color3.new(0, 0, 0)
+	curve.ImageTransparency = 0.6
+	curve.ScaleType = Enum.ScaleType.Stretch
+	curve.ZIndex = 38
+	curve.Parent = scope
+	addCorner(curve, 8)
+	hardware.glass(scope, 8, 0.07, 39)
 
 	-- Graticule: the printed divisions of a scope tube. They let the eye compare wave spacing (frequency)
 	-- and offset (phase), which is the whole task.
 	for i = 1, 7 do
 		local v = Instance.new("Frame")
 		v.Name = "DivV"
-		v.Position = UDim2.fromScale(i / 8, 0.12)
-		v.Size = UDim2.new(0, 1, 0.84, 0)
+		v.Position = UDim2.fromScale(i / 8, 0.04)
+		v.Size = UDim2.new(0, 1, 0.92, 0)
 		v.BackgroundColor3 = STROKE
 		v.BackgroundTransparency = if i == 4 then 0.35 else 0.65
 		v.BorderSizePixel = 0
@@ -1821,7 +1930,7 @@ local function buildChallengeGui(): ScreenGui
 
 	local legend = Instance.new("TextLabel")
 	legend.Name = "Legend"
-	legend.Position = UDim2.new(1, -134, 0, 2)
+	legend.Position = UDim2.new(1, -146, 0, 2)
 	legend.Size = UDim2.fromOffset(126, 18)
 	legend.BackgroundTransparency = 1
 	legend.RichText = true
@@ -1829,15 +1938,15 @@ local function buildChallengeGui(): ScreenGui
 	legend.TextXAlignment = Enum.TextXAlignment.Right
 	legend.ZIndex = 38
 	UiTheme.ApplyMono(legend, 12, BONE)
-	legend.Parent = scope
+	legend.Parent = bezel
 
 	local bandLamps = Instance.new("Frame")
 	bandLamps.Name = "BandLamps"
-	bandLamps.Position = UDim2.fromOffset(8, 5)
+	bandLamps.Position = UDim2.fromOffset(22, 5)
 	bandLamps.Size = UDim2.fromOffset(80, 14)
 	bandLamps.BackgroundTransparency = 1
 	bandLamps.ZIndex = 38
-	bandLamps.Parent = scope
+	bandLamps.Parent = bezel
 	local bandLampsLay = Instance.new("UIListLayout")
 	bandLampsLay.FillDirection = Enum.FillDirection.Horizontal
 	bandLampsLay.Padding = UDim.new(0, 6)
@@ -1845,48 +1954,87 @@ local function buildChallengeGui(): ScreenGui
 	bandLampsLay.Parent = bandLamps
 	machine.bandLamps = bandLamps
 
-	-- Match meter: a needle instrument like the noise gauge, seated in its own plate beside the wave and as tall
-	-- as it. The teal arc is where both axes are in tolerance and the band can be locked.
+	-- Match meter: the noise meter's sister instrument, bolted on beside the scope. The teal end of the scale is
+	-- where both axes are in tolerance and the band can be locked.
 	local dial = Instance.new("Frame")
 	dial.Name = "MatchDial"
 	dial.AnchorPoint = Vector2.new(1, 0)
 	dial.Position = UDim2.fromScale(1, 0)
 	dial.Size = UDim2.fromOffset(140, 152)
-	dial.BackgroundTransparency = 1
 	dial.ZIndex = 34
 	dial.Parent = tb
-	local seat = Instance.new("Frame")
-	seat.Name = "Seat"
-	seat.Size = UDim2.fromScale(1, 1)
-	seat.ZIndex = 34
-	seat.Parent = dial
-	UiTheme.ApplyPanel(seat, { bg = BG, cornerRadius = 4, strokeColor = STROKE, strokeThickness = 1, transparency = 0.45 })
+	hardware.steel(dial, 6)
+	local paper = Instance.new("Frame")
+	paper.Name = "Paper"
+	paper.Position = UDim2.fromOffset(8, 8)
+	paper.Size = UDim2.new(1, -16, 0, 104)
+	paper.BackgroundColor3 = PAPER:Lerp(BG, 0.12)
+	paper.BorderSizePixel = 0
+	paper.ClipsDescendants = true
+	paper.ZIndex = 35
+	paper.Parent = dial
+	addCorner(paper, 5)
+	makeStroke(paper, BG, 2, 0)
+	local stain = Instance.new("ImageLabel")
+	stain.Name = "Stain"
+	stain.Size = UDim2.fromScale(1, 1)
+	stain.BackgroundTransparency = 1
+	stain.Image = UiTheme.Textures.GrungePanel
+	stain.ImageColor3 = INK
+	stain.ImageTransparency = 0.8
+	stain.ScaleType = Enum.ScaleType.Crop
+	stain.ZIndex = 35
+	stain.Parent = paper
+	addCorner(stain, 5)
+	-- The scale keeps its proportions; the paper round it may be any width
 	local face = Instance.new("Frame")
 	face.Name = "Face"
-	face.AnchorPoint = Vector2.new(0.5, 0)
-	face.Position = UDim2.new(0.5, 0, 0, 32)
-	face.Size = UDim2.fromOffset(128, 58)
+	face.AnchorPoint = Vector2.new(0.5, 0.5)
+	face.Position = UDim2.fromScale(0.5, 0.5)
+	face.Size = UDim2.fromOffset(124, 100)
 	face.BackgroundTransparency = 1
-	face.ZIndex = 35
-	face.Parent = dial
-	setDialArc(makePath(face, "Arc", 2, BONE, 36), MATCH_DIAL, 0, MATCH_LOCK_FROM - 0.01, MATCH_DIAL.r)
-	setDialArc(makePath(face, "LockZone", 8, SIGNAL, 36), MATCH_DIAL, MATCH_LOCK_FROM + 0.01, 1, MATCH_DIAL.r)
+	face.ZIndex = 36
+	face.Parent = paper
+	local inkCol = INK:Lerp(BG, 0.5)
+	setDialArc(makePath(face, "Arc", 2, inkCol, 36), MATCH_DIAL, 0, MATCH_LOCK_FROM - 0.01, MATCH_DIAL.r)
+	setDialArc(makePath(face, "LockZoneEdge", 13, inkCol, 36), MATCH_DIAL, MATCH_LOCK_FROM - 0.01, 1.01, MATCH_DIAL.r)
+	setDialArc(makePath(face, "LockZone", 9, SIGNAL, 37), MATCH_DIAL, MATCH_LOCK_FROM + 0.01, 0.99, MATCH_DIAL.r)
 	for i = 0, 10 do
-		dialTick(face, MATCH_DIAL, i / 10, MATCH_DIAL.r - 9, if i % 5 == 0 then 3 else 2, if i % 5 == 0 then 11 else 7, MUTED, 35)
+		dialTick(face, MATCH_DIAL, i / 10, MATCH_DIAL.r - 11, if i % 5 == 0 then 3 else 2, if i % 5 == 0 then 11 else 7, inkCol, 36)
 	end
-	machine.matchNeedle = makePath(face, "Needle", 3, BONE, 38)
+	machine.matchShadow = makePath(face, "NeedleShadow", 3, PAPER:Lerp(BG, 0.45), 38)
+	machine.matchNeedle = makePath(face, "Needle", 3, BG, 39)
+	for i, x in ipairs({ 0, 1 }) do
+		hardware.screw(paper, "PaperScrew_" .. i, UDim2.new(x, if x == 0 then 12 else -12, 1, -12), if x == 0 then 35 else 100, 37)
+	end
+	hardware.glass(paper, 5, 0.16, 41)
 
 	local matchLbl = Instance.new("TextLabel")
 	matchLbl.Name = "MatchValue"
 	matchLbl.AnchorPoint = Vector2.new(0.5, 0)
-	matchLbl.Position = UDim2.new(0.5, 0, 0, 104)
-	matchLbl.Size = UDim2.new(1, 0, 0, 22)
+	matchLbl.Position = UDim2.new(0.5, 0, 0, 119)
+	matchLbl.Size = UDim2.new(1, -16, 0, 24)
 	matchLbl.BackgroundTransparency = 1
 	matchLbl.Text = "MATCH 0%"
-	matchLbl.ZIndex = 37
-	UiTheme.ApplyHeader(matchLbl, 17, BONE)
+	matchLbl.TextWrapped = true
+	matchLbl.ZIndex = 40
+	UiTheme.ApplyHeader(matchLbl, 18, BONE)
 	matchLbl.Parent = dial
 	machine.matchLbl = matchLbl
+
+	-- Machined trays under the two key groups. Shading only: another outline here would read as another button.
+	for i = 0, 1 do
+		local tray = Instance.new("Frame")
+		tray.Name = "Tray_" .. (i + 1)
+		tray.Position = UDim2.new(i * 0.5, if i == 0 then -6 else 4, 0, 157)
+		tray.Size = UDim2.new(0.5, 2, 0, 94)
+		tray.BackgroundColor3 = BG
+		tray.BackgroundTransparency = 0.45
+		tray.BorderSizePixel = 0
+		tray.ZIndex = 33
+		tray.Parent = tb
+		addCorner(tray, 4)
+	end
 
 	-- Each axis is one group: value and state on top, its scale, then its keys. FREQ is the left half, PHASE
 	-- the right half.
@@ -2034,7 +2182,23 @@ local function buildChallengeGui(): ScreenGui
 	end
 
 	local lockBtn = makeTerminalButton(tb, "Btn_LockFrequency", "LOCK BAND", "secondary", UDim2.new(1, 0, 0, 48), UDim2.new(0, 0, 1, -52), 16)
-	attachButtonKeyBadge(lockBtn, Enum.KeyCode.Space, Enum.KeyCode.ButtonA, 58, true, false)
+	local lockKey = attachButtonKeyBadge(lockBtn, Enum.KeyCode.Space, Enum.KeyCode.ButtonA, 58, true, false)
+	-- The key hint is as quiet as the bar until the band can be locked. Hints are rebuilt when the input changes.
+	machine.dimLockKey = function()
+		local off = lastTuneBothLocked ~= true
+		for _, d in ipairs(lockKey:GetDescendants()) do
+			if d:IsA("TextLabel") then
+				d.TextColor3 = if off then MUTED else BONE
+			elseif d:IsA("ImageLabel") then
+				d.ImageTransparency = if off then 0.45 else 0
+			elseif d:IsA("UIStroke") then
+				d.Transparency = if off then 0.5 else 0
+			elseif d:IsA("Frame") then
+				d.BackgroundTransparency = if off then 1 else 0.08
+			end
+		end
+	end
+	lockKey.ChildAdded:Connect(function() task.defer(machine.dimLockKey) end)
 	lockBtn.Activated:Connect(submitActiveChallenge)
 	tuneLockBtn = lockBtn
 
@@ -2644,6 +2808,7 @@ end
 
 local COMPACT_HEADER_W = 220
 local COMPACT_GAP = 12
+local COMPACT_CARD_W = 0.985
 local COMPACT_MARGIN_PX = 12
 
 type SavedProps = { Position: UDim2, Size: UDim2, AnchorPoint: Vector2 }
@@ -2743,6 +2908,13 @@ local function applyCardLayout()
 		refreshRouteCacheReminder()
 	end
 	restoreDesign()
+	lastTuneBothLocked = nil -- the lock bar's text colour depends on the layout
+	if tuneBody then
+		for i = 1, 2 do
+			local tray = tuneBody:FindFirstChild("Tray_" .. i)
+			if tray and tray:IsA("Frame") then tray.Visible = not want and not touch end
+		end
+	end
 	-- The phone column has room for larger readings than the wide card
 	for _, lbl in ipairs({ echoWarnLbl or false, goalHeaderLbl or false }) do
 		if lbl then applyShrinkTruncate(lbl, 12, if want then 17 else 14) end
@@ -2750,6 +2922,20 @@ local function applyCardLayout()
 	for _, lbl in ipairs({ freqValLbl or false, phaseValLbl or false }) do
 		if lbl then applyShrinkTruncate(lbl, 12, if want then 18 else 16) end
 	end
+	local strip0 = card:FindFirstChild("SafetyStrip")
+	for _, spec in ipairs({
+		{ if strip0 then strip0:FindFirstChild("Btn_Help") else nil, 14, 19 },
+		{ if strip0 then strip0:FindFirstChild("Btn_QuickLure") else nil, 14, 18 },
+		{ if strip0 then strip0:FindFirstChild("Btn_Abort") else nil, 14, 19 },
+		{ tuneLockBtn, 16, 22 },
+	} :: { { any } }) do
+		local lbl = if spec[1] then spec[1]:FindFirstChild("Label") else nil
+		if lbl and lbl:IsA("TextLabel") then
+			applyShrinkTruncate(lbl, 12, if want and touch then spec[3] else spec[2])
+			lbl.TextWrapped = true
+		end
+	end
+	if machine.matchLbl then machine.matchLbl.TextSize = if want then 20 else 18 end
 	task.defer(machine.fitNote)
 	local pad = card:FindFirstChildOfClass("UIPadding")
 	if pad and not designPad then
@@ -2767,8 +2953,6 @@ local function applyCardLayout()
 		local dial = if tuneBody then tuneBody:FindFirstChild("MatchDial") else nil
 		if dial and dial:IsA("GuiObject") then
 			dial.Visible = true
-			local seat = dial:FindFirstChild("Seat")
-			if seat and seat:IsA("Frame") then seat.Visible = true end
 		end
 		if touch then growCardForTouch(card, keyH) end
 		return
@@ -2779,7 +2963,7 @@ local function applyCardLayout()
 	-- On touch the keys carry no key hints, so all three fit one row; with hints THROW LURE takes a second
 	local keysH = if touch then keyH else 2 * keyH + 6
 	local innerH = cardH - 16
-	place(card, nil, UDim2.new(0.96, 0, 0, cardH))
+	place(card, nil, UDim2.new(COMPACT_CARD_W, 0, 0, cardH))
 	if pad then
 		pad.PaddingTop, pad.PaddingBottom = UDim.new(0, 8), UDim.new(0, 8)
 		pad.PaddingLeft, pad.PaddingRight = UDim.new(0, 12), UDim.new(0, 12)
@@ -2798,9 +2982,10 @@ local function applyCardLayout()
 	if strip then
 		local help, lure, abort = strip:FindFirstChild("Btn_Help"), strip:FindFirstChild("Btn_QuickLure"), strip:FindFirstChild("Btn_Abort")
 		if touch then
+			-- THROW LURE takes two lines, which leaves room for larger letters and for the gap before ABORT
 			place(help, UDim2.fromOffset(0, 0), UDim2.fromOffset(62, keyH))
-			place(lure, UDim2.fromOffset(68, 0), UDim2.fromOffset(78, keyH))
-			place(abort, UDim2.fromOffset(152, 0), UDim2.new(1, -152, 0, keyH))
+			place(lure, UDim2.fromOffset(68, 0), UDim2.fromOffset(66, keyH))
+			place(abort, UDim2.fromOffset(154, 0), UDim2.new(1, -154, 0, keyH))
 		else
 			place(help, UDim2.fromOffset(0, 0), UDim2.fromOffset(72, keyH))
 			place(abort, UDim2.fromOffset(78, 0), UDim2.new(1, -78, 0, keyH))
@@ -2831,7 +3016,7 @@ local function applyCardLayout()
 	-- between the goal and the unit keys. A screen too narrow for four thumb keys per half stacks the groups.
 	local tb = tuneBody
 	if tb then
-		local bodyW = sg.AbsoluteSize.X / s * 0.96 - 24 - bodyX
+		local bodyW = sg.AbsoluteSize.X / s * COMPACT_CARD_W - 24 - bodyX
 		local halves = bodyW >= 2 * (4 * keyH + 15) + 12
 		local groupH = 40 + keyH
 		local scopeH = math.max(innerH - keyH - 10 - (if halves then groupH else 2 * groupH + 6) - 8, 80)
@@ -2851,22 +3036,25 @@ local function applyCardLayout()
 					growKey(ch, keyH)
 					if ch:IsA("GuiButton") then
 						local coarse = string.sub(ch.Name, -3) == "Big"
-						local small = math.max(keyH, (rowW - 15) * 0.21)
+						local small = math.max(keyH, (rowW - 15) * 0.245)
 						place(ch, nil, UDim2.fromOffset(math.floor(if coarse then small else (rowW - 15) / 2 - small), keyH))
 					end
 				end
 			end
 		end
 		local dial = tb:FindFirstChild("MatchDial")
-		local dialTop, dialH = 172, 98 -- the value sits under the needle's lowest swing
+		local dialTop = 178
 		if dial and dial:IsA("GuiObject") then
 			local room = innerH - keysH - 8 - dialTop
-			dial.Visible = room >= dialH
-			local seat = dial:FindFirstChild("Seat")
-			if seat and seat:IsA("Frame") then seat.Visible = false end -- the column is its frame here
+			local dialH = math.min(room, 116)
+			dial.Visible = dialH >= 80
+			-- Wide and low here: paper right across the body, the scale on its left and the reading on its right
 			place(dial, UDim2.fromOffset(-bodyX, dialTop + math.max(0, (room - dialH) / 2)), UDim2.fromOffset(COMPACT_HEADER_W, dialH), Vector2.zero)
-			place(dial:FindFirstChild("Face"), UDim2.new(0.5, 0, 0, 0), UDim2.fromOffset(176, 79))
-			place(dial:FindFirstChild("MatchValue"), UDim2.new(0.5, 0, 0, 76))
+			local paper = dial:FindFirstChild("Paper")
+			local paperH = dialH - 12
+			place(paper, UDim2.fromOffset(6, 6), UDim2.new(1, -12, 0, paperH))
+			place(if paper then paper:FindFirstChild("Face") else nil, UDim2.new(0, paperH * 0.62 + 6, 0.5, 0), UDim2.fromOffset(paperH * 1.24, paperH))
+			place(dial:FindFirstChild("MatchValue"), UDim2.new(1, -44, 0.5, -26), UDim2.fromOffset(72, 52))
 		end
 	end
 	-- Act 2 filter: the channel cards stay stacked at full width (side by side truncates the telemetry
