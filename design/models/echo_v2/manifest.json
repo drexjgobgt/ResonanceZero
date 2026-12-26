@@ -1,0 +1,737 @@
+{
+ "asset": "RZ_ENT_Echo_v4 (echo_v2 organic)",
+ "units": "studs",
+ "axes": "Roblox: +Y up, front = -Z, suffix L = +X (same as rig v3)",
+ "hrp_origin": "HumanoidRootPart centre, sole at HRP y -4.64 (same as rig v3)",
+ "rest_height": 8.785,
+ "total_triangles": 29798,
+ "notes": {
+  "center_hrp": "bounding box centre in HRP space. CFrame.new(center_hrp) is the rest CFrame of the MeshPart relative to HRP, which is what the controller stores as restLocal (its Motor6D C0, Part0 = HRP).",
+  "motor_C0_from_parent": "only for a true parent-child joint chain: C0 = pivot in the parent part's space, C1 = pivot in the child's space, no rotation."
+ },
+ "textures": {
+  "ColorMap": "textures/echo_color.png",
+  "NormalMap": "textures/echo_normal.png (OpenGL, +Y)",
+  "RoughnessMap": "textures/echo_roughness.png",
+  "MetalnessMap": null
+ },
+ "joint_attributes": {
+  "J_Neck": [
+   0.0,
+   3.18,
+   -0.68
+  ],
+  "J_Pelvis": [
+   0.0,
+   0.36,
+   0.06
+  ],
+  "J_ShoulderL": [
+   0.98,
+   2.48,
+   -0.12
+  ],
+  "J_ShoulderR": [
+   -0.98,
+   2.38,
+   -0.14
+  ],
+  "J_ElbowL": [
+   1.27,
+   0.72,
+   0.08
+  ],
+  "J_ElbowR": [
+   -1.26,
+   0.62,
+   0.06
+  ],
+  "J_WristL": [
+   1.36,
+   -1.59,
+   -0.04
+  ],
+  "J_WristR": [
+   -1.38,
+   -1.9,
+   -0.06
+  ],
+  "J_HipL": [
+   0.36,
+   -0.45,
+   0.02
+  ],
+  "J_HipR": [
+   -0.36,
+   -0.45,
+   0.02
+  ],
+  "J_KneeL": [
+   0.42,
+   -2.36,
+   0.02
+  ],
+  "J_KneeR": [
+   -0.42,
+   -2.36,
+   0.02
+  ],
+  "J_AnkleL": [
+   0.42,
+   -4.28,
+   0.02
+  ],
+  "J_AnkleR": [
+   -0.42,
+   -4.28,
+   0.02
+  ],
+  "J_Jaw": [
+   0.0,
+   3.28,
+   -0.84
+  ]
+ },
+ "parts": [
+  {
+   "name": "echo_clawsL",
+   "triangles": 2500,
+   "size": [
+    0.485,
+    1.3699,
+    0.446
+   ],
+   "joint": "WristL",
+   "pivot_hrp": [
+    1.36,
+    -1.59,
+    -0.04
+   ],
+   "center_hrp": [
+    1.3668,
+    -2.2213,
+    0.0994
+   ],
+   "pivot_in_part": [
+    -0.0068,
+    0.6313,
+    -0.1394
+   ],
+   "parent": "echo_farmL",
+   "open_or_nonmanifold_edges": 0,
+   "degenerate_faces": 0,
+   "volume": 0.0194,
+   "uv_in_0_1": true,
+   "motor_C0_from_parent": [
+    0.0495,
+    -1.1708,
+    -0.0918
+   ],
+   "motor_C1": [
+    -0.0068,
+    0.6313,
+    -0.1394
+   ]
+  },
+  {
+   "name": "echo_clawsR",
+   "triangles": 2500,
+   "size": [
+    0.5315,
+    1.5341,
+    0.563
+   ],
+   "joint": "WristR",
+   "pivot_hrp": [
+    -1.38,
+    -1.9,
+    -0.06
+   ],
+   "center_hrp": [
+    -1.3868,
+    -2.6115,
+    0.0717
+   ],
+   "pivot_in_part": [
+    0.0068,
+    0.7115,
+    -0.1317
+   ],
+   "parent": "echo_farmR",
+   "open_or_nonmanifold_edges": 0,
+   "degenerate_faces": 0,
+   "volume": 0.0242,
+   "uv_in_0_1": true,
+   "motor_C0_from_parent": [
+    -0.0665,
+    -1.2748,
+    -0.0888
+   ],
+   "motor_C1": [
+    0.0068,
+    0.7115,
+    -0.1317
+   ]
+  },
+  {
+   "name": "echo_farmL",
+   "triangles": 1100,
+   "size": [
+    0.3412,
+    2.4511,
+    0.3454
+   ],
+   "joint": "ElbowL",
+   "pivot_hrp": [
+    1.27,
+    0.72,
+    0.08
+   ],
+   "center_hrp": [
+    1.3105,
+    -0.4192,
+    0.0518
+   ],
+   "pivot_in_part": [
+    -0.0405,
+    1.1392,
+    0.0282
+   ],
+   "parent": "echo_uarmL",
+   "open_or_nonmanifold_edges": 0,
+   "degenerate_faces": 0,
+   "volume": 0.0711,
+   "uv_in_0_1": true,
+   "motor_C0_from_parent": [
+    0.1782,
+    -0.9367,
+    0.1199
+   ],
+   "motor_C1": [
+    -0.0405,
+    1.1392,
+    0.0282
+   ]
+  },
+  {
+   "name": "echo_farmR",
+   "triangles": 1100,
+   "size": [
+    0.379,
+    2.6612,
+    0.3458
+   ],
+   "joint": "ElbowR",
+   "pivot_hrp": [
+    -1.26,
+    0.62,
+    0.06
+   ],
+   "center_hrp": [
+    -1.3135,
+    -0.6252,
+    0.0288
+   ],
+   "pivot_in_part": [
+    0.0535,
+    1.2452,
+    0.0312
+   ],
+   "parent": "echo_uarmR",
+   "open_or_nonmanifold_edges": 0,
+   "degenerate_faces": 0,
+   "volume": 0.078,
+   "uv_in_0_1": true,
+   "motor_C0_from_parent": [
+    -0.1684,
+    -0.934,
+    0.1224
+   ],
+   "motor_C1": [
+    0.0535,
+    1.2452,
+    0.0312
+   ]
+  },
+  {
+   "name": "echo_footL",
+   "triangles": 950,
+   "size": [
+    0.3713,
+    0.427,
+    1.1856
+   ],
+   "joint": "AnkleL",
+   "pivot_hrp": [
+    0.42,
+    -4.28,
+    0.02
+   ],
+   "center_hrp": [
+    0.469,
+    -4.4234,
+    -0.3818
+   ],
+   "pivot_in_part": [
+    -0.049,
+    0.1434,
+    0.4018
+   ],
+   "parent": "echo_shinL",
+   "open_or_nonmanifold_edges": 0,
+   "degenerate_faces": 0,
+   "volume": 0.0336,
+   "uv_in_0_1": true,
+   "motor_C0_from_parent": [
+    0.001,
+    -0.9747,
+    -0.0145
+   ],
+   "motor_C1": [
+    -0.049,
+    0.1434,
+    0.4018
+   ]
+  },
+  {
+   "name": "echo_footR",
+   "triangles": 950,
+   "size": [
+    0.3514,
+    0.4261,
+    1.1798
+   ],
+   "joint": "AnkleR",
+   "pivot_hrp": [
+    -0.42,
+    -4.28,
+    0.02
+   ],
+   "center_hrp": [
+    -0.465,
+    -4.4231,
+    -0.3793
+   ],
+   "pivot_in_part": [
+    0.045,
+    0.1431,
+    0.3993
+   ],
+   "parent": "echo_shinR",
+   "open_or_nonmanifold_edges": 0,
+   "degenerate_faces": 0,
+   "volume": 0.0326,
+   "uv_in_0_1": true,
+   "motor_C0_from_parent": [
+    0.0059,
+    -0.9745,
+    -0.0137
+   ],
+   "motor_C1": [
+    0.045,
+    0.1431,
+    0.3993
+   ]
+  },
+  {
+   "name": "echo_head",
+   "triangles": 5600,
+   "size": [
+    1.1064,
+    1.4199,
+    1.1426
+   ],
+   "joint": "Neck",
+   "pivot_hrp": [
+    0.0,
+    3.18,
+    -0.68
+   ],
+   "center_hrp": [
+    0.0366,
+    3.4382,
+    -0.8157
+   ],
+   "pivot_in_part": [
+    -0.0366,
+    -0.2582,
+    0.1357
+   ],
+   "parent": "echo_torso",
+   "open_or_nonmanifold_edges": 0,
+   "degenerate_faces": 0,
+   "volume": 0.4901,
+   "uv_in_0_1": true,
+   "motor_C0_from_parent": [
+    0.0033,
+    1.4374,
+    -0.6836
+   ],
+   "motor_C1": [
+    -0.0366,
+    -0.2582,
+    0.1357
+   ]
+  },
+  {
+   "name": "echo_jaw",
+   "triangles": 2300,
+   "size": [
+    0.537,
+    0.7138,
+    0.6266
+   ],
+   "joint": "Jaw",
+   "pivot_hrp": [
+    0.0,
+    3.28,
+    -0.84
+   ],
+   "center_hrp": [
+    0.0015,
+    3.2151,
+    -1.0666
+   ],
+   "pivot_in_part": [
+    -0.0015,
+    0.0649,
+    0.2266
+   ],
+   "parent": "echo_head",
+   "open_or_nonmanifold_edges": 0,
+   "degenerate_faces": 0,
+   "volume": 0.0313,
+   "uv_in_0_1": true,
+   "motor_C0_from_parent": [
+    -0.0366,
+    -0.1582,
+    -0.0243
+   ],
+   "motor_C1": [
+    -0.0015,
+    0.0649,
+    0.2266
+   ]
+  },
+  {
+   "name": "echo_pelvis",
+   "triangles": 1300,
+   "size": [
+    1.1831,
+    1.1891,
+    0.6237
+   ],
+   "joint": "HipCenter",
+   "pivot_hrp": [
+    0.0,
+    -0.45,
+    0.02
+   ],
+   "center_hrp": [
+    -0.0029,
+    -0.0215,
+    0.0621
+   ],
+   "pivot_in_part": [
+    0.0029,
+    -0.4285,
+    -0.0421
+   ],
+   "parent": "HumanoidRootPart",
+   "open_or_nonmanifold_edges": 0,
+   "degenerate_faces": 0,
+   "volume": 0.3874,
+   "uv_in_0_1": true,
+   "motor_C0_from_parent": [
+    0.0,
+    -0.45,
+    0.02
+   ],
+   "motor_C1": [
+    0.0029,
+    -0.4285,
+    -0.0421
+   ]
+  },
+  {
+   "name": "echo_shinL",
+   "triangles": 950,
+   "size": [
+    0.2818,
+    2.0888,
+    0.3058
+   ],
+   "joint": "KneeL",
+   "pivot_hrp": [
+    0.42,
+    -2.36,
+    0.02
+   ],
+   "center_hrp": [
+    0.419,
+    -3.3053,
+    0.0345
+   ],
+   "pivot_in_part": [
+    0.001,
+    0.9453,
+    -0.0145
+   ],
+   "parent": "echo_thighL",
+   "open_or_nonmanifold_edges": 0,
+   "degenerate_faces": 0,
+   "volume": 0.0526,
+   "uv_in_0_1": true,
+   "motor_C0_from_parent": [
+    0.0317,
+    -0.9818,
+    0.0007
+   ],
+   "motor_C1": [
+    0.001,
+    0.9453,
+    -0.0145
+   ]
+  },
+  {
+   "name": "echo_shinR",
+   "triangles": 950,
+   "size": [
+    0.2803,
+    2.0928,
+    0.3208
+   ],
+   "joint": "KneeR",
+   "pivot_hrp": [
+    -0.42,
+    -2.36,
+    0.02
+   ],
+   "center_hrp": [
+    -0.4259,
+    -3.3055,
+    0.0337
+   ],
+   "pivot_in_part": [
+    0.0059,
+    0.9455,
+    -0.0137
+   ],
+   "parent": "echo_thighR",
+   "open_or_nonmanifold_edges": 0,
+   "degenerate_faces": 0,
+   "volume": 0.0529,
+   "uv_in_0_1": true,
+   "motor_C0_from_parent": [
+    -0.0323,
+    -0.9822,
+    0.0078
+   ],
+   "motor_C1": [
+    0.0059,
+    0.9455,
+    -0.0137
+   ]
+  },
+  {
+   "name": "echo_thighL",
+   "triangles": 1000,
+   "size": [
+    0.419,
+    2.1763,
+    0.4
+   ],
+   "joint": "HipL",
+   "pivot_hrp": [
+    0.36,
+    -0.45,
+    0.02
+   ],
+   "center_hrp": [
+    0.3883,
+    -1.3782,
+    0.0193
+   ],
+   "pivot_in_part": [
+    -0.0283,
+    0.9282,
+    0.0007
+   ],
+   "parent": "HumanoidRootPart",
+   "open_or_nonmanifold_edges": 0,
+   "degenerate_faces": 0,
+   "volume": 0.1317,
+   "uv_in_0_1": true,
+   "motor_C0_from_parent": [
+    0.36,
+    -0.45,
+    0.02
+   ],
+   "motor_C1": [
+    -0.0283,
+    0.9282,
+    0.0007
+   ]
+  },
+  {
+   "name": "echo_thighR",
+   "triangles": 1000,
+   "size": [
+    0.421,
+    2.1785,
+    0.3983
+   ],
+   "joint": "HipR",
+   "pivot_hrp": [
+    -0.36,
+    -0.45,
+    0.02
+   ],
+   "center_hrp": [
+    -0.3877,
+    -1.3778,
+    0.0122
+   ],
+   "pivot_in_part": [
+    0.0277,
+    0.9278,
+    0.0078
+   ],
+   "parent": "HumanoidRootPart",
+   "open_or_nonmanifold_edges": 0,
+   "degenerate_faces": 0,
+   "volume": 0.1339,
+   "uv_in_0_1": true,
+   "motor_C0_from_parent": [
+    -0.36,
+    -0.45,
+    0.02
+   ],
+   "motor_C1": [
+    0.0277,
+    0.9278,
+    0.0078
+   ]
+  },
+  {
+   "name": "echo_torso",
+   "triangles": 5600,
+   "size": [
+    2.2721,
+    3.1945,
+    1.6425
+   ],
+   "joint": "Pelvis",
+   "pivot_hrp": [
+    0.0,
+    0.36,
+    0.06
+   ],
+   "center_hrp": [
+    -0.0033,
+    1.7426,
+    0.0036
+   ],
+   "pivot_in_part": [
+    0.0033,
+    -1.3826,
+    0.0564
+   ],
+   "parent": "HumanoidRootPart",
+   "open_or_nonmanifold_edges": 0,
+   "degenerate_faces": 0,
+   "volume": 2.4328,
+   "uv_in_0_1": true,
+   "motor_C0_from_parent": [
+    0.0,
+    0.36,
+    0.06
+   ],
+   "motor_C1": [
+    0.0033,
+    -1.3826,
+    0.0564
+   ]
+  },
+  {
+   "name": "echo_uarmL",
+   "triangles": 998,
+   "size": [
+    0.6263,
+    2.0531,
+    0.5483
+   ],
+   "joint": "ShoulderL",
+   "pivot_hrp": [
+    0.98,
+    2.48,
+    -0.12
+   ],
+   "center_hrp": [
+    1.0918,
+    1.6567,
+    -0.0399
+   ],
+   "pivot_in_part": [
+    -0.1118,
+    0.8233,
+    -0.0801
+   ],
+   "parent": "echo_torso",
+   "open_or_nonmanifold_edges": 0,
+   "degenerate_faces": 0,
+   "volume": 0.1102,
+   "uv_in_0_1": true,
+   "motor_C0_from_parent": [
+    0.9833,
+    0.7374,
+    -0.1236
+   ],
+   "motor_C1": [
+    -0.1118,
+    0.8233,
+    -0.0801
+   ]
+  },
+  {
+   "name": "echo_uarmR",
+   "triangles": 1000,
+   "size": [
+    0.6028,
+    2.0466,
+    0.5552
+   ],
+   "joint": "ShoulderR",
+   "pivot_hrp": [
+    -0.98,
+    2.38,
+    -0.14
+   ],
+   "center_hrp": [
+    -1.0916,
+    1.554,
+    -0.0624
+   ],
+   "pivot_in_part": [
+    0.1116,
+    0.826,
+    -0.0776
+   ],
+   "parent": "echo_torso",
+   "open_or_nonmanifold_edges": 0,
+   "degenerate_faces": 0,
+   "volume": 0.112,
+   "uv_in_0_1": true,
+   "motor_C0_from_parent": [
+    -0.9767,
+    0.6374,
+    -0.1436
+   ],
+   "motor_C1": [
+    0.1116,
+    0.826,
+    -0.0776
+   ]
+  }
+ ]
+}
