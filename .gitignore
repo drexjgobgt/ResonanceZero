@@ -15,3 +15,5 @@ assets/images/jumpscare/raw_*/
 gauntlet/refs/
 gauntlet/captures/
 gauntlet/judge/
+
+gauntlet/.studio_lock*
