@@ -39,11 +39,13 @@ local INNER_W = PANEL_W - 32
 local LABEL_W = 78
 local CTRL_W = INNER_W - LABEL_W
 local PENDING_TIMEOUT = 4.0
-local FOLD_W = 84
+local FOLD_W = 104
 -- Touch (landscape phone): settings and invites sit side by side so the console fits under the top
 -- bar, and the squad cells are 52 units wide (~45 px at the phone UIScale) instead of 36.
 local TOUCH_LABEL_W = 64
 local TOUCH_CELL_W = 52
+-- Phones draw this gui at ~0.84: 53 units come out at 44 px
+local TOUCH_ROW_H = 53
 local TOUCH_INNER_W = TOUCH_LABEL_W + MAX * TOUCH_CELL_W + 4 * (MAX - 1)
 local INVITE_COOLDOWN = Config.QueueHostInviteDuration or 30
 
@@ -433,6 +435,7 @@ local function rebuildInviteList(force: boolean)
 	local key = table.concat(keyParts, ",")
 	if key == inviteRowsKey and not force then return end
 	inviteRowsKey = key
+	local rowH = if columnsOn then TOUCH_ROW_H else 36
 
 	for _, ch in ipairs(list:GetChildren()) do
 		if ch:IsA("Frame") then ch:Destroy() end
@@ -441,7 +444,7 @@ local function rebuildInviteList(force: boolean)
 		local row = Instance.new("Frame")
 		row.Name = "Invite_" .. p.UserId
 		row.LayoutOrder = i
-		row.Size = UDim2.new(1, -6, 0, 36)
+		row.Size = UDim2.new(1, -6, 0, rowH)
 		row.BackgroundTransparency = 1
 		row.Parent = list
 		local name = mkLabel(row, "Name", p.DisplayName, F.Body, 15, P.Bone)
@@ -449,7 +452,7 @@ local function rebuildInviteList(force: boolean)
 		name.TextTruncate = Enum.TextTruncate.AtEnd
 		local sent = inviteSentAt[p.UserId]
 		local isSent = sent ~= nil and now - sent < INVITE_COOLDOWN
-		local btn = mkButton(row, "InviteButton", if isSent then "SENT" else "INVITE", 88, 36, F.Button, 15)
+		local btn = mkButton(row, "InviteButton", if isSent then "SENT" else "INVITE", 88, rowH, F.Button, 15)
 		btn.AnchorPoint = Vector2.new(1, 0)
 		btn.Position = UDim2.new(1, 0, 0, 0)
 		btn.Active = not isSent
@@ -657,7 +660,7 @@ local function build()
 	end)
 	primaryBtn = prim
 
-	local fold = mkButton(ar, "SetupToggle", "SETUP", FOLD_W, 48, F.Button, 15)
+	local fold = mkButton(ar, "SetupToggle", "SETUP", FOLD_W, 48, F.Button, 20)
 	fold.LayoutOrder = 2
 	fold.Visible = false
 	fold.Activated:Connect(function()
@@ -678,7 +681,7 @@ end
 
 -- Resize everything in the settings column to a new inner width; row controls split what is left
 -- after the row label evenly.
-local function setInnerWidth(w: number, labelW: number)
+local function setInnerWidth(w: number, labelW: number, rowH: number)
 	innerW = w
 	for _, l in ipairs({ titleLbl, subLbl }) do
 		if l then l.Size = UDim2.fromOffset(w, l.Size.Y.Offset) end
@@ -686,20 +689,20 @@ local function setInnerWidth(w: number, labelW: number)
 	if divider then divider.Size = UDim2.fromOffset(w, 1) end
 	for _, row in ipairs({ sizeRow, modeRow, accessRow }) do
 		if row then
-			row.Size = UDim2.fromOffset(w, 44)
+			row.Size = UDim2.fromOffset(w, rowH)
 			local lbl = row:FindFirstChild("Label") :: TextLabel?
-			if lbl then lbl.Size = UDim2.fromOffset(labelW, 44) end
+			if lbl then lbl.Size = UDim2.fromOffset(labelW, rowH) end
 			local ctrl = row:FindFirstChild("Controls") :: Frame?
 			if ctrl then
 				local ctrlW = w - labelW
 				ctrl.Position = UDim2.fromOffset(labelW, 0)
-				ctrl.Size = UDim2.fromOffset(ctrlW, 44)
+				ctrl.Size = UDim2.fromOffset(ctrlW, rowH)
 				local btns = {}
 				for _, b in ipairs(ctrl:GetChildren()) do
 					if b:IsA("TextButton") then table.insert(btns, b) end
 				end
 				local cellW = math.floor((ctrlW - 4 * (#btns - 1)) / math.max(#btns, 1))
-				for _, b in ipairs(btns) do b.Size = UDim2.fromOffset(cellW, 44) end
+				for _, b in ipairs(btns) do b.Size = UDim2.fromOffset(cellW, rowH) end
 			end
 		end
 	end
@@ -728,7 +731,18 @@ local function setColumns(on: boolean)
 		pad.PaddingBottom = UDim.new(0, v)
 		p.Size = if on then UDim2.new() else UDim2.fromOffset(PANEL_W, 0)
 		p.AutomaticSize = if on then Enum.AutomaticSize.XY else Enum.AutomaticSize.Y
-		if on then setInnerWidth(TOUCH_INNER_W, TOUCH_LABEL_W) else setInnerWidth(INNER_W, LABEL_W) end
+		if on then setInnerWidth(TOUCH_INNER_W, TOUCH_LABEL_W, TOUCH_ROW_H) else setInnerWidth(INNER_W, LABEL_W, 44) end
+		local ih = inviteHeader
+		if ih then
+			local h = if on then TOUCH_ROW_H else 36
+			ih.Size = UDim2.fromOffset(INNER_W, h)
+			for _, c in ipairs(ih:GetChildren()) do
+				if c:IsA("GuiObject") then c.Size = UDim2.fromOffset(c.Size.X.Offset, h) end
+			end
+		end
+		if inviteList then inviteList.Size = UDim2.fromOffset(INNER_W, if on then 2 * TOUCH_ROW_H + 4 else 76) end
+		inviteRowsKey = ""
+		if inviteHeader and inviteHeader.Visible then rebuildInviteList(true) end -- same rows, new height
 	end
 	local fb = feedbackLbl
 	side.Visible = on and ((inviteHeader ~= nil and inviteHeader.Visible) or (fb ~= nil and fb.Visible))

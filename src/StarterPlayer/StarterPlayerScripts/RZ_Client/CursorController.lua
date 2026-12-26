@@ -25,16 +25,20 @@ local isFirstPersonMatch = false
 local wasLockedFirstPerson = false
 local crosshairAllowed = false
 
+local COVERING_GUIS = { "ChallengeGui", "StoreGui", "MainMenuGui", "RZ_CutsceneGui" }
+local COVERING_FX = { "JumpscareOverlay", "ActTitleCard" }
+
 -- Track visible ProximityPrompts for subtle interactable crosshair highlight
 local shownPrompts: { [ProximityPrompt]: boolean } = {}
 local isInteractHover = false
+local DOT_REST = 0.4 -- in play the dot only marks the centre; it brightens when something can be used
 
 -- UI references
 local crosshairGui: ScreenGui? = nil
 local modalUnlockBtn: TextButton? = nil
 local crosshairRoot: Frame? = nil
 local reticleScale: UIScale? = nil
-local reticleIcon: ImageLabel? = nil
+local reticleDot: Frame? = nil
 local freeCursorPill: Frame? = nil
 local freeCursorLabel: TextLabel? = nil
 
@@ -73,14 +77,13 @@ local function updateCrosshairStyle(interactHover: boolean)
 	isInteractHover = interactHover
 
 	local col = if interactHover then UiTheme.Palette.Signal else UiTheme.Palette.Bone
-	local trans = if interactHover then 0.0 else 0.22
-	if reticleIcon then
-		reticleIcon.ImageColor3 = col
-		reticleIcon.ImageTransparency = trans
+	if reticleDot then
+		reticleDot.BackgroundColor3 = col
+		reticleDot.BackgroundTransparency = if interactHover then 0 else DOT_REST
 	end
 
 	if reticleScale then
-		local targetScale = if interactHover then 1.24 else 1.0
+		local targetScale = if interactHover then 1.5 else 1.0
 		local reduced = GuiService.ReducedMotionEnabled or (localPlayer:GetAttribute("ReduceFlashing") == true)
 		if reduced then
 			reticleScale.Scale = targetScale
@@ -109,6 +112,29 @@ local function hasBlockingModalReason(): boolean
 		or unlockReasons.Minigame == true
 		or unlockReasons.EscMenu == true
 		or unlockReasons.ChatFocus == true
+end
+
+-- Anything drawn over the view hides the dot: panels, menus, cutscenes, the act title and every scare that takes
+-- the screen. The scare raises OverlayFxGui to 120 for as long as it holds the view.
+local function isViewCovered(): boolean
+	if localPlayer:GetAttribute("InMenu") == true or localPlayer:GetAttribute("InCutscene") == true then
+		return true
+	end
+	local pg = localPlayer:FindFirstChild("PlayerGui")
+	if not pg then return false end
+	for _, name in ipairs(COVERING_GUIS) do
+		local gui = pg:FindFirstChild(name)
+		if gui and gui:IsA("ScreenGui") and gui.Enabled then return true end
+	end
+	local fx = pg:FindFirstChild("OverlayFxGui")
+	if fx and fx:IsA("ScreenGui") then
+		if fx.DisplayOrder >= 120 then return true end
+		for _, name in ipairs(COVERING_FX) do
+			local layer = fx:FindFirstChild(name)
+			if layer and layer:IsA("GuiObject") and layer.Visible then return true end
+		end
+	end
+	return false
 end
 
 local function applyCursorAndCameraState()
@@ -174,7 +200,7 @@ local function applyCursorAndCameraState()
 	end
 
 	-- Crosshair visible only in Act1-Act3 first-person when no modal/unlock reason is active
-	local showCrosshair = crosshairAllowed and isFirstPersonMatch and not hasAnyUnlockReason()
+	local showCrosshair = crosshairAllowed and isFirstPersonMatch and not hasAnyUnlockReason() and not isViewCovered()
 	if crosshairRoot then
 		crosshairRoot.Visible = showCrosshair
 	end
@@ -319,22 +345,27 @@ local function buildCrosshairGui()
 	sc.Parent = root
 	reticleScale = sc
 
-	local icon = Instance.new("ImageLabel")
-	icon.Name = "ReticleIcon"
-	icon.AnchorPoint = Vector2.new(0.5, 0.5)
-	icon.Position = UDim2.fromScale(0.5, 0.5)
-	icon.Size = UDim2.fromScale(1, 1)
-	icon.BackgroundTransparency = 1
-	icon.BorderSizePixel = 0
-	icon.Image = UiTheme.Icons.reticle
-	icon.ImageColor3 = UiTheme.Palette.Bone
-	icon.ImageTransparency = 0.22
-	icon.ScaleType = Enum.ScaleType.Fit
-	icon.Active = false
-	icon.Interactable = false
-	icon.ZIndex = 6
-	icon.Parent = root
-	reticleIcon = icon
+	-- A dot, not a ring: a ring drew a target over every scene
+	local dot = Instance.new("Frame")
+	dot.Name = "ReticleDot"
+	dot.AnchorPoint = Vector2.new(0.5, 0.5)
+	dot.Position = UDim2.fromScale(0.5, 0.5)
+	dot.Size = UDim2.fromOffset(4, 4)
+	dot.BackgroundColor3 = UiTheme.Palette.Bone
+	dot.BackgroundTransparency = DOT_REST
+	dot.BorderSizePixel = 0
+	dot.Active = false
+	dot.Interactable = false
+	dot.ZIndex = 6
+	dot.Parent = root
+	local round = Instance.new("UICorner")
+	round.CornerRadius = UDim.new(1, 0)
+	round.Parent = dot
+	local rim = Instance.new("UIStroke")
+	rim.Color = Color3.new(0, 0, 0)
+	rim.Transparency = 0.5
+	rim.Parent = dot
+	reticleDot = dot
 
 	-- Manual Alt Free-Cursor indicator box (flat facility terminal, positioned below TopbarInset)
 	local pill = Instance.new("Frame")

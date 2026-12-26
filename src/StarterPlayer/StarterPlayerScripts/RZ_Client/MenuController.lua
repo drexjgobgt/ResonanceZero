@@ -695,6 +695,19 @@ local function dressMenuSet(root: Folder, token: number)
 		local paint = Color3.fromRGB(46, 50, 48)
 		setPart(root, "DeskEnd", Vector3.new(4.3, 4.3, 0.6), Vector3.new(6.7, 2.15, -13.1), paint, Enum.Material.SmoothPlastic)
 		setPart(root, "DeskEndEdge", Vector3.new(4.4, 0.14, 0.7), Vector3.new(6.7, 4.32, -13.1), Color3.fromRGB(82, 58, 42), Enum.Material.CorrodedMetal)
+		-- What faces the camera there: a recessed service door with louvres, a hinge strip and a latch. Kept near black:
+		-- the lit doorway is the one bright shape, and the worn top edge is enough to say desk
+		local rust = Color3.fromRGB(82, 58, 42)
+		setPart(root, "DeskDoor", Vector3.new(2.9, 3.2, 0.1), Vector3.new(6.5, 2.15, -12.78), Color3.fromRGB(34, 36, 34), Enum.Material.SmoothPlastic)
+		for i = 0, 4 do
+			local slat = setPart(root, "DeskLouvre", Vector3.new(2.2, 0.08, 0.2), Vector3.new(6.5, 2.5 + i * 0.24, -12.7), Color3.fromRGB(24, 26, 25), Enum.Material.SmoothPlastic)
+			slat.CFrame *= CFrame.Angles(math.rad(35), 0, 0)
+		end
+		setPart(root, "DeskHinge", Vector3.new(0.14, 3.2, 0.16), Vector3.new(7.98, 2.15, -12.74), rust, Enum.Material.CorrodedMetal)
+		setPart(root, "DeskLatch", Vector3.new(0.16, 0.5, 0.2), Vector3.new(5.3, 2.0, -12.7), rust, Enum.Material.CorrodedMetal)
+		local spill = setPart(root, "DeskSpill", Vector3.new(0.2, 0.2, 0.2), Vector3.new(4.2, 5.4, -8.6), paint, Enum.Material.SmoothPlastic)
+		spill.Transparency = 1
+		hallLights[addPoint(spill, Color3.fromRGB(176, 170, 156), 0.7, 9)] = 0.7
 		setPart(root, "DeskKick", Vector3.new(0.14, 0.5, 13), Vector3.new(4.55, 0.3, -20), Color3.fromRGB(82, 58, 42), Enum.Material.CorrodedMetal)
 		local wave = c:FindFirstChild("tx_wave", true)
 		if wave and wave:IsA("BasePart") then
@@ -907,10 +920,10 @@ end
 type FigureBeat = { at: Vector3, turn: number, shadow: number, pose: LiftSceneController.EchoPose } -- shadow: its length against the body's height
 local FIGURE_BEATS: { FigureBeat | false } = {
 	-- In front of the doorway, head on one side, listening. Back straight, so the head stands clear of the shoulders;
-	-- arms off the body, so the shadow on the floor shows the claws
+	-- both arms held out with the claws open, the same shape the shadow lays on the floor
 	{ at = Vector3.new(0.45, 0, -38), turn = 172, shadow = 3, pose = {
 		crouch = 0.3, lean = 0.2, twist = -0.2, headPitch = -0.12, headYaw = 0.25, headRoll = 0.4, jaw = 0.1,
-		armFwdL = 0.12, armFwdR = 0.2, armOutL = 0.24, armOutR = 0.3, elbowL = 0.35, elbowR = 0.55, stanceL = -0.2, stanceR = 0.2,
+		armFwdL = 0.06, armFwdR = 0.1, armOutL = 0.4, armOutR = 0.46, elbowL = 0.12, elbowR = 0.18, stanceL = -0.2, stanceR = 0.2,
 	} },
 	false,
 	-- Closer: bent low with both arms hanging to the floor, facing the camera
@@ -921,18 +934,21 @@ local FIGURE_BEATS: { FigureBeat | false } = {
 	false,
 }
 
--- Lays the black copy down from the feet toward the camera, away from the lamp. The pose has no depth to it (arms
--- out to the sides, nothing bent forward), so squashing every part on one axis leaves a clean outline.
+-- Lays the black copy down from the feet toward the camera, away from the lamp. The outline is drawn from the figure's
+-- arms and head with nothing bent forward, so squashing every part on one axis leaves both arms and the claws clean.
 -- The lamp hangs barely above the head, so the shadow runs most of the hall and widens as it goes.
 local SHADOW_WIDEN = 0.06
+local SHADOW_SPREAD = 0.14 -- the widening opens the arms further than the body holds them
 local function layShadow(rig: LiftSceneController.EchoRig, beat: FigureBeat?)
 	if not beat then
 		for _, it in ipairs(rig.parts) do it.part.CFrame = SET_ORIGIN * CFrame.new(0, -60, 0) end
 		return
 	end
 	local p, long = beat.pose, beat.shadow
+	-- The figure faces the camera and this copy faces away, so its left arm answers for the figure's right one
 	LiftSceneController.PoseEcho(rig, CFrame.identity, {
-		headRoll = p.headRoll, armOutL = (p.armOutL or 0) + 0.3, armOutR = (p.armOutR or 0) + 0.3,
+		headRoll = -(p.headRoll or 0),
+		armOutL = (p.armOutR or 0) + SHADOW_SPREAD, armOutR = (p.armOutL or 0) + SHADOW_SPREAD,
 	})
 	local floor = SET_ORIGIN * CFrame.new(beat.at.X, 0.1, beat.at.Z) * CFrame.Angles(math.rad(90), 0, 0)
 	for _, it in ipairs(rig.parts) do
@@ -1083,13 +1099,16 @@ local function isMatchServer(): boolean
 	return workspace:GetAttribute("RZ_ServerRole") == "Match"
 end
 
--- Dead behind the player, their own head covers the departures board at the end of the lift hall. A small turn to the
--- right leaves the doorway in view and the board beside them. Set once as the menu closes; the player steers from there.
+-- The server spreads arrivals along the pad, so the view turns to the lift hall doorway from wherever this player
+-- stands. The tilt puts the departures board above their own head. Set once as the menu closes; the player steers from there.
+local HALL_DOOR = Vector3.new(0, 0, 60)
 local function faceLiftHall(cam: Camera, root: BasePart?)
 	if not root or isMatchServer() or localPlayer:GetAttribute("InMatch") == true then return end
-	local view = CFrame.lookAlong(root.Position, root.CFrame.LookVector) * CFrame.Angles(0, math.rad(-11), 0) * CFrame.Angles(math.rad(-6), 0, 0)
+	local from = root.Position
+	local view = CFrame.lookAt(from, Vector3.new(HALL_DOOR.X, from.Y, HALL_DOOR.Z)) * CFrame.Angles(math.rad(-13), 0, 0)
 	cam.CameraType = Enum.CameraType.Scriptable
-	cam.CFrame = view * CFrame.new(0, 1.5, 12)
+	-- However deep they arrive, the camera stands at the same depth, or the sign over the door leaves the top of the view
+	cam.CFrame = view * CFrame.new(0, 1.5, math.clamp(from.Z - 2, 13, 19))
 	task.spawn(function()
 		RunService.Heartbeat:Wait() -- the camera script adopts the view it finds when it takes over from Scriptable
 		if not active and cam.CameraType == Enum.CameraType.Scriptable then cam.CameraType = Enum.CameraType.Custom end

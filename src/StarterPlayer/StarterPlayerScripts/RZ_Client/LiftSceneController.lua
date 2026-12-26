@@ -359,7 +359,7 @@ local function drySkin(rig: EchoRig)
 		local map = p:GetAttribute("RZ_SkinMap")
 		if look and it.bone ~= "jaw" and p:IsA("MeshPart") and type(map) == "string" and map ~= "" then
 			p.TextureID = map
-			p.Color = look.Color:Lerp(Color3.new(), 0.25) -- dry skin catches more of the lamp than the slick one did
+			p.Color = look.Color:Lerp(Color3.fromRGB(30, 18, 15), 0.38) -- dry skin catches more of the lamp than the slick one did
 			p.Material = Enum.Material.Slate
 			look:Destroy()
 		end
@@ -512,8 +512,8 @@ local function destroyDescentFx()
 	for inst, was in pairs(fx.hidden) do
 		if inst:IsA("BasePart") or inst:IsA("Decal") then
 			inst.LocalTransparencyModifier = 0
-		elseif inst:IsA("SurfaceGui") or inst:IsA("Light") then
-			inst.Enabled = was
+		elseif (inst:IsA("SurfaceGui") or inst:IsA("Light")) and was then
+			inst.Enabled = true
 		end
 	end
 	for _, l in ipairs(fx.unshadowed) do l.Shadows = true end
@@ -534,6 +534,14 @@ local function fxPart(parent: Instance, name: string, size: Vector3, color: Colo
 	return p
 end
 
+-- Only the lobby's own lamps may be switched off for the ride. The map's belong to HorrorAtmosphereController, which
+-- streams in, replaces and retires them while the lift is moving. A light it retires is already off if the ride got
+-- there first, so nothing records the change, and switching "ours" back on at the end lit raw ceiling lamps again.
+local function isLobbyLight(l: Light): boolean
+	local lobby = workspace:FindFirstChild("Lobby")
+	return lobby ~= nil and l:IsDescendantOf(lobby)
+end
+
 -- Hides something for this client until the ride ends.
 local function hideLocally(fx: DescentFx, inst: Instance)
 	local list = inst:GetDescendants()
@@ -542,7 +550,7 @@ local function hideLocally(fx: DescentFx, inst: Instance)
 		if d:IsA("BasePart") or d:IsA("Decal") then
 			fx.hidden[d] = 0
 			d.LocalTransparencyModifier = 1
-		elseif d:IsA("SurfaceGui") or d:IsA("Light") then
+		elseif d:IsA("SurfaceGui") or (d:IsA("Light") and isLobbyLight(d)) then
 			fx.hidden[d] = d.Enabled
 			d.Enabled = false
 		end
@@ -677,10 +685,10 @@ local function breakGlass(fx: DescentFx, pane: Pane, gaps: { { Vector2 } }, plat
 		local p = Instance.new("WedgePart")
 		p.Name = "Splinter"
 		p.Size = size
-		p.Color = Color3.fromRGB(150, 164, 164)
+		-- Dark and thin: pale plates caught the cab lamps and hung a red veil over the shaft behind the creature
+		p.Color = Color3.fromRGB(46, 52, 54)
 		p.Material = Enum.Material.SmoothPlastic
 		p.Transparency = clear
-		p.Reflectance = 0.06
 		p.Anchored = true
 		p.CanCollide = false
 		p.CanQuery = false
@@ -703,7 +711,7 @@ local function breakGlass(fx: DescentFx, pane: Pane, gaps: { { Vector2 } }, plat
 		for _, tri in ipairs({ { a, b, c }, { a, c, d } }) do
 			for _, t in ipairs(triangle(tri[1], tri[2], tri[3], 0.025)) do
 				table.insert(pane.shards, {
-					part = wedge(t.size, if falls then 0.45 else 0.68), at = 0.02, vel = vel, spin = spin, pivot = pivot,
+					part = wedge(t.size, if falls then 0.8 else 0.95), at = 0.02, vel = vel, spin = spin, pivot = pivot,
 					rel = if falls then t.cf else pivot * tilt * pivot:Inverse() * t.cf,
 				})
 			end
@@ -716,8 +724,8 @@ local function breakGlass(fx: DescentFx, pane: Pane, gaps: { { Vector2 } }, plat
 		local size = rng:NextNumber(0.08, 0.24)
 		local rel = CFrame.new(at.X + rng:NextNumber(-0.4, 0.4), at.Y + rng:NextNumber(-0.5, 0.5), -0.15) * CFrame.Angles(0, 0, rng:NextNumber(0, 6.2)) * CFrame.Angles(0, math.rad(90), 0)
 		table.insert(pane.shards, {
-			part = wedge(Vector3.new(0.03, size * rng:NextNumber(0.5, 1), size), 0.35), at = 0.02, rel = rel, pivot = CFrame.new(rel.Position),
-			vel = Vector3.new(rng:NextNumber(-1.6, 1.6), rng:NextNumber(0.4, 2.6), -rng:NextNumber(1.2, 3.4)),
+			part = wedge(Vector3.new(0.03, size * rng:NextNumber(0.5, 1), size), 0.62), at = 0.02, rel = rel, pivot = CFrame.new(rel.Position),
+			vel = Vector3.new(rng:NextNumber(-2.8, -0.6), rng:NextNumber(0.4, 2.6), -rng:NextNumber(1.2, 3.4)),
 			spin = Vector3.new(rng:NextNumber(-7, 7), rng:NextNumber(-7, 7), rng:NextNumber(-7, 7)),
 		})
 	end
@@ -750,7 +758,7 @@ local function burst(host: BasePart, reduced: boolean)
 	sparks.Size = NumberSequence.new(0.11, 0.02)
 	sparks.Lifetime = NumberRange.new(0.35, 0.95)
 	sparks.Speed = NumberRange.new(5, 13)
-	sparks.SpreadAngle = Vector2.new(55, 55)
+	sparks.SpreadAngle = Vector2.new(26, 26)
 	sparks.EmissionDirection = Enum.NormalId.Front
 	sparks.Acceleration = Vector3.new(0, -24, 0)
 	sparks.Orientation = Enum.ParticleOrientation.VelocityParallel
@@ -760,12 +768,13 @@ local function burst(host: BasePart, reduced: boolean)
 	sparks.Brightness = 3
 	sparks.Rate = 0
 	local corner = Instance.new("Attachment")
-	corner.Position = Vector3.new(-PANE_W / 2, PANE_H / 2 - 0.1, -0.2)
+	-- Out and up from the torn corner, away from the face behind the glass
+	corner.CFrame = CFrame.lookAlong(Vector3.new(-PANE_W / 2, PANE_H / 2 - 0.1, -0.2), Vector3.new(-1, 0.35, -0.7))
 	corner.Parent = host
 	sparks.Parent = corner
 	sparks:Emit(34)
 	task.delay(0.42, function()
-		if sparks.Parent then sparks:Emit(16) end
+		if sparks.Parent then sparks:Emit(8) end
 	end)
 end
 
@@ -857,9 +866,9 @@ local function buildDescentFx(cab: Model?)
 	faceHost.Transparency = 1
 	local face = Instance.new("SpotLight")
 	face.Face = Enum.NormalId.Front
-	face.Angle = 34 -- head and claws only: the light runs out before the body does
+	face.Angle = 31 -- head and claws only: the light runs out before the body does
 	face.Range = 14
-	face.Color = Color3.fromRGB(255, 214, 184)
+	face.Color = Color3.fromRGB(255, 204, 166)
 	face.Brightness = 0
 	face.Shadows = true
 	face.Parent = faceHost
@@ -869,9 +878,9 @@ local function buildDescentFx(cab: Model?)
 	rimHost.Transparency = 1
 	local rim = Instance.new("SpotLight")
 	rim.Face = Enum.NormalId.Front
-	rim.Angle = 80
-	rim.Range = 12
-	rim.Color = Color3.fromRGB(255, 82, 40)
+	rim.Angle = 62
+	rim.Range = 9
+	rim.Color = Color3.fromRGB(255, 122, 62) -- rust lamp light: it also falls on the sill and the head of the opening
 	rim.Brightness = 0
 	rim.Shadows = false
 	rim.Parent = rimHost
@@ -896,8 +905,8 @@ local function buildDescentFx(cab: Model?)
 		end
 	end
 
-	-- Behind closed doors the lobby and the map still cost their shadow maps: 38 ms a frame with them, 24 without.
-	-- Their lamps go out for this client until the ride ends, and the four cab lamps light it without shadows.
+	-- Behind closed doors the lobby still costs its shadow maps: 38 ms a frame with them, 24 without.
+	-- Its lamps go out for this client until the ride ends, and the four cab lamps light it without shadows.
 	for _, l in ipairs(workspace:GetDescendants()) do
 		if not l:IsA("Light") then continue end
 		if l:IsDescendantOf(cab) then
@@ -905,13 +914,9 @@ local function buildDescentFx(cab: Model?)
 				l.Shadows = false
 				table.insert(fx.unshadowed, l)
 			end
-		elseif l.Enabled and fx.hidden[l] == nil then
-			local m = l:FindFirstAncestorOfClass("Model")
-			while m and not m:FindFirstChildOfClass("Humanoid") do m = m:FindFirstAncestorOfClass("Model") end
-			if not m then -- a player's torch stays on
-				fx.hidden[l] = true
-				l.Enabled = false
-			end
+		elseif l.Enabled and fx.hidden[l] == nil and isLobbyLight(l) then
+			fx.hidden[l] = true
+			l.Enabled = false
 		end
 	end
 
@@ -926,7 +931,7 @@ local function buildDescentFx(cab: Model?)
 		p.CFrame = shaft * CFrame.new(pos)
 		return p
 	end
-	still("ShaftBack", Vector3.new(16, SHAFT_H + 4, 0.6), Vector3.new(0, 0, SHAFT_DEPTH + 0.3), concrete, Enum.Material.Concrete)
+	still("ShaftBack", Vector3.new(16, SHAFT_H + 4, 0.6), Vector3.new(0, 0, SHAFT_DEPTH + 0.3), Color3.fromRGB(13, 8, 6), Enum.Material.Neon) -- takes no light: whatever crosses it stands out
 	still("ShaftSideL", Vector3.new(0.6, SHAFT_H + 4, SHAFT_DEPTH + 1), Vector3.new(7.8, 0, SHAFT_DEPTH / 2 + 0.2), concrete, Enum.Material.Concrete)
 	still("ShaftSideR", Vector3.new(0.6, SHAFT_H + 4, SHAFT_DEPTH + 1), Vector3.new(-7.8, 0, SHAFT_DEPTH / 2 + 0.2), concrete, Enum.Material.Concrete)
 	still("ShaftCapT", Vector3.new(16, 0.6, SHAFT_DEPTH + 1), Vector3.new(0, SHAFT_H / 2 + 2, SHAFT_DEPTH / 2 + 0.2), dark, Enum.Material.SmoothPlastic)
@@ -941,7 +946,7 @@ local function buildDescentFx(cab: Model?)
 	local function climb(p: BasePart, pos: Vector3, phase: number)
 		table.insert(fx.climbers, { part = p, rel = CFrame.new(pos), phase = phase })
 	end
-	local rust = Color3.fromRGB(74, 52, 38)
+	local rust = Color3.fromRGB(44, 30, 23)
 	for i = 0, 3 do
 		local ph = i / 4
 		climb(fxPart(folder, "Bracket", Vector3.new(15, 0.45, 0.7), rust, Enum.Material.CorrodedMetal), Vector3.new(0, 0, SHAFT_DEPTH - 0.35), ph)
@@ -1006,9 +1011,9 @@ local function buildDescentFx(cab: Model?)
 		local p = if fx.stopped then 0.9 else fx.travel % 1
 		lampGlow.CFrame = shaft * CFrame.new(0.9, (p - 0.5) * SHAFT_H, SHAFT_DEPTH - 0.8)
 		local pass = math.sin(p * math.pi)
-		light.Brightness = if reduced then 2.2 elseif fx.stopped then 0.6 else 4.6 * pass
+		light.Brightness = if fx.stopped then 0 elseif reduced then 2.2 else 4.6 * pass
 		fillHost.CFrame = fx.origin * CFrame.new(0, 1.5 + 10 * p, outerZ - 3.6)
-		fill.Brightness = if fx.stopped then 0.25 elseif reduced then 0.6 else 1.3 * pass * pass
+		fill.Brightness = if fx.stopped then 0.1 elseif reduced then 0.6 else 1.3 * pass * pass
 
 		local rig, pane = fx.echo, fx.echoPane
 		if rig and fx.hintAt and not fx.arrivedAt then
@@ -1054,20 +1059,20 @@ local function buildDescentFx(cab: Model?)
 				headPitch = -0.18 * (1 - slam) + 0.6 * tilt * slam,
 				headYaw = 0.16 * (1 - slam) + look * slam,
 				headRoll = 0.34 - 0.12 * slam + tremble,
-				jaw = 0.12 + 0.68 * slam + tremble * 2,
+				jaw = 0.12 + 0.74 * slam + tremble * 2,
 				handL = handLFar:Lerp(handLNear, press):Lerp(handLGrip, grip),
 				handR = handRFar:Lerp(handRNear, slam),
 				handRollL = -0.22 + grip * 2.9,
 				handRollR = 0.35,
 			})
-			-- Key from the viewer's side and above, so brow and jaw both catch it; the rim comes from the shaft
+			-- Key from the viewer's side, only just above the eyes: any higher and the brow shades the open mouth and its teeth; the rim comes from the shaft
 			local side = if eye.X < 0 then -1 else 1
 			local headPos = paneCf * Vector3.new(0.08, 0.35, 0.66)
-			faceHost.CFrame = CFrame.lookAt(paneCf * Vector3.new(side * 1.9, 1.7, -3.4), headPos)
-			rimHost.CFrame = CFrame.lookAt(paneCf * Vector3.new(-side * 2.3, 1.9, 1.7), headPos)
+			faceHost.CFrame = CFrame.lookAt(paneCf * Vector3.new(side * 2.0, 0.95, -3.3), headPos)
+			rimHost.CFrame = CFrame.lookAt(paneCf * Vector3.new(-side * 2.6, 1.9, 2.5), headPos)
 			-- One beat of light on the face, then only the lamp behind it is left
 			local beat = if hit < 0 then 0 elseif reduced then math.clamp(hit / 0.4, 0, 1) else math.clamp(hit / 0.06, 0, 1) * math.clamp((0.95 - hit) / 0.2, 0, 1)
-			fx.faceLight.Brightness = 8 * beat
+			fx.faceLight.Brightness = 5.6 * beat
 			fx.rimLight.Brightness = if hit < 0 then 2 * press else 20 - 8 * math.clamp((hit - 0.75) / 0.25, 0, 1)
 			if hit >= 0 then
 				local reach = if reduced then 400 * math.clamp(hit / 0.7, 0, 1) else 90 + (if hit > 0.16 then 70 else 0) + 260 * math.clamp((hit - 0.3) / 0.4, 0, 1)
@@ -1121,6 +1126,7 @@ local function setDescentMark(label: string)
 	end
 end
 
+local SHAFT_REAR = { ShaftBack = true, GuideRail = true, Bracket = true, Clamp = true, Joint = true }
 local function stopDescentAtGlass(cab: Model?)
 	local fx = descentFx
 	if not fx then return end
@@ -1131,6 +1137,14 @@ local function stopDescentAtGlass(cab: Model?)
 	fx.stopped = true
 	fx.targetSpeed = 0
 	fx.hitAt = os.clock()
+	-- The shaft goes black behind it, so the rim is what draws the head and shoulders. Neon takes no light: any other
+	-- material still showed the ambient and the cab's red, however dark its colour.
+	for _, d in ipairs(fx.folder:GetChildren()) do
+		if d:IsA("BasePart") and SHAFT_REAR[d.Name] then
+			d.Material = Enum.Material.Neon
+			d.Color = Color3.new()
+		end
+	end
 	local pane, cam = fx.echoPane, workspace.CurrentCamera
 	if not pane then return end
 	-- The clear middle of the first star sits where this viewer sees the face through the glass
@@ -1220,15 +1234,23 @@ local function rideCaption(on: boolean)
 	if not captionSpeakerSize then captionSpeakerSize = speaker.TextSize end
 	speaker.TextSize = 16
 	local fx = descentFx
-	if not fx or UiTheme.GetPreferredInput() == "Touch" then return end
+	if not fx then return end
+	local touch = UiTheme.GetPreferredInput() == "Touch"
 	local pane = watchedPane(fx)
 	-- Seen from inside, the car's +X side is on the left
 	local paneOnLeft = pane ~= nil and fx.origin:PointToObjectSpace(pane.glass.Position).X > 0
 	local size = UDim2.new(0.27, 0, 0, 0)
-	local at = if paneOnLeft then UDim2.new(0.8, 0, 1, -96) else UDim2.new(0.28, 0, 1, -72)
+	local at = if paneOnLeft then UDim2.new(0.8, 0, 1, -96) else UDim2.new(0.28, 0, 1, -96)
+	local anchor = Vector2.new(0.5, 1)
+	if touch then
+		-- A phone's caption sits at the top, on the impact banner and the face: here it goes between meter and thumbstick
+		local x = if paneOnLeft then 1 else 0
+		at, anchor = UDim2.fromScale(x, 0.76), Vector2.new(x, 1)
+	end
 	local function hold()
 		if card.Position ~= at then
-			card.Size = size
+			if not touch then card.Size = size end
+			card.AnchorPoint = anchor
 			card.Position = at
 		end
 	end

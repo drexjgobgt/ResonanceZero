@@ -861,6 +861,23 @@ function HudController.ShowActCard(title: string, subtitle: string, holdSec: num
 		UiTheme.ApplyBody(sLbl, 18, P.Muted)
 	end
 
+	-- On a phone the instruments fill the upper half and the tool keys the foot, so the title takes the free band
+	-- between them. Full height across the middle, it ran under the meter and the objective.
+	if currentInputMode == "Touch" then
+		card.AnchorPoint = Vector2.new(0.5, 0.5)
+		card.Position = UDim2.fromScale(0.5, 0.645)
+		card.Size = UDim2.new(1, 0, 0, 88)
+		for _, spec in ipairs({ { tLbl or false, 8, 40, 30 }, { sLbl or false, 50, 26, 16 } } :: { { any } }) do
+			local lbl = spec[1]
+			if lbl then
+				lbl.AnchorPoint = Vector2.new(0.5, 0)
+				lbl.Position = UDim2.new(0.5, 0, 0, spec[2])
+				lbl.Size = UDim2.new(0.8, 0, 0, spec[3])
+				lbl.TextSize = spec[4]
+			end
+		end
+	end
+
 	card.BackgroundColor3 = P.Bg
 	card.Visible = true
 	card.BackgroundTransparency = 1
@@ -2021,6 +2038,26 @@ local function formatRomanAct(actNum: number): string
 	return "ACT I"
 end
 
+-- The red escape clock reads through a dark window cut in the plate: red on the plate itself is under 4.5:1
+function pulse.clockWindow(open: boolean)
+	local lbl = actTimerInlineLabel
+	if not lbl then return end
+	local pad = lbl:FindFirstChildOfClass("UIPadding")
+	if not pad then
+		pad = Instance.new("UIPadding")
+		pad.Parent = lbl
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0, 3)
+		corner.Parent = lbl
+	end
+	local side = UDim.new(0, if open then 7 else 0)
+	pad.PaddingLeft, pad.PaddingRight = side, side
+	lbl.BackgroundColor3 = P.Bg
+	lbl.BackgroundTransparency = if open then 0 else 1
+	lbl.TextSize = if open then 16 else 14
+	lbl.TextStrokeTransparency = if open then 1 else 0.3
+end
+
 local function updateActTimerDisplay()
 	if not actTimerInlineLabel then return end
 	local actStr = formatRomanAct(currentActNum)
@@ -2029,12 +2066,14 @@ local function updateActTimerDisplay()
 		local secs = math.floor(act3EscapeTimer % 60)
 		actTimerInlineLabel.Text = string.format("%s  %02d:%02d", actStr, mins, secs)
 		actTimerInlineLabel.TextColor3 = P.DangerText
+		pulse.clockWindow(true)
 	else
 		local elapsed = if actTimerStartedAt > 0 then math.max(0, math.floor(os.clock() - actTimerStartedAt)) else 0
 		local mins = math.floor(elapsed / 60)
 		local secs = elapsed % 60
 		actTimerInlineLabel.Text = string.format("%s  %02d:%02d", actStr, mins, secs)
 		actTimerInlineLabel.TextColor3 = P.Bone
+		pulse.clockWindow(false)
 	end
 end
 
@@ -2080,10 +2119,10 @@ local function renderObjective(objT: TextLabel, raw: string)
 			local full = UDim2.fromScale(1, 1)
 			local inset = UDim2.new(1, -2 * edge, 1, -2 * edge)
 			local lamp: Frame
-			-- Empty is a dim outline round a black hole, end caps too: nothing in it is solid. Only a fitted part
+			-- Empty is an outline as bright as the lamps' rings round a black hole, end caps too: nothing in it is solid. Only a fitted part
 			-- has a lit body and bright metal.
 			if asFuse then
-				local dim = P.Muted:Lerp(P.Bg, 0.25)
+				local dim = P.Muted
 				lamp = box(row, UDim2.fromOffset(18, 30), UDim2.new(), P.Bg, 6, false)
 				lamp.BackgroundTransparency = 1
 				local glass = box(lamp, UDim2.new(1, -2, 1, -8), UDim2.fromOffset(1, 4), if on then P.Signal else dim, 6, false)
@@ -2643,7 +2682,7 @@ local function ensureObjectiveHintAndControlsUi()
 		local actTimerLbl = Instance.new("TextLabel")
 		actTimerLbl.Name = "ActTimerLabel"
 		actTimerLbl.LayoutOrder = 3
-		actTimerLbl.Size = UDim2.fromOffset(0, 18)
+		actTimerLbl.Size = UDim2.fromOffset(0, 20)
 		actTimerLbl.AutomaticSize = Enum.AutomaticSize.X
 		actTimerLbl.BackgroundTransparency = 1
 		actTimerLbl.Text = "ACT I  00:00"
@@ -3866,38 +3905,6 @@ local function buildPromptUi(playerGui: Instance)
 	end)
 end
 
--- The ring reticle drew a target over every scene. A dot marks the centre and nothing else; it keeps
--- CursorController's colour, fade and hover scale because it follows the icon it stands in for.
-local function quietCrosshair(playerGui: Instance)
-	local gui = playerGui:WaitForChild("RZ_CrosshairGui", 20)
-	local root = if gui then gui:WaitForChild("CrosshairRoot", 5) else nil
-	local icon = if root then root:WaitForChild("ReticleIcon", 5) else nil
-	if not (icon and icon:IsA("ImageLabel")) then return end
-	icon.Image = ""
-	local dot = Instance.new("Frame")
-	dot.Name = "Dot"
-	dot.AnchorPoint = Vector2.new(0.5, 0.5)
-	dot.Position = UDim2.fromScale(0.5, 0.5)
-	dot.Size = UDim2.fromOffset(4, 4)
-	dot.BorderSizePixel = 0
-	dot.ZIndex = 6
-	dot.Parent = icon
-	local round = Instance.new("UICorner")
-	round.CornerRadius = UDim.new(1, 0)
-	round.Parent = dot
-	local rim = Instance.new("UIStroke")
-	rim.Color = Color3.new(0, 0, 0)
-	rim.Transparency = 0.5
-	rim.Parent = dot
-	local function follow()
-		dot.BackgroundColor3 = icon.ImageColor3
-		dot.BackgroundTransparency = icon.ImageTransparency
-	end
-	icon:GetPropertyChangedSignal("ImageColor3"):Connect(follow)
-	icon:GetPropertyChangedSignal("ImageTransparency"):Connect(follow)
-	follow()
-end
-
 function HudController.Init()
 	local playerGui = localPlayer:WaitForChild("PlayerGui")
 	lobbyGui = playerGui:WaitForChild("LobbyGui", 10) :: ScreenGui?
@@ -4123,7 +4130,6 @@ function HudController.Init()
 	refreshLureStockUi()
 	refreshKeyItemSlotUi()
 	buildPromptUi(playerGui)
-	task.spawn(quietCrosshair, playerGui)
 
 	-- Watch Challenge, Store, and Menu ScreenGuis to hide HUD hints, toasts, and controls when open
 	for _, ch in ipairs(playerGui:GetChildren()) do

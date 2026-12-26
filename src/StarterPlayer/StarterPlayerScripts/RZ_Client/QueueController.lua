@@ -1559,6 +1559,7 @@ local function syncOwnGateBeams()
 	local paint = Color3.fromRGB(128, 98, 34)
 	local steel = Color3.fromRGB(62, 58, 52)
 	local rust = Color3.fromRGB(74, 54, 38)
+	local black = Color3.fromRGB(24, 22, 20)
 	for i, b in ipairs(beams) do
 		b.LocalTransparencyModifier = 1
 		if i <= 2 then
@@ -1578,11 +1579,12 @@ local function syncOwnGateBeams()
 				local worn = gatePart(folder, "Worn", Vector3.new(0.8, 0.25, 0.25), b.CFrame * CFrame.new(0, 0, s * (long / 2 - 0.85)) * CFrame.Angles(0, math.rad(90), 0), rust, Enum.Material.SmoothPlastic)
 				worn.Shape = Enum.PartType.Cylinder
 			end
-			-- ...and chipped where hands and boots land on it
-			local rng = Random.new(20 + i)
-			for _ = 1, 5 do
-				local chip = gatePart(folder, "Chip", Vector3.new(rng:NextNumber(0.12, 0.55), 0.247, 0.247), b.CFrame * CFrame.new(0, 0, rng:NextNumber(-0.36, 0.36) * long) * CFrame.Angles(0, math.rad(90), 0), rust, Enum.Material.SmoothPlastic)
-				chip.Shape = Enum.PartType.Cylinder
+			-- Hazard bands, black as long as the yellow between them, laid out from the middle so both ends match
+			local pitch = 1.2
+			local count = math.floor((long - 2.6) / pitch)
+			for n = 1, count do
+				local band = gatePart(folder, "Band", Vector3.new(pitch / 2, 0.248, 0.248), b.CFrame * CFrame.new(0, 0, (n - (count + 1) / 2) * pitch) * CFrame.Angles(0, math.rad(90), 0), black, Enum.Material.SmoothPlastic)
+				band.Shape = Enum.PartType.Cylinder
 			end
 		end
 	end
@@ -1854,7 +1856,7 @@ local function applyAdaptiveActionButtons()
 				hudLeaveTouchIcon.Visible = true
 			end
 		else
-			hudLeaveBtn.Size = UDim2.fromOffset(112, 44)
+			hudLeaveBtn.Size = UDim2.fromOffset(134, 44)
 			UiTheme.ApplyButton(hudLeaveBtn, nil, { variant = "secondary", strokeColor = UiTheme.Palette.Stroke, textColor = UiTheme.Palette.Bone, cornerRadius = 2 })
 			if hudLeaveContent then hudLeaveContent.Visible = true end
 			if hudLeaveTouchIcon then hudLeaveTouchIcon.Visible = false end
@@ -2361,7 +2363,7 @@ local function ensureQueueHud(playerGui: PlayerGui)
 	info.FontFace = UiTheme.FontFaces.HeaderHeavy
 	info.Text = "LIFT 01"
 	info.TextColor3 = UiTheme.Palette.Bone
-	info.TextSize = 17
+	info.TextSize = 20
 	info.TextXAlignment = Enum.TextXAlignment.Left
 	info.TextYAlignment = Enum.TextYAlignment.Center
 	info.ZIndex = 13
@@ -2377,7 +2379,7 @@ local function ensureQueueHud(playerGui: PlayerGui)
 	countLbl.FontFace = UiTheme.FontFaces.Mono
 	countLbl.Text = "0/6"
 	countLbl.TextColor3 = UiTheme.Palette.Muted
-	countLbl.TextSize = 14
+	countLbl.TextSize = 20
 	countLbl.TextXAlignment = Enum.TextXAlignment.Center
 	countLbl.TextYAlignment = Enum.TextYAlignment.Center
 	countLbl.ZIndex = 14
@@ -2487,7 +2489,7 @@ local function ensureQueueHud(playerGui: PlayerGui)
 	local leaveBtn = Instance.new("TextButton")
 	leaveBtn.Name = "Btn_LeaveQueue"
 	leaveBtn.LayoutOrder = 6
-	leaveBtn.Size = UDim2.fromOffset(124, 44)
+	leaveBtn.Size = UDim2.fromOffset(134, 44)
 	leaveBtn.Text = ""
 	leaveBtn.Active = true
 	leaveBtn.ZIndex = 14
@@ -2534,7 +2536,7 @@ local function ensureQueueHud(playerGui: PlayerGui)
 	leaveText.FontFace = UiTheme.FontFaces.Button
 	leaveText.Text = "LEAVE"
 	leaveText.TextColor3 = UiTheme.Palette.DangerText
-	leaveText.TextSize = 15
+	leaveText.TextSize = 20
 	leaveText.TextXAlignment = Enum.TextXAlignment.Center
 	leaveText.TextYAlignment = Enum.TextYAlignment.Center
 	leaveText.Active = false
@@ -3055,6 +3057,7 @@ end
 -- Picks the lift worth walking to (one with a crew waiting, else the nearest free one) and says where it is.
 -- Hidden once the player is close enough for the lift console to take over.
 local GUIDE_NEAR_DIST = 22
+local HALL_DOORWAY = Vector3.new(0, 4, 30) -- the only way from the entrance room into the lift hall
 refreshLobbyGuide = function()
 	local panel = guidePanel
 	if not (panel and queueGui) then return end
@@ -3090,6 +3093,8 @@ refreshLobbyGuide = function()
 		return
 	end
 
+	-- In the entrance room the way to any lift is the doorway, not the straight line through the wall
+	if hrpPos and hrpPos.Z < HALL_DOORWAY.Z then target = HALL_DOORWAY end
 	local rel = (cam :: Camera).CFrame:PointToObjectSpace(target :: Vector3)
 	local ang = math.deg(math.atan2(rel.X, -rel.Z))
 	local where = if math.abs(ang) <= 45 then "ahead"
