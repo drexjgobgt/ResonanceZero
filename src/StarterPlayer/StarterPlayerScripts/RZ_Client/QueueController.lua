@@ -1122,13 +1122,12 @@ local function updateStatusBoard(snapshots: { HudController.LiftOverviewEntry },
 		end
 
 		ref.countLbl.Text = string.format("%d/%d", info.count, info.maxPlayers)
-		ref.countLbl.TextColor3 = if isLocal or info.count > 0
-			then UiTheme.Palette.Bone
-			else UiTheme.Palette.Muted
+		ref.countLbl.TextColor3 = UiTheme.Palette.Bone
 
 		ref.statusLbl.Text = statusText
 		ref.statusLbl.TextColor3 = if isLocal and info.state == "Idle"
 			then UiTheme.Palette.Signal
+			elseif statusColor == UiTheme.Palette.Muted then UiTheme.Palette.Bone -- read from across the hall
 			else statusColor
 
 		if isLocal then
@@ -1468,7 +1467,7 @@ local function buildStatusBoardGui(boardInst: Instance, playerGui: PlayerGui)
 		countLbl.BackgroundTransparency = 1
 		countLbl.FontFace = UiTheme.FontFaces.Mono
 		countLbl.Text = "0/6"
-		countLbl.TextColor3 = UiTheme.Palette.Muted
+		countLbl.TextColor3 = UiTheme.Palette.Bone
 		countLbl.TextScaled = true
 		countLbl.TextXAlignment = Enum.TextXAlignment.Center
 		countLbl.TextYAlignment = Enum.TextYAlignment.Center
@@ -1482,7 +1481,7 @@ local function buildStatusBoardGui(boardInst: Instance, playerGui: PlayerGui)
 		statusLbl.BackgroundTransparency = 1
 		statusLbl.FontFace = UiTheme.FontFaces.Mono
 		statusLbl.Text = "EMPTY"
-		statusLbl.TextColor3 = UiTheme.Palette.Muted
+		statusLbl.TextColor3 = UiTheme.Palette.Bone
 		statusLbl.TextScaled = true
 		statusLbl.TextXAlignment = Enum.TextXAlignment.Right
 		statusLbl.TextYAlignment = Enum.TextYAlignment.Center
@@ -1506,31 +1505,73 @@ local function buildStatusBoardGui(boardInst: Instance, playerGui: PlayerGui)
 end
 
 -- === Room Visual Update ===
--- Once aboard, the camera hangs right behind the gate beams and they cut the view into bright slabs.
--- Our own lift's beams thin out to hairlines for this client; everybody else still sees a full gate.
-local BEAM_THIN = 0.03
-local beamFull: { [BasePart]: Vector3 } = {}
+-- Once aboard, the camera looks through the gate, and four glowing lines drawn across the player read as interface.
+-- For this client only, our own gate becomes two painted steel bars, below the chest and seated in brackets.
+-- Everybody else still sees the full light gate.
+local ownGate: Folder? = nil
+local ownGateRoom: Model? = nil
+local function gatePart(parent: Instance, name: string, size: Vector3, cf: CFrame, color: Color3, material: Enum.Material): Part
+	local p = Instance.new("Part")
+	p.Name = name
+	p.Size = size
+	p.CFrame = cf
+	p.Color = color
+	p.Material = material
+	p.Anchored = true
+	p.CanCollide = false
+	p.CanQuery = false
+	p.CanTouch = false
+	p.CastShadow = false
+	p.TopSurface = Enum.SurfaceType.Smooth
+	p.BottomSurface = Enum.SurfaceType.Smooth
+	p.Parent = parent
+	return p
+end
+
+local function gateBeams(room: Model): { BasePart }
+	local out: { BasePart } = {}
+	local beams = room:FindFirstChild("BarrierBeams")
+	for _, b in ipairs(if beams then beams:GetChildren() else {}) do
+		if b:IsA("BasePart") then table.insert(out, b) end
+	end
+	table.sort(out, function(a, b) return a.Position.Y < b.Position.Y end)
+	return out
+end
+
 local function syncOwnGateBeams()
 	local mine = math.floor(tonumber(localPlayer:GetAttribute("RZ_QueueRoom")) or 0)
-	for room, entry in pairs(roomsByModel) do
-		local beams = room:FindFirstChild("BarrierBeams")
-		for _, b in ipairs(if beams then beams:GetChildren() else {}) do
-			if b:IsA("BasePart") then
-				local full = beamFull[b]
-				if entry.roomIndex == mine then
-					if not full then
-						beamFull[b] = b.Size
-						b.Size = Vector3.new(math.min(b.Size.X, BEAM_THIN), math.min(b.Size.Y, BEAM_THIN), b.Size.Z)
-						b.LocalTransparencyModifier = 0.5
-					end
-				elseif full then
-					b.Size = full
-					b.LocalTransparencyModifier = 0
-					beamFull[b] = nil
-				end
+	local entry = if mine > 0 then roomsByIndex[mine] else nil
+	local room = if entry then entry.model else nil
+	if room == ownGateRoom and (room == nil or ownGate ~= nil) then return end
+	if ownGateRoom then
+		for _, b in ipairs(gateBeams(ownGateRoom)) do
+			b.LocalTransparencyModifier = 0
+		end
+	end
+	if ownGate then ownGate:Destroy() end
+	ownGate = nil
+	ownGateRoom = room
+	if not room then return end
+	local beams = gateBeams(room)
+	if #beams == 0 then return end
+	local folder = Instance.new("Folder")
+	folder.Name = "RZ_OwnGate"
+	local paint = Color3.fromRGB(128, 98, 34)
+	local steel = Color3.fromRGB(62, 58, 52)
+	for i, b in ipairs(beams) do
+		b.LocalTransparencyModifier = 1
+		if i <= 2 then
+			local long = b.Size.Z
+			local bar = gatePart(folder, "Bar", Vector3.new(long, 0.24, 0.24), b.CFrame * CFrame.Angles(0, math.rad(90), 0), paint, Enum.Material.SmoothPlastic)
+			bar.Shape = Enum.PartType.Cylinder
+			for _, s in ipairs({ -1, 1 }) do
+				gatePart(folder, "Collar", Vector3.new(0.4, 0.4, 0.5), b.CFrame * CFrame.new(0, 0, s * (long / 2 - 0.55)), steel, Enum.Material.Metal)
+				gatePart(folder, "Bracket", Vector3.new(0.5, 0.8, 0.28), b.CFrame * CFrame.new(0, 0, s * (long / 2 - 0.1)), steel, Enum.Material.Metal)
 			end
 		end
 	end
+	folder.Parent = workspace
+	ownGate = folder
 end
 
 local function updateRoomVisuals(entry: RoomEntry, instantDoors: boolean)
@@ -1790,7 +1831,7 @@ local function applyAdaptiveActionButtons()
 	if hudLeaveBtn then
 		if isTouch then
 			hudLeaveBtn.Size = UDim2.fromOffset(52, 52) -- 44 real px at the phone scale
-			UiTheme.ApplyButton(hudLeaveBtn, nil, { variant = "secondary", strokeColor = UiTheme.Palette.Stroke, textColor = UiTheme.Palette.Muted, cornerRadius = 2 })
+			UiTheme.ApplyButton(hudLeaveBtn, nil, { variant = "secondary", strokeColor = UiTheme.Palette.Stroke, textColor = UiTheme.Palette.Bone, cornerRadius = 2 })
 			if hudLeaveContent then hudLeaveContent.Visible = false end
 			if hudLeaveTouchIcon then
 				hudLeaveTouchIcon.ImageColor3 = UiTheme.Palette.Bone
@@ -1798,14 +1839,14 @@ local function applyAdaptiveActionButtons()
 			end
 		else
 			hudLeaveBtn.Size = UDim2.fromOffset(112, 44)
-			UiTheme.ApplyButton(hudLeaveBtn, nil, { variant = "secondary", strokeColor = UiTheme.Palette.Stroke, textColor = UiTheme.Palette.Muted, cornerRadius = 2 })
+			UiTheme.ApplyButton(hudLeaveBtn, nil, { variant = "secondary", strokeColor = UiTheme.Palette.Stroke, textColor = UiTheme.Palette.Bone, cornerRadius = 2 })
 			if hudLeaveContent then hudLeaveContent.Visible = true end
 			if hudLeaveTouchIcon then hudLeaveTouchIcon.Visible = false end
 			if hudLeaveKeycap then hudLeaveKeycap.Visible = true end
 			if hudLeaveKeycapLabel then hudLeaveKeycapLabel.Text = getLeaveKeycapText() end
 			if hudLeaveTextLabel then
 				hudLeaveTextLabel.Text = "LEAVE"
-				hudLeaveTextLabel.TextColor3 = UiTheme.Palette.Muted
+				hudLeaveTextLabel.TextColor3 = UiTheme.Palette.Bone
 			end
 		end
 	end
@@ -2432,7 +2473,7 @@ local function ensureQueueHud(playerGui: PlayerGui)
 	leaveBtn.Active = true
 	leaveBtn.ZIndex = 14
 	leaveBtn.Parent = row
-	UiTheme.ApplyButton(leaveBtn, nil, { variant = "secondary", strokeColor = UiTheme.Palette.Stroke, textColor = UiTheme.Palette.Muted, cornerRadius = 2 })
+	UiTheme.ApplyButton(leaveBtn, nil, { variant = "secondary", strokeColor = UiTheme.Palette.Stroke, textColor = UiTheme.Palette.Bone, cornerRadius = 2 })
 	bindButtonHoverAudio(leaveBtn)
 	hudLeaveBtn = leaveBtn
 
@@ -3694,16 +3735,16 @@ local function wireLobbyGuiRuntimePolish(playerGui: PlayerGui)
 					toggleBtn.Name = "Btn_ToggleLifts"
 					toggleBtn.AnchorPoint = Vector2.new(1, 0.5)
 					toggleBtn.Position = UDim2.new(1, 0, 0.5, 0)
-					toggleBtn.Size = UDim2.fromOffset(64, 44)
+					toggleBtn.Size = UDim2.fromOffset(72, 44)
 					toggleBtn.Text = "HIDE"
-					toggleBtn.TextSize = 12
+					toggleBtn.TextSize = 15
 					toggleBtn.Active = true
 					toggleBtn.ZIndex = 8
 					toggleBtn.Parent = hdrRow
 					UiTheme.ApplyButton(toggleBtn, nil, {
 						variant = "secondary",
 						strokeColor = UiTheme.Palette.Stroke,
-						textColor = UiTheme.Palette.Muted,
+						textColor = UiTheme.Palette.Bone,
 						cornerRadius = 2,
 						fontFace = UiTheme.FontFaces.Mono,
 					})
@@ -3769,6 +3810,12 @@ local function wireLobbyGuiRuntimePolish(playerGui: PlayerGui)
 				if btn and btn:IsA("TextButton") then
 					UiTheme.ApplyButton(btn, nil, { variant = spec.variant, strokeColor = spec.stroke, cornerRadius = 2 })
 					bindButtonHoverAudio(btn)
+					local lbl = btn:FindFirstChild("Label")
+					local text = if lbl and lbl:IsA("TextLabel") then lbl else btn
+					local cap = text:FindFirstChildOfClass("UITextSizeConstraint")
+					if cap then cap:Destroy() end
+					text.TextSize = 16
+					text.TextColor3 = UiTheme.Palette.Bone
 				end
 			end
 		end
@@ -3798,14 +3845,14 @@ local function wireLobbyGuiRuntimePolish(playerGui: PlayerGui)
 				tipBtn.Position = UDim2.new(0.5, 0, 1, 0)
 				tipBtn.Size = UDim2.fromOffset(126, 44)
 				tipBtn.Text = "CONTROLS"
-				tipBtn.TextSize = 12
+				tipBtn.TextSize = 15
 				tipBtn.Active = true
 				tipBtn.ZIndex = 3
 				tipBtn.Parent = actions
 				UiTheme.ApplyButton(tipBtn, nil, {
 					variant = "secondary",
 					strokeColor = UiTheme.Palette.Stroke,
-					textColor = UiTheme.Palette.Muted,
+					textColor = UiTheme.Palette.Bone,
 					cornerRadius = 2,
 					fontFace = UiTheme.FontFaces.Mono,
 				})

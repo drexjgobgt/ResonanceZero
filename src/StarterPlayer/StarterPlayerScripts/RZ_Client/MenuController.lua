@@ -680,9 +680,11 @@ local function dressMenuSet(root: Folder, token: number)
 		for _, d in ipairs(c:GetDescendants()) do
 			if d:IsA("BasePart") and d.Name == "tx_desk" then
 				-- The ribbed paint variant read as wooden planks under the amber light
-				d.Material = Enum.Material.Metal
+				-- Bare Metal mirrored the screen as one white spot; painted plastic spreads it over the desk
+				d.Material = Enum.Material.SmoothPlastic
 				d.MaterialVariant = ""
-				d.Color = Color3.fromRGB(70, 74, 72)
+				d.Reflectance = 0
+				d.Color = Color3.fromRGB(92, 98, 95)
 			elseif d:IsA("BasePart") and (d.Name == "tx_vu" or d.Name == "tx_leds") then
 				d.Material = Enum.Material.SmoothPlastic
 				d.Color = if d.Name == "tx_vu" then Color3.fromRGB(120, 92, 52) else Color3.fromRGB(120, 30, 24)
@@ -690,7 +692,7 @@ local function dressMenuSet(root: Folder, token: number)
 		end
 		local wave = c:FindFirstChild("tx_wave", true)
 		if wave and wave:IsA("BasePart") then
-			hallLights[addPoint(wave, UiTheme.Palette.Signal, 1.6, 13)] = 1.6
+			hallLights[addPoint(wave, UiTheme.Palette.Signal, 0.8, 12)] = 0.8
 		end
 	end
 	local tower = if dressing then dressing:FindFirstChild("RZ_MNU_SpeakerTower_R") else nil
@@ -800,17 +802,21 @@ local function buildMenuSet(): Folder
 
 	-- Light 1 (focal): lamp in the far room, aimed back up the hall
 	local far = setPart(root, "FarLamp", Vector3.new(0.4, 0.4, 0.4), Vector3.new(0.6, 9.4, -62), dark, Enum.Material.Metal)
-	far.CFrame = CFrame.lookAt(far.Position, (SET_ORIGIN * CFrame.new(0, 4, -20)).Position)
+	far.CFrame = CFrame.lookAt(far.Position, (SET_ORIGIN * CFrame.new(0.2, 0, -32)).Position)
 	far.Transparency = 1
 	local amber = Color3.fromRGB(255, 138, 72)
-	doorLights[addSpot(far, Enum.NormalId.Front, amber, 3.4, 60, 75, true)] = 3.4
-	doorLights[addPoint(far, amber, 11, 26)] = 11
+	doorLights[addSpot(far, Enum.NormalId.Front, amber, 3, 60, 54, true)] = 3 -- only as wide as the doorway: a wider cone blurs the thin legs out of the shadow
+	doorLights[addPoint(far, amber, 11, 20)] = 11
 
 	-- Light 2: one tired cold tube above the console
 	-- (the tube itself is not drawn: seen from below it was a bright slab that pulled the eye off the doorway)
 	local tube = setPart(root, "Tube", Vector3.new(0.5, 0.25, 5), Vector3.new(3.2, 10.0, -19), dark, Enum.Material.SmoothPlastic)
 	tube.Transparency = 1
-	hallLights[addSpot(tube, Enum.NormalId.Bottom, Color3.fromRGB(150, 190, 190), 2.6, 20, 120, false)] = 2.6
+	hallLights[addSpot(tube, Enum.NormalId.Bottom, Color3.fromRGB(150, 190, 190), 1.5, 20, 120, false)] = 1.5
+	-- Low, weak and from the camera side: enough to show the console's front as one object, not enough to find a source
+	local fill = setPart(root, "DeskFill", Vector3.new(0.2, 0.2, 0.2), Vector3.new(3.4, 3.6, -13), dark, Enum.Material.SmoothPlastic)
+	fill.Transparency = 1
+	hallLights[addPoint(fill, Color3.fromRGB(150, 168, 172), 0.7, 11)] = 0.7
 
 	local air = setPart(root, "Air", Vector3.new(12, 8, 34), Vector3.new(1, 5, -20), dark, Enum.Material.SmoothPlastic)
 	air.Transparency = 1
@@ -871,16 +877,17 @@ end
 -- What the doorway shows after each time the light drops. false means it is empty.
 type FigureBeat = { at: Vector3, turn: number, pose: LiftSceneController.EchoPose }
 local FIGURE_BEATS: { FigureBeat | false } = {
-	-- Standing in the light, head on one side, listening
-	{ at = Vector3.new(0.35, 0, -46.4), turn = 172, pose = {
-		crouch = 0.5, lean = 0.42, twist = -0.2, headPitch = 0.05, headYaw = 0.25, headRoll = 0.42, jaw = 0.1,
-		armFwdL = 0.12, armFwdR = 0.2, armOutL = 0.1, armOutR = 0.14, elbowL = 0.3, elbowR = 0.5, stanceL = -0.2, stanceR = 0.2,
+	-- In front of the doorway, head on one side, listening. Back straight, so the head stands clear of the shoulders;
+	-- arms off the body, so the shadow on the floor shows the claws
+	{ at = Vector3.new(0.45, 0, -38), turn = 172, pose = {
+		crouch = 0.3, lean = 0.2, twist = -0.2, headPitch = -0.12, headYaw = 0.25, headRoll = 0.4, jaw = 0.1,
+		armFwdL = 0.12, armFwdR = 0.2, armOutL = 0.24, armOutR = 0.3, elbowL = 0.35, elbowR = 0.55, stanceL = -0.2, stanceR = 0.2,
 	} },
 	false,
 	-- Closer: bent low with both arms hanging to the floor, facing the camera
-	{ at = Vector3.new(0.9, 0, -42.2), turn = 186, pose = {
-		crouch = 1.0, lean = 0.78, twist = 0.1, headPitch = -0.1, headYaw = -0.08, headRoll = -0.3, jaw = 0.45,
-		armFwdL = 0.4, armFwdR = 0.15, armOutL = 0.22, armOutR = 0.1, elbowL = 0.25, elbowR = 0.4, stanceL = 0.22, stanceR = -0.22,
+	{ at = Vector3.new(0.9, 0, -33), turn = 186, pose = {
+		crouch = 0.9, lean = 0.6, twist = 0.1, headPitch = -0.2, headYaw = -0.08, headRoll = -0.3, jaw = 0.45,
+		armFwdL = 0.4, armFwdR = 0.15, armOutL = 0.32, armOutR = 0.24, elbowL = 0.25, elbowR = 0.4, stanceL = 0.22, stanceR = -0.22,
 	} },
 	false,
 }
@@ -1224,7 +1231,8 @@ applyMenuLayout = function()
 	if w < 1 or h < 1 then return end
 	local top = math.ceil(GuiService.TopbarInset.Max.Y / s) + 4 -- the menu gui starts at the screen top
 	local compact = h < 600
-	local left = if input == "Gamepad" then math.max(60, w * 0.055) elseif compact then 36 else 60
+	-- 5 percent on every big screen, not just when a gamepad is the active input: a TV crops its edges either way
+	local left = if compact then 36 else math.max(60, w * (if input == "Gamepad" then 0.055 else 0.052))
 	local colW = if compact then 336 else 340
 	local y = if compact then top else math.max(top, h * 0.1)
 
@@ -1245,7 +1253,7 @@ applyMenuLayout = function()
 		name.Size = UDim2.new(1, 0, 0, titleH)
 	end
 	if sub and sub:IsA("GuiObject") then
-		sub.Position = UDim2.fromOffset(2, titleH + 6)
+		sub.Position = UDim2.fromOffset(2, titleH + (if compact then 2 else 6))
 	end
 	if wave and wave:IsA("GuiObject") then
 		wave.Visible = false -- the logo carries the waveform now
@@ -1253,7 +1261,7 @@ applyMenuLayout = function()
 	if title and title:IsA("GuiObject") and name and name:IsA("TextLabel") then
 		layoutLogoWave(title, name, compact)
 	end
-	y += titleH + (if compact then 32 else 66)
+	y += titleH + (if compact then 38 else 66)
 
 	local list = g:FindFirstChild("MenuList")
 	if list and list:IsA("GuiObject") then
