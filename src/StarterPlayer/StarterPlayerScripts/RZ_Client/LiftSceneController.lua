@@ -40,7 +40,7 @@ end
 -- In-cab descent screen overlay refs (Facility Terminal v3 telemetry bar, visible only during active lift descent)
 local liftOverlayGui: ScreenGui? = nil
 local liftOverlayScale: UIScale? = nil
-local liftOverlayBar: Frame? = nil
+
 local liftOverlayStroke: UIStroke? = nil
 local liftOverlayPhaseLbl: TextLabel? = nil
 local liftOverlayFloorChip: Frame? = nil
@@ -106,7 +106,7 @@ local function ensureLiftOverlayGui(): ScreenGui?
 		strokeThickness = 1,
 		strokeTransparency = 0,
 	})
-	liftOverlayBar = bar
+
 	liftOverlayStroke = bar:FindFirstChildOfClass("UIStroke")
 
 	local barSizeCon = Instance.new("UISizeConstraint")
@@ -228,7 +228,7 @@ end
 local function setLiftOverlaySignal(isLost: boolean)
 	if not liftOverlaySignalChip or not liftOverlaySignalLbl or not liftOverlaySignalStroke then return end
 	-- One chip fewer while all is well: the link only matters once it breaks
-	liftOverlaySignalChip.Visible = isLost
+	liftOverlaySignalChip.Visible = false
 	if isLost then
 		liftOverlaySignalLbl.Text = "0.0 Hz LOCK"
 		liftOverlaySignalLbl.TextColor3 = UiTheme.Palette.DangerText
@@ -242,36 +242,199 @@ local function setLiftOverlaySignal(isLost: boolean)
 	end
 end
 
+-- === Echo body (client copy) ===
+-- Poses the real Echo mesh outside a match. The template is a script-free copy of RZ_PH_Echo's 16 mesh parts
+-- somewhere under RZ_Shared.ScareModels. Joint names and signs follow design/models/echo_v2/src/rig_pose.py.
+export type EchoRig = {
+	model: Model,
+	parts: { { part: BasePart, bone: string, rest: CFrame } },
+	joints: { [string]: Vector3 },
+	soleY: number,
+}
+export type EchoPose = {
+	crouch: number?, lean: number?, twist: number?, roll: number?,
+	headPitch: number?, headYaw: number?, headRoll: number?, jaw: number?,
+	armFwdL: number?, armFwdR: number?, armOutL: number?, armOutR: number?, elbowL: number?, elbowR: number?,
+	stanceL: number?, stanceR: number?,
+	headAt: Vector3?, -- puts the middle of the head here (root space)
+	handL: Vector3?, handR: Vector3?, -- wrist targets (root space); fingers point up, palm to -Z
+	handRollL: number?, handRollR: number?,
+}
+
+local ECHO_JOINTS: { [string]: Vector3 } = {
+	Neck = Vector3.new(0, 3.18, -0.68), Jaw = Vector3.new(0, 3.28, -0.84), Pelvis = Vector3.new(0, 0.36, 0.06),
+	ShoulderL = Vector3.new(0.98, 2.48, -0.12), ShoulderR = Vector3.new(-0.98, 2.38, -0.14),
+	ElbowL = Vector3.new(1.27, 0.72, 0.08), ElbowR = Vector3.new(-1.26, 0.62, 0.06),
+	WristL = Vector3.new(1.36, -1.59, -0.04), WristR = Vector3.new(-1.38, -1.9, -0.06),
+	HipL = Vector3.new(0.36, -0.45, 0.02), HipR = Vector3.new(-0.36, -0.45, 0.02),
+	KneeL = Vector3.new(0.42, -2.36, 0.02), KneeR = Vector3.new(-0.42, -2.36, 0.02),
+	AnkleL = Vector3.new(0.42, -4.28, 0.02), AnkleR = Vector3.new(-0.42, -4.28, 0.02),
+}
+
+local function findEchoTemplate(): Instance?
+	local models = Shared:FindFirstChild("ScareModels")
+	if not models then return nil end
+	for _, m in ipairs(models:GetChildren()) do
+		if m:FindFirstChild("echo_jaw", true) and m:FindFirstChild("echo_clawsL", true) then return m end
+	end
+	return nil
+end
+
+function LiftSceneController.BuildEcho(parent: Instance): EchoRig?
+	local src = findEchoTemplate()
+	if not src then return nil end
+	local root = src:FindFirstChild("HumanoidRootPart", true)
+	local visual = src:FindFirstChild("RZ_Visual", true) or src
+	local origin = if root and root:IsA("BasePart") then root.CFrame elseif src:IsA("Model") then src:GetPivot() else CFrame.identity
+	local joints = table.clone(ECHO_JOINTS)
+	for name in pairs(ECHO_JOINTS) do
+		local v = visual:GetAttribute("J_" .. name)
+		if typeof(v) == "Vector3" then joints[name] = v end
+	end
+	local model = Instance.new("Model")
+	model.Name = "Echo"
+	local rig: EchoRig = { model = model, parts = {}, joints = joints, soleY = -4.64 }
+	for _, d in ipairs(src:GetDescendants()) do
+		if d:IsA("BasePart") and string.sub(d.Name, 1, 5) == "echo_" then
+			local p = d:Clone()
+			for _, c in ipairs(p:GetChildren()) do
+				if not c:IsA("SurfaceAppearance") then c:Destroy() end
+			end
+			p.Anchored = true
+			p.CanCollide = false
+			p.CanQuery = false
+			p.CanTouch = false
+			p.Transparency = 0
+			p.Parent = model
+			local rest = origin:ToObjectSpace(d.CFrame)
+			table.insert(rig.parts, { part = p, bone = string.sub(d.Name, 6), rest = rest })
+			if d.Name == "echo_footL" then rig.soleY = rest.Position.Y - 0.21 end
+		end
+	end
+	model.Parent = parent
+	return rig
+end
+
+local function pivotAt(p: Vector3, r: CFrame): CFrame
+	return CFrame.new(p) * r * CFrame.new(-p)
+end
+
+local function turnBetween(a: Vector3, b: Vector3): CFrame
+	local u, v = a.Unit, b.Unit
+	local axis = u:Cross(v)
+	if axis.Magnitude < 1e-4 then return CFrame.identity end
+	return CFrame.fromAxisAngle(axis.Unit, math.acos(math.clamp(u:Dot(v), -1, 1)))
+end
+
+function LiftSceneController.PoseEcho(rig: EchoRig, root: CFrame, pose: EchoPose)
+	local J = rig.joints
+	local crouch, lean = pose.crouch or 0, pose.lean or 0
+	local seg = (J.HipL - J.KneeL).Magnitude
+	local flex = math.acos(math.clamp(1 - crouch / (2 * seg), -1, 1))
+	local stL, stR = pose.stanceL or 0, pose.stanceR or 0
+	local plant = 2 * seg * math.cos(flex) * (1 - math.cos(math.min(math.abs(stL), math.abs(stR))))
+	local bones: { [string]: CFrame } = {}
+	local function upper(base: CFrame): (CFrame, CFrame)
+		local torso = base * pivotAt(J.Pelvis, CFrame.Angles(-lean, pose.twist or 0, pose.roll or 0))
+		local head = torso * pivotAt(J.Neck, CFrame.Angles(lean * 0.86 + (pose.headPitch or 0), pose.headYaw or 0, pose.headRoll or 0))
+		return torso, head
+	end
+	local base = CFrame.new(0, -crouch - plant, 0)
+	if pose.headAt then
+		local _, h = upper(base)
+		base = CFrame.new(pose.headAt - h * (J.Neck + Vector3.new(0, 0.26, -0.14))) * base
+	end
+	local torso, head = upper(base)
+	bones.torso, bones.head = torso, head
+	bones.jaw = head * pivotAt(J.Jaw, CFrame.Angles(-(pose.jaw or 0), 0, (pose.jaw or 0) * 0.06))
+	bones.pelvis = base * pivotAt((J.HipL + J.HipR) / 2, CFrame.Angles(-lean * 0.12, 0, 0))
+	for _, side in ipairs({ "L", "R" }) do
+		local s = if side == "L" then 1 else -1
+		local stance = if side == "L" then stL else stR
+		local thigh = base * pivotAt(J["Hip" .. side], CFrame.Angles(flex + stance, 0, s * 0.044))
+		local shin = thigh * pivotAt(J["Knee" .. side], CFrame.Angles(-2 * flex, 0, 0))
+		bones["thigh" .. side], bones["shin" .. side] = thigh, shin
+		bones["foot" .. side] = shin * pivotAt(J["Ankle" .. side], CFrame.Angles(flex - stance, 0, -s * 0.044))
+
+		local sh, el, wr = J["Shoulder" .. side], J["Elbow" .. side], J["Wrist" .. side]
+		local target = if side == "L" then pose.handL else pose.handR
+		if target then
+			-- Two-bone reach: the elbow drops down, out and away from the glass
+			local from = torso * sh
+			local a, b = (el - sh).Magnitude, (wr - el).Magnitude
+			local to = target - from
+			local d = math.clamp(to.Magnitude, math.abs(a - b) + 0.05, a + b - 0.05)
+			local dir = to.Unit
+			local pole = Vector3.new(s * 0.9, -1, 0.55)
+			local out = (pole - dir * pole:Dot(dir)).Unit
+			local along = (a * a - b * b + d * d) / (2 * d)
+			local elbow = from + dir * along + out * math.sqrt(math.max(0, a * a - along * along))
+			local wrist = from + dir * d
+			bones["uarm" .. side] = CFrame.new(from) * turnBetween(el - sh, elbow - from) * CFrame.new(-sh)
+			bones["farm" .. side] = CFrame.new(elbow) * turnBetween(wr - el, wrist - elbow) * CFrame.new(-el)
+			local roll = (if side == "L" then pose.handRollL else pose.handRollR) or 0
+			bones["claws" .. side] = CFrame.new(wrist) * CFrame.Angles(0, 0, roll) * CFrame.Angles(math.pi - 0.12, 0, 0) * CFrame.new(-wr)
+		else
+			local fwd = (if side == "L" then pose.armFwdL else pose.armFwdR) or 0
+			local open = (if side == "L" then pose.armOutL else pose.armOutR) or 0
+			local bend = (if side == "L" then pose.elbowL else pose.elbowR) or 0
+			local uarm = torso * pivotAt(sh, CFrame.Angles(lean + fwd, s * 0.12, s * open))
+			local farm = uarm * pivotAt(el, CFrame.Angles(bend, 0, -s * 0.18))
+			bones["uarm" .. side], bones["farm" .. side] = uarm, farm
+			bones["claws" .. side] = farm * pivotAt(wr, CFrame.Angles(-0.18, 0, 0))
+		end
+	end
+	for _, it in ipairs(rig.parts) do
+		local bone = bones[it.bone]
+		if bone then it.part.CFrame = root * bone * it.rest end
+	end
+end
+
 -- === Descent set (client only) ===
--- Two grated windows ride on the lobby cab doors. Shaft lamps climb past them, and a real light climbs
--- with each lamp, so the cab itself shows the drop. Nothing here moves the camera.
+-- The lobby cab doors are swapped, for this client and this ride, for doors with two real openings. Behind them a
+-- short piece of lift shaft climbs past: brackets, cable clamps, level marks and one lamp per turn, and the lamp's
+-- light comes through the openings into the cab. Nothing here moves the camera.
+type Crack = { frame: Frame, at: number }
+type Pane = { door: BasePart, parts: { { part: BasePart, rel: CFrame } }, glass: BasePart, cracks: { Crack }, side: number }
 type DescentFx = {
 	folder: Folder,
-	panes: { { door: BasePart, offset: CFrame, parts: { { part: BasePart, rel: CFrame } } } },
-	bands: { { frame: Frame, phase: number } },
-	silhouettes: { BasePart },
-	pads: { BasePart },
-	lamp: BasePart,
+	panes: { Pane },
+	climbers: { { part: BasePart, rel: CFrame, phase: number } },
+	marks: { TextLabel },
+	hidden: { [Instance]: any },
+	lampGlow: BasePart,
 	lampLight: PointLight,
+	faceLight: SpotLight,
+	fill: PointLight,
 	origin: CFrame,
 	conn: RBXScriptConnection?,
 	travel: number,
 	speed: number,
 	targetSpeed: number,
-	stoppedAt: number?,
+	stopped: boolean,
+	echo: EchoRig?,
+	echoPane: Pane?,
+	arrivedAt: number?,
+	hitAt: number?,
 }
 local descentFx: DescentFx? = nil
 local shaftColor = Color3.fromRGB(255, 176, 104)
-local DOOR_FACE_Z = 6.8 -- inner door face, in the cab Primary's space
-local LAMP_BOTTOM, LAMP_TOP = 1.5, 11.5
+local SHAFT_H = 16 -- studs of shaft in one turn: the climbers wrap inside this height
+local SHAFT_DEPTH = 5.2
+local PANE_W, PANE_H = 3.6, 4.4
+local PANE_Y = -0.5
 
 local function destroyDescentFx()
 	local fx = descentFx
 	descentFx = nil
 	if not fx then return end
 	if fx.conn then fx.conn:Disconnect() end
-	for _, pad in ipairs(fx.pads) do
-		pad.LocalTransparencyModifier = 0
+	for inst, was in pairs(fx.hidden) do
+		if inst:IsA("BasePart") or inst:IsA("Decal") then
+			inst.LocalTransparencyModifier = 0
+		elseif inst:IsA("SurfaceGui") or inst:IsA("Light") then
+			inst.Enabled = was
+		end
 	end
 	fx.folder:Destroy()
 end
@@ -290,28 +453,126 @@ local function fxPart(parent: Instance, name: string, size: Vector3, color: Colo
 	return p
 end
 
--- The Echo's body mesh pressed flat and black: a cut-out that only shows when a lamp passes behind it.
--- (A ViewportFrame on a SurfaceGui draws nothing here, so this is a real part.)
-local function buildSilhouette(parent: Instance): BasePart?
-	local models = Shared:FindFirstChild("ScareModels")
-	local src = if models then models:FindFirstChild("RZ_ENT_EchoFallback") else nil
-	local body = if src then src:FindFirstChild("echo_body", true) else nil
-	if not (body and body:IsA("BasePart")) then return nil end
-	local p = body:Clone()
-	p:ClearAllChildren()
-	local k = 4.3 / p.Size.Y
-	p.Name = "Outside"
-	p.Size = Vector3.new(p.Size.X * k, 4.3, 0.06)
-	p.Color = Color3.new(0, 0, 0)
-	p.Material = Enum.Material.Neon -- black Neon takes no light, so it stays a pure outline
-	p.Anchored = true
-	p.CanCollide = false
-	p.CanQuery = false
-	p.CanTouch = false
-	p.CastShadow = false
-	p.Transparency = 1
-	p.Parent = parent
-	return p
+-- Hides something for this client until the ride ends.
+local function hideLocally(fx: DescentFx, inst: Instance)
+	local list = inst:GetDescendants()
+	table.insert(list, inst)
+	for _, d in ipairs(list) do
+		if d:IsA("BasePart") or d:IsA("Decal") then
+			fx.hidden[d] = 0
+			d.LocalTransparencyModifier = 1
+		elseif d:IsA("SurfaceGui") or d:IsA("Light") then
+			fx.hidden[d] = d.Enabled
+			d.Enabled = false
+		end
+	end
+end
+
+-- Star cracks around the points that take the blow. Each piece knows how far from its centre it starts, so the
+-- damage can spread by raising one number.
+-- `hollow` starts the rays off the middle; nothing at all is drawn inside the first one, so the face there can be read.
+local function drawCracks(glass: BasePart, points: { { at: Vector2, hollow: number } }): { Crack }
+	local res = 2 -- the pattern is laid out at 60 px per stud and drawn at twice that, for hairlines
+	local sg = Instance.new("SurfaceGui")
+	sg.Name = "Cracks"
+	sg.Face = Enum.NormalId.Front
+	sg.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+	sg.PixelsPerStud = 60 * res
+	sg.LightInfluence = 0.7
+	sg.Brightness = 1
+	sg.Parent = glass
+	local rng = Random.new(7)
+	local cracks: { Crack } = {}
+	local w, h = PANE_W * 60, PANE_H * 60
+	local function line(a: Vector2, b: Vector2, thick: number, at: number)
+		if math.min(a.X, b.X) < 2 or math.max(a.X, b.X) > w - 2 or math.min(a.Y, b.Y) < 2 or math.max(a.Y, b.Y) > h - 2 then return end
+		if ((a + b) / 2 - points[1].at).Magnitude < points[1].hollow - 2 then return end
+		local f = Instance.new("Frame")
+		f.AnchorPoint = Vector2.new(0.5, 0.5)
+		f.Position = UDim2.fromOffset((a.X + b.X) / 2 * res, (a.Y + b.Y) / 2 * res)
+		f.Size = UDim2.fromOffset((b - a).Magnitude * res + 1, thick)
+		f.Rotation = math.deg(math.atan2(b.Y - a.Y, b.X - a.X))
+		f.BackgroundColor3 = Color3.fromRGB(226, 218, 204)
+		f.BackgroundTransparency = if thick > 2 then 0.25 else 0.55
+		f.BorderSizePixel = 0
+		f.Visible = false
+		f.Parent = sg
+		table.insert(cracks, { frame = f, at = at })
+	end
+	for _, point in ipairs(points) do
+		local c, hollow = point.at, point.hollow
+		local rays = 11
+		local nodes: { { Vector2 } } = {}
+		for i = 1, rays do
+			local ang = (i + rng:NextNumber(-0.3, 0.3)) / rays * math.pi * 2
+			local from = c + Vector2.new(math.cos(ang), math.sin(ang)) * hollow
+			local dist = 0
+			nodes[i] = {}
+			for k = 1, rng:NextInteger(4, 8) do
+				ang += rng:NextNumber(-0.22, 0.22)
+				local len = rng:NextNumber(10, 20) + k * 3
+				local to = from + Vector2.new(math.cos(ang), math.sin(ang)) * len
+				line(from, to, if k <= 2 then 2.5 elseif k <= 4 then 2 else 1, dist)
+				if k >= 3 and rng:NextNumber() < 0.4 then
+					local fork = ang + (if rng:NextNumber() < 0.5 then 0.7 else -0.7)
+					line(to, to + Vector2.new(math.cos(fork), math.sin(fork)) * len * 0.8, 1, dist + len)
+				end
+				dist += len
+				from = to
+				nodes[i][k] = to
+			end
+		end
+		-- Short rings between neighbouring rays, near the blow only
+		for i = 1, rays do
+			local n = i % rays + 1
+			for k = 1, 3 do
+				if nodes[i][k] and nodes[n][k] and rng:NextNumber() < 0.3 then
+					line(nodes[i][k], nodes[n][k], 1, k * 18)
+				end
+			end
+		end
+	end
+	return cracks
+end
+
+local function buildPane(fx: DescentFx, door: BasePart, side: number)
+	local folder = fx.folder
+	local parts: { { part: BasePart, rel: CFrame } } = {}
+	local function add(p: BasePart, x: number, y: number, z: number)
+		table.insert(parts, { part = p, rel = CFrame.new(x, y, z) })
+	end
+	local steel = Color3.fromRGB(44, 42, 40)
+	local W, H, D = door.Size.X, door.Size.Y, door.Size.Z
+	-- The door itself, rebuilt around the opening
+	local l, r = side - PANE_W / 2, side + PANE_W / 2
+	local b, t = PANE_Y - PANE_H / 2, PANE_Y + PANE_H / 2
+	local function slab(x0: number, x1: number, y0: number, y1: number)
+		if x1 - x0 < 0.05 or y1 - y0 < 0.05 then return end
+		local p = fxPart(folder, "DoorSlab", Vector3.new(x1 - x0, y1 - y0, D), door.Color, door.Material)
+		p.MaterialVariant = door.MaterialVariant
+		add(p, (x0 + x1) / 2, (y0 + y1) / 2, 0)
+	end
+	slab(-W / 2, l, -H / 2, H / 2)
+	slab(r, W / 2, -H / 2, H / 2)
+	slab(l, r, t, H / 2)
+	slab(l, r, -H / 2, b)
+	local zFace = -D / 2 - 0.05
+	for _, f in ipairs({
+		{ n = "FrameTop", s = Vector3.new(PANE_W + 0.36, 0.2, 0.3), x = 0, y = PANE_H / 2 + 0.08 },
+		{ n = "FrameBottom", s = Vector3.new(PANE_W + 0.36, 0.2, 0.3), x = 0, y = -PANE_H / 2 - 0.08 },
+		{ n = "FrameL", s = Vector3.new(0.2, PANE_H + 0.3, 0.3), x = -PANE_W / 2 - 0.08, y = 0 },
+		{ n = "FrameR", s = Vector3.new(0.2, PANE_H + 0.3, 0.3), x = PANE_W / 2 + 0.08, y = 0 },
+	}) do
+		add(fxPart(folder, f.n, f.s, steel, Enum.Material.CorrodedMetal), side + f.x, PANE_Y + f.y, zFace)
+	end
+	-- One thin guard rail, low enough to stay clear of a face at the glass
+	add(fxPart(folder, "Rail", Vector3.new(PANE_W, 0.07, 0.07), steel, Enum.Material.Metal), side, b + 0.75, zFace - 0.1)
+	local glass = fxPart(folder, "Glass", Vector3.new(PANE_W, PANE_H, 0.06), Color3.fromRGB(120, 128, 126), Enum.Material.SmoothPlastic)
+	glass.Transparency = 0.9
+	glass.CastShadow = false
+	add(glass, side, PANE_Y, zFace + 0.1)
+	table.insert(fx.panes, { door = door, parts = parts, glass = glass, cracks = {}, side = side })
+	hideLocally(fx, door)
 end
 
 local function buildDescentFx(cab: Model?)
@@ -323,94 +584,117 @@ local function buildDescentFx(cab: Model?)
 
 	local folder = Instance.new("Folder")
 	folder.Name = "RZ_DescentFx"
-	local steel = Color3.fromRGB(44, 42, 40)
-	local lamp = fxPart(folder, "ShaftLamp", Vector3.new(0.4, 0.4, 0.4), Color3.new(), Enum.Material.SmoothPlastic)
-	lamp.Transparency = 1
+	local origin = prim.CFrame
+	local outerZ = origin:PointToObjectSpace(doorL.Position).Z + doorL.Size.Z / 2
+	local midY = origin:PointToObjectSpace(doorL.Position).Y
+	local shaft = origin * CFrame.new(0, midY, outerZ) -- the outer door face; +Z runs into the shaft
+
+	local lampGlow = fxPart(folder, "ShaftLamp", Vector3.new(1.5, 0.22, 0.3), shaftColor, Enum.Material.Neon)
+	lampGlow.CastShadow = false
 	local light = Instance.new("PointLight")
-	light.Range = 18
+	light.Range = 22
 	light.Color = shaftColor
 	light.Brightness = 0
 	light.Shadows = true
-	light.Parent = lamp
+	light.Parent = lampGlow
+	-- A weak copy of the sweep inside the cab: the openings alone leave the wall behind the player black
+	local fillHost = fxPart(folder, "SweepFill", Vector3.new(0.2, 0.2, 0.2), Color3.new(), Enum.Material.SmoothPlastic)
+	fillHost.Transparency = 1
+	local fill = Instance.new("PointLight")
+	fill.Range = 16
+	fill.Color = shaftColor
+	fill.Brightness = 0
+	fill.Shadows = false
+	fill.Parent = fillHost
+	local faceHost = fxPart(folder, "FaceLamp", Vector3.new(0.2, 0.2, 0.2), Color3.new(), Enum.Material.SmoothPlastic)
+	faceHost.Transparency = 1
+	local face = Instance.new("SpotLight")
+	face.Face = Enum.NormalId.Front
+	face.Angle = 46
+	face.Range = 14
+	face.Color = Color3.fromRGB(255, 214, 184)
+	face.Brightness = 0
+	face.Shadows = true
+	face.Parent = faceHost
 
 	local fx: DescentFx = {
-		folder = folder, panes = {}, bands = {}, silhouettes = {}, pads = {},
-		lamp = lamp, lampLight = light, origin = prim.CFrame, conn = nil,
-		travel = 0, speed = 0, targetSpeed = 0.7, stoppedAt = nil,
+		folder = folder, panes = {}, climbers = {}, marks = {}, hidden = {},
+		lampGlow = lampGlow, lampLight = light, faceLight = face, fill = fill, origin = origin, conn = nil,
+		travel = 0, speed = 0, targetSpeed = 0.5, stopped = false,
+		echo = nil, echoPane = nil, arrivedAt = nil, hitAt = nil,
 	}
 
-	for i, door in ipairs({ doorL, doorR }) do
-		-- Doors meet at the middle; each pane sits near the seam so both read as one pair
-		local side = if i == 1 then 2.7 else -2.7
-		local parts: { { part: BasePart, rel: CFrame } } = {}
-		local function add(p: BasePart, x: number, y: number, z: number)
-			table.insert(parts, { part = p, rel = CFrame.new(side + x, y, z) })
+	-- Clear the piece of lobby that sits where the shaft goes (this client only)
+	local boxCf = shaft * CFrame.new(0, 0, SHAFT_DEPTH / 2 + 0.3)
+	local params = OverlapParams.new()
+	params.MaxParts = 200
+	params.RespectCanCollide = false
+	for _, p in ipairs(workspace:GetPartBoundsInBox(boxCf, Vector3.new(15, SHAFT_H, SHAFT_DEPTH), params)) do
+		local m = p:FindFirstAncestorOfClass("Model")
+		if not p:IsDescendantOf(cab) and not (m and m:FindFirstChildOfClass("Humanoid")) then
+			hideLocally(fx, p)
 		end
-		local zFace = -0.78 -- just inside the 1.4-thick door
-		local glass = fxPart(folder, "Glass", Vector3.new(3.6, 4.4, 0.08), Color3.fromRGB(8, 9, 10), Enum.Material.SmoothPlastic)
-		add(glass, 0, -0.5, zFace)
-		add(fxPart(folder, "FrameTop", Vector3.new(4.2, 0.35, 0.35), steel, Enum.Material.CorrodedMetal), 0, 1.87, zFace - 0.08)
-		add(fxPart(folder, "FrameBottom", Vector3.new(4.2, 0.35, 0.35), steel, Enum.Material.CorrodedMetal), 0, -2.87, zFace - 0.08)
-		add(fxPart(folder, "FrameL", Vector3.new(0.35, 5.1, 0.35), steel, Enum.Material.CorrodedMetal), -1.95, -0.5, zFace - 0.08)
-		add(fxPart(folder, "FrameR", Vector3.new(0.35, 5.1, 0.35), steel, Enum.Material.CorrodedMetal), 1.95, -0.5, zFace - 0.08)
-		-- Flat bars, not upright ones: they must not be mistaken for the limbs of what stands behind them
-		for _, y in ipairs({ -1.45, 0.1 }) do
-			add(fxPart(folder, "Bar", Vector3.new(3.8, 0.14, 0.14), steel, Enum.Material.Metal), 0, y, zFace - 0.2)
-		end
+	end
 
+	buildPane(fx, doorL, 2.7)
+	buildPane(fx, doorR, -2.7)
+
+	local concrete = Color3.fromRGB(70, 66, 60)
+	local dark = Color3.fromRGB(26, 24, 23)
+	local function still(name: string, size: Vector3, pos: Vector3, color: Color3, material: Enum.Material): Part
+		local p = fxPart(folder, name, size, color, material)
+		p.CFrame = shaft * CFrame.new(pos)
+		return p
+	end
+	still("ShaftBack", Vector3.new(16, SHAFT_H + 4, 0.6), Vector3.new(0, 0, SHAFT_DEPTH + 0.3), concrete, Enum.Material.Concrete)
+	still("ShaftSideL", Vector3.new(0.6, SHAFT_H + 4, SHAFT_DEPTH + 1), Vector3.new(7.8, 0, SHAFT_DEPTH / 2 + 0.2), concrete, Enum.Material.Concrete)
+	still("ShaftSideR", Vector3.new(0.6, SHAFT_H + 4, SHAFT_DEPTH + 1), Vector3.new(-7.8, 0, SHAFT_DEPTH / 2 + 0.2), concrete, Enum.Material.Concrete)
+	still("ShaftCapT", Vector3.new(16, 0.6, SHAFT_DEPTH + 1), Vector3.new(0, SHAFT_H / 2 + 2, SHAFT_DEPTH / 2 + 0.2), dark, Enum.Material.SmoothPlastic)
+	still("ShaftCapB", Vector3.new(16, 0.6, SHAFT_DEPTH + 1), Vector3.new(0, -SHAFT_H / 2 - 2, SHAFT_DEPTH / 2 + 0.2), dark, Enum.Material.SmoothPlastic)
+	still("GuideRail", Vector3.new(0.5, SHAFT_H + 4, 0.4), Vector3.new(0, 0, SHAFT_DEPTH - 0.4), Color3.fromRGB(58, 52, 46), Enum.Material.CorrodedMetal)
+	for _, x in ipairs({ -4.6, -4.2, -3.9, 4.4, 4.75 }) do
+		local c = still("Cable", Vector3.new(SHAFT_H + 4, 0.13, 0.13), Vector3.new(x, 0, SHAFT_DEPTH - 0.9), Color3.fromRGB(20, 19, 18), Enum.Material.Metal)
+		c.Shape = Enum.PartType.Cylinder
+		c.CFrame *= CFrame.Angles(0, 0, math.rad(90))
+	end
+
+	local function climb(p: BasePart, pos: Vector3, phase: number)
+		table.insert(fx.climbers, { part = p, rel = CFrame.new(pos), phase = phase })
+	end
+	local rust = Color3.fromRGB(74, 52, 38)
+	for i = 0, 3 do
+		local ph = i / 4
+		climb(fxPart(folder, "Bracket", Vector3.new(15, 0.45, 0.7), rust, Enum.Material.CorrodedMetal), Vector3.new(0, 0, SHAFT_DEPTH - 0.35), ph)
+		climb(fxPart(folder, "Clamp", Vector3.new(1.3, 0.3, 0.5), dark, Enum.Material.Metal), Vector3.new(-4.2, 0, SHAFT_DEPTH - 0.95), ph + 0.11)
+		climb(fxPart(folder, "Clamp", Vector3.new(0.8, 0.3, 0.5), dark, Enum.Material.Metal), Vector3.new(4.55, 0, SHAFT_DEPTH - 0.95), ph + 0.15)
+		climb(fxPart(folder, "Joint", Vector3.new(15.4, 0.08, 0.1), dark, Enum.Material.Concrete), Vector3.new(0, 0, SHAFT_DEPTH), ph + 0.125)
+	end
+	for i, x in ipairs({ 2.6, -2.8 }) do
+		local plate = fxPart(folder, "LevelMark", Vector3.new(2.6, 1.7, 0.08), Color3.fromRGB(84, 76, 58), Enum.Material.CorrodedMetal)
 		local sg = Instance.new("SurfaceGui")
-		sg.Name = "Shaft"
 		sg.Face = Enum.NormalId.Front
 		sg.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
 		sg.PixelsPerStud = 50
-		sg.LightInfluence = 0
-		sg.Brightness = 1.6
-		sg.Parent = glass
-		local view = Instance.new("Frame")
-		view.Name = "View"
-		view.Size = UDim2.fromScale(1, 1)
-		view.BackgroundColor3 = Color3.fromRGB(12, 11, 10)
-		view.BorderSizePixel = 0
-		view.ClipsDescendants = true
-		view.Parent = sg
-		-- Concrete joints climb past, one shaft lamp for every four
-		for j = 0, 3 do
-			local band = Instance.new("Frame")
-			band.Name = "Band" .. j
-			band.AnchorPoint = Vector2.new(0, 0.5)
-			band.BorderSizePixel = 0
-			band.Size = UDim2.fromScale(1, if j == 0 then 0.9 else 0.03)
-			band.BackgroundColor3 = if j == 0 then shaftColor else Color3.fromRGB(44, 38, 32)
-			band.ZIndex = if j == 0 then 2 else 3
-			band.Parent = view
-			if j == 0 then
-				local g = Instance.new("UIGradient")
-				g.Rotation = 90
-				g.Transparency = NumberSequence.new({
-					NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.36, 0.72), NumberSequenceKeypoint.new(0.47, 0.05),
-					NumberSequenceKeypoint.new(0.53, 0.05), NumberSequenceKeypoint.new(0.64, 0.72), NumberSequenceKeypoint.new(1, 1),
-				})
-				g.Parent = band
-			end
-			table.insert(fx.bands, { frame = band, phase = j / 4 })
-		end
-		local outside = buildSilhouette(folder)
-		if outside then
-			add(outside, 0, -0.85, zFace - 0.09) -- head clear of the frame, feet hidden behind it
-			table.insert(fx.silhouettes, outside)
-		end
-		table.insert(fx.panes, { door = door, offset = CFrame.identity, parts = parts })
+		sg.LightInfluence = 1
+		sg.Parent = plate
+		local txt = Instance.new("TextLabel")
+		txt.Size = UDim2.fromScale(1, 1)
+		txt.BackgroundTransparency = 1
+		txt.FontFace = UiTheme.FontFaces.Title
+		txt.TextSize = 72
+		txt.Text = "B1"
+		txt.TextColor3 = Color3.fromRGB(214, 188, 120)
+		txt.TextTransparency = 0.12
+		txt.Parent = sg
+		table.insert(fx.marks, txt)
+		climb(plate, Vector3.new(x, 0, SHAFT_DEPTH - 0.06), 0.31 + (i - 1) * 0.5)
 	end
 
 	-- The glowing boarding pads have done their job once the doors shut
 	for _, d in ipairs(cab:GetChildren()) do
-		if d:IsA("BasePart") and string.match(d.Name, "^Slot%d$") then
-			d.LocalTransparencyModifier = 1
-			table.insert(fx.pads, d)
-		end
+		if d:IsA("BasePart") and string.match(d.Name, "^Slot%d$") then hideLocally(fx, d) end
 	end
 
-	-- `travel` counts lamp passes. The band and the light use the same phase, so light and picture agree.
 	fx.conn = RunService.RenderStepped:Connect(function(dt: number)
 		for _, pane in ipairs(fx.panes) do
 			local cf = pane.door.CFrame
@@ -418,21 +702,67 @@ local function buildDescentFx(cab: Model?)
 				it.part.CFrame = cf * it.rel
 			end
 		end
-		fx.speed += (fx.targetSpeed - fx.speed) * math.min(1, dt * (if fx.targetSpeed == 0 then 9 else 0.8))
+		fx.speed += (fx.targetSpeed - fx.speed) * math.min(1, dt * (if fx.stopped then 12 else 0.8))
 		fx.travel += fx.speed * dt
-		if fx.stoppedAt then
-			-- After the jolt a lamp has stopped level with the glass, behind whatever is out there
-			fx.travel = math.floor(fx.travel) + 0.5
+		for _, c in ipairs(fx.climbers) do
+			local p = (fx.travel + c.phase) % 1
+			c.part.CFrame = shaft * CFrame.new(0, (p - 0.5) * SHAFT_H, 0) * c.rel
 		end
-		for _, b in ipairs(fx.bands) do
-			local p = (fx.travel + b.phase) % 1
-			b.frame.Position = UDim2.fromScale(0, 1.5 - p * 2)
+		local reduced = isReduced()
+		-- `p` is the lamp's height in the turn; after the impact it hangs just above the opening
+		local p = if fx.stopped then 0.66 else fx.travel % 1
+		lampGlow.CFrame = shaft * CFrame.new(0.9, (p - 0.5) * SHAFT_H, SHAFT_DEPTH - 0.8)
+		local pass = math.sin(p * math.pi)
+		light.Brightness = if reduced then 2.2 elseif fx.stopped then 3.4 else 4.6 * pass
+		fillHost.CFrame = fx.origin * CFrame.new(0, 1.5 + 10 * p, outerZ - 3.6)
+		fill.Brightness = if fx.stopped then 0.25 elseif reduced then 0.6 else 1.3 * pass * pass
+
+		local rig, pane = fx.echo, fx.echoPane
+		if rig and pane and fx.arrivedAt then
+			local now = os.clock()
+			local seen = now - fx.arrivedAt
+			local hit = if fx.hitAt then now - fx.hitAt else -1
+			-- It climbs into view, puts one hand on the glass, and on impact throws its face against it
+			local rise = 1 - math.clamp(seen / 0.9, 0, 1)
+			rise = rise * rise
+			local slam = if hit < 0 then 0 else math.clamp(hit / (if reduced then 0.4 else 0.09), 0, 1)
+			slam = 1 - (1 - slam) * (1 - slam)
+			local press = math.clamp((seen - 0.45) / 0.35, 0, 1)
+			local tremble = if reduced or hit < 0 then 0 else math.sin(now * 31) * 0.012
+			local headFar = Vector3.new(0.25, 0.75 - rise * 3.4, 2.0)
+			local headNear = Vector3.new(0.08, 0.5, 0.66)
+			local handLFar, handLNear = Vector3.new(1.35, -1.6 - rise * 2, 1.5), Vector3.new(1.12, 0.1, 0.2)
+			local handRFar, handRNear = Vector3.new(-1.0, -2.6, 1.7), Vector3.new(-1.18, -0.75, 0.2)
+			local paneCf = pane.glass.CFrame * CFrame.new(0, 0, 0.05)
+			-- On impact the face turns to whoever is watching on this client
+			local cam = workspace.CurrentCamera
+			local eye = if cam then paneCf:PointToObjectSpace(cam.CFrame.Position) - headNear else Vector3.new(0, 0, -4)
+			local look = math.clamp(math.atan2(-eye.X, -eye.Z), -0.8, 0.8)
+			local tilt = math.clamp(math.atan2(eye.Y, Vector2.new(eye.X, eye.Z).Magnitude), -0.6, 0.6)
+			LiftSceneController.PoseEcho(rig, paneCf, {
+				lean = 0.5,
+				roll = 0.06,
+				headAt = headFar:Lerp(headNear, slam) + Vector3.new(tremble, 0, 0),
+				headPitch = -0.18 * (1 - slam) + 0.6 * tilt * slam,
+				headYaw = 0.16 * (1 - slam) + look * slam,
+				headRoll = 0.34 - 0.12 * slam + tremble,
+				jaw = 0.12 + 0.68 * slam + tremble * 2,
+				handL = handLFar:Lerp(handLNear, press),
+				handR = handRFar:Lerp(handRNear, slam),
+				handRollL = -0.22,
+				handRollR = 0.35,
+			})
+			faceHost.CFrame = CFrame.lookAt((paneCf * CFrame.new(-1.2, 2.6, -4.6)).Position, (paneCf * CFrame.new(0, 0.2, 0.7)).Position)
+			-- One beat of light on the face, then only the lamp behind it is left
+			local beat = if hit < 0 then 0 elseif reduced then math.clamp(hit / 0.4, 0, 1) else math.clamp(hit / 0.06, 0, 1) * math.clamp((0.95 - hit) / 0.2, 0, 1)
+			fx.faceLight.Brightness = 3 * beat
+			if hit >= 0 then
+				local reach = if reduced then 400 * math.clamp(hit / 0.7, 0, 1) else 46 + (if hit > 0.16 then 60 else 0) + 190 * math.clamp((hit - 0.3) / 0.5, 0, 1)
+				for _, c in ipairs(pane.cracks) do
+					if c.at < reach then c.frame.Visible = true end
+				end
+			end
 		end
-		local p = fx.travel % 1
-		lamp.CFrame = fx.origin * CFrame.new(0, LAMP_BOTTOM + (LAMP_TOP - LAMP_BOTTOM) * p, DOOR_FACE_Z - 2.2) -- off the doors, so the sweep also reaches the wall the player is facing
-		local peak = math.sin(p * math.pi)
-		-- Fewer, softer passes when flashing is reduced: the light holds steady instead of sweeping
-		light.Brightness = if isReduced() then 0.9 else 2.6 * peak * peak
 	end)
 	folder.Parent = workspace
 	descentFx = fx
@@ -443,34 +773,55 @@ local function setDescentPace(targetSpeed: number, color: Color3)
 	if not fx then return end
 	fx.targetSpeed = if isReduced() then targetSpeed * 0.4 else targetSpeed
 	fx.lampLight.Color = color
-	for _, b in ipairs(fx.bands) do
-		if b.phase == 0 then b.frame.BackgroundColor3 = color end
+	fx.fill.Color = color
+	fx.lampGlow.Color = color
+end
+
+local function setDescentMark(label: string)
+	local fx = descentFx
+	if not fx then return end
+	for _, m in ipairs(fx.marks) do
+		m.Text = if label == "SUB-LEVEL ZERO" then "0" else label
 	end
 end
 
 local function stopDescentAtGlass()
 	local fx = descentFx
 	if not fx then return end
+	fx.stopped = true
 	fx.targetSpeed = 0
-	fx.speed = 0
-	fx.stoppedAt = os.clock()
-	for _, b in ipairs(fx.bands) do
-		if b.phase == 0 then b.frame.Size = UDim2.fromScale(1, 2.2) end -- the stopped lamp fills the window
-	end
+	fx.hitAt = os.clock()
+	local pane, cam = fx.echoPane, workspace.CurrentCamera
+	if not pane then return end
+	-- The clear middle of the first star sits where this viewer sees the face through the glass
+	local face = Vector3.new(0.08, 0.5, 0.7)
+	local eye = if cam then pane.glass.CFrame:PointToObjectSpace(cam.CFrame.Position) else Vector3.new(0, 0, -4)
+	local at = if eye.Z < -0.2 then face:Lerp(eye, face.Z / (face.Z - eye.Z)) else face
+	local x, y = math.clamp(at.X, -1, 1), math.clamp(at.Y, -1.4, 1.4)
+	-- GUI x runs against the part's X on the cab side of the glass
+	pane.cracks = drawCracks(pane.glass, {
+		{ at = Vector2.new((PANE_W / 2 - x) * 60, (PANE_H / 2 - y) * 60), hollow = 38 },
+		{ at = Vector2.new((PANE_W / 2 + 1.1) * 60, (PANE_H / 2 + 0.2) * 60), hollow = 4 },
+	})
 end
 
--- From the moment the radio dies something rides outside the window nearest the player.
+-- From the moment the radio dies something climbs up outside the opening the player is looking at.
 local function showOutside()
 	local fx = descentFx
-	if not fx then return end
+	if not fx or fx.echo then return end
 	local cam = workspace.CurrentCamera
-	local nearest: BasePart? = nil
-	for _, p in ipairs(fx.silhouettes) do
-		if cam and (not nearest or (p.Position - cam.CFrame.Position).Magnitude < (nearest.Position - cam.CFrame.Position).Magnitude) then
-			nearest = p
+	local best: Pane? = nil
+	local bestDot = -2
+	for _, p in ipairs(fx.panes) do
+		local d = if cam then cam.CFrame.LookVector:Dot((p.glass.Position - cam.CFrame.Position).Unit) else 0
+		if d > bestDot then
+			best, bestDot = p, d
 		end
 	end
-	if nearest then nearest.Transparency = 0 end
+	if not best then return end
+	local rig = LiftSceneController.BuildEcho(fx.folder)
+	if not rig then return end
+	fx.echo, fx.echoPane, fx.arrivedAt = rig, best, os.clock()
 end
 
 -- The ride starts behind a black fade. Point the view at the doors before it lifts, once.
@@ -481,7 +832,7 @@ local function faceCabDoors(cab: Model?)
 		local cam = workspace.CurrentCamera
 		if not cam then return end
 		local rel = prim.CFrame:PointToObjectSpace(cam.CFrame.Position)
-		local target = prim.CFrame * Vector3.new(rel.X * 0.35, 6.2, DOOR_FACE_Z)
+		local target = prim.CFrame * Vector3.new(rel.X * 0.35, 6.2, 6.8)
 		if cam.CameraType ~= Enum.CameraType.Custom then return end -- a cutscene or spectator view owns the camera
 		-- The touch camera drops a CFrame written while it runs; it adopts one when it takes over from Scriptable
 		cam.CameraType = Enum.CameraType.Scriptable
@@ -963,11 +1314,24 @@ local function triggerJoltShake()
 	end)
 end
 
-local function startMonitorWaveform(bars: { Frame })
+local monitorBars: { Frame } = {}
+
+-- Ends the animation on a dead flat line, so the monitor left behind in the arrival cab costs nothing.
+local function stopMonitorWaveform()
 	if monitorAnimConn then
 		monitorAnimConn:Disconnect()
 		monitorAnimConn = nil
 	end
+	for _, b in ipairs(monitorBars) do
+		b.Size = UDim2.fromScale(0.05, 0.03)
+		b.BackgroundColor3 = UiTheme.Palette.Danger
+	end
+	monitorBars = {}
+end
+
+local function startMonitorWaveform(bars: { Frame })
+	stopMonitorWaveform()
+	monitorBars = bars
 	if #bars == 0 then return end
 	local t = 0
 	monitorAnimConn = RunService.Heartbeat:Connect(function(dt: number)
@@ -1067,9 +1431,8 @@ local function setMonitorFlatlineAllCabs(isFlatline: boolean)
 	setLiftOverlaySignal(isFlatline)
 	if isFlatline then
 		startMonitorWaveform(animBars)
-	elseif monitorAnimConn then
-		monitorAnimConn:Disconnect()
-		monitorAnimConn = nil
+	else
+		stopMonitorWaveform()
 	end
 end
 
@@ -1091,10 +1454,7 @@ function LiftSceneController.Reset()
 		joltShakeConn:Disconnect()
 		joltShakeConn = nil
 	end
-	if monitorAnimConn then
-		monitorAnimConn:Disconnect()
-		monitorAnimConn = nil
-	end
+	stopMonitorWaveform()
 	if flickerConn then
 		flickerConn:Disconnect()
 		flickerConn = nil
@@ -1127,10 +1487,11 @@ local function handleLiftPayload(payload: any)
 	elseif phase == "FloorUpdate" then
 		local fl = tostring(payload.floorLabel or "B1")
 		setFloorLabelAllCabs(fl, false)
+		setDescentMark(fl)
 		if fl == "SUB-LEVEL ZERO" then
 			setLiftOverlayAccent(false)
 			setLiftOverlayPhase("LAST FLOOR", UiTheme.Palette.Bone)
-			setDescentPace(0.42, Color3.fromRGB(255, 96, 58)) -- past B3 the lamps thin out and turn red
+			setDescentPace(0.3, Color3.fromRGB(255, 96, 58)) -- past B3 the lamps thin out and turn red
 		end
 		AudioController.PlayOneShot("CountdownBeep", if fl == "SUB-LEVEL ZERO" then 0.78 else 0.96, 0.45)
 	elseif phase == "BriefingLine" then
@@ -1153,11 +1514,8 @@ local function handleLiftPayload(payload: any)
 	elseif phase == "RadioCut" then
 		stopActiveRadio()
 		setLiftOverlayAccent(true)
-		setLiftOverlayPhase("CARRIER OVERRIDE", UiTheme.Palette.DangerText)
+		setLiftOverlayPhase("SIGNAL LOST", UiTheme.Palette.DangerText)
 		showOutside()
-		if liftOverlayBar then
-			UiTheme.PlayGlitch(liftOverlayBar, 0.25)
-		end
 		local lobbyFx = getLiftFxFolder(getLobbyCab())
 		local speaker = if lobbyFx then lobbyFx:FindFirstChild("Speaker") else nil
 		if speaker and speaker:IsA("BasePart") then
@@ -1170,8 +1528,7 @@ local function handleLiftPayload(payload: any)
 			onSubtitleCb(payload.subtitle, tonumber(payload.duration) or 2.8)
 		end
 	elseif phase == "Jolt" then
-		setLiftOverlayAccent(true)
-		setLiftOverlayPhase("IMPACT DETECTED", UiTheme.Palette.DangerText)
+		setLiftOverlayVisible(false) -- nothing on screen competes with the window
 		AudioController.SetKeyLoopActive("LiftWinchLoop", false)
 		AudioController.PlayKey("LiftJolt", 1.0, 1.0)
 		stopDescentAtGlass()
@@ -1228,6 +1585,7 @@ local function handleLiftPayload(payload: any)
 		end
 	elseif phase == "Complete" then
 		destroyDescentFx()
+		stopMonitorWaveform()
 		setLiftOverlayVisible(false)
 		setBlackoutVeil(false, 0.25)
 		AudioController.SetKeyLoopActive("LiftWinchLoop", false)

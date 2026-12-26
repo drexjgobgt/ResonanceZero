@@ -128,6 +128,28 @@ local function mkButton(parent: Instance, name: string, text: string, w: number,
 	return b
 end
 
+-- The primary action is the only filled control in the lobby: bone fill, ink text, same as PLAY in the menu.
+-- Disabled falls back to the outline style, because muted text on a bone fill is unreadable.
+local function stylePrimary(b: TextButton)
+	local key = if b.Active then "fill" else "dim"
+	if b:GetAttribute("RZ_StyleKey") == key then return end
+	b:SetAttribute("RZ_StyleKey", key)
+	UiTheme.ApplyButton(b, nil, {
+		variant = if b.Active then "primary" else "secondary",
+		textColor = if b.Active then P.Ink else P.Muted,
+		cornerRadius = 2,
+	})
+	if not b.Active then return end
+	for prefix, c in pairs({ Base = P.Bone, Hover = Color3.fromRGB(240, 236, 226), Press = Color3.fromRGB(182, 177, 165) }) do
+		b:SetAttribute("RZ_" .. prefix .. "BgR", c.R)
+		b:SetAttribute("RZ_" .. prefix .. "BgG", c.G)
+		b:SetAttribute("RZ_" .. prefix .. "BgB", c.B)
+		b:SetAttribute("RZ_" .. prefix .. "Trans", 0)
+	end
+	b.BackgroundColor3 = P.Bone
+	b.BackgroundTransparency = 0
+end
+
 -- A settings row: fixed-width mono label on the left, controls on the right.
 local function mkRow(parent: Instance, name: string, label: string, order: number): (Frame, Frame)
 	local row = Instance.new("Frame")
@@ -618,6 +640,21 @@ local function build()
 	local prim = mkButton(ar, "Primary", "OPEN LIFT", INNER_W, 48, F.Button, 20)
 	prim.LayoutOrder = 1
 	prim.Activated:Connect(onPrimary)
+	-- The shared selection outline is bone and vanishes on a bone button: mark focus in Signal
+	prim.SelectionGained:Connect(function()
+		local st = prim:FindFirstChildOfClass("UIStroke")
+		if st then
+			st.Color = P.Signal
+			st.Thickness = 4
+		end
+	end)
+	prim.SelectionLost:Connect(function()
+		local st = prim:FindFirstChildOfClass("UIStroke")
+		if st then
+			st.Color = P.Bone
+			st.Thickness = 1
+		end
+	end)
 	primaryBtn = prim
 
 	local fold = mkButton(ar, "SetupToggle", "SETUP", FOLD_W, 48, F.Button, 15)
@@ -697,6 +734,20 @@ local function setColumns(on: boolean)
 	side.Visible = on and ((inviteHeader ~= nil and inviteHeader.Visible) or (fb ~= nil and fb.Visible))
 end
 
+-- The queue panel's box in this gui's own units, or nil while it is not on screen.
+local function queueHudBox(): { x: number, y: number, w: number, h: number }?
+	local sg = gui
+	local pg = localPlayer:FindFirstChild("PlayerGui")
+	local qg = if pg then pg:FindFirstChild("RZ_QueueGui") else nil
+	local hud = if qg then qg:FindFirstChild("QueueHudPanel") else nil
+	if not (sg and qg and qg:IsA("ScreenGui") and qg.Enabled and hud and hud:IsA("GuiObject") and hud.Visible) then return nil end
+	if hud.AbsoluteSize.X < 1 then return nil end
+	local sc = sg:FindFirstChild("RZ_DeviceScale")
+	local s = if sc and sc:IsA("UIScale") then math.max(sc.Scale, 0.01) else 1
+	local pos = (hud.AbsolutePosition - sg.AbsolutePosition) / s
+	return { x = pos.X, y = pos.Y, w = hud.AbsoluteSize.X / s, h = hud.AbsoluteSize.Y / s }
+end
+
 local function placePanel()
 	local p = panel
 	if not p then return end
@@ -709,14 +760,23 @@ local function placePanel()
 	-- Phones render this gui at ~0.86 (UiScaleController touch floor): a 64-unit action row is ~55 px
 	local rowH = if touch then 64 else 48
 	local ar, prim, fold = actionRow, primaryBtn, foldBtn
+	local hud = if folded then queueHudBox() else nil
+	-- Folded, the strip hangs under the queue panel and takes its width: the line "Press START" sits right above START
+	local w = if hud then math.max(innerW, hud.w - 32) else innerW
 	if ar and prim and fold then
-		ar.Size = UDim2.fromOffset(innerW, rowH)
-		prim.Size = UDim2.fromOffset(if fold.Visible then innerW - FOLD_W - 6 else innerW, rowH)
+		ar.Size = UDim2.fromOffset(w, rowH)
+		prim.Size = UDim2.fromOffset(if fold.Visible then w - FOLD_W - 6 else w, rowH)
+		prim.TextSize = if folded then 24 else 20
 		fold.Size = UDim2.fromOffset(FOLD_W, rowH)
 	end
-	if touch and not folded then
+	if not columnsOn then
+		p.Size = UDim2.fromOffset(w + 32, 0)
+	end
+	if hud then
+		p.AnchorPoint = Vector2.new(0.5, 0)
+		p.Position = UDim2.fromOffset(hud.x + hud.w / 2, hud.y + hud.h + 6)
+	elseif touch and not folded then
 		-- Thumbstick (left) and jump/crouch (right) own the lower corners on phones.
-		-- The folded host strip stays at the right edge instead, clear of the view out of the cab.
 		p.AnchorPoint = Vector2.new(0.5, 0.5)
 		p.Position = UDim2.new(0.5, 0, 0.5, 0)
 	else
@@ -816,11 +876,8 @@ function LiftHostController.Refresh()
 			b.Text = if full then "LIFT FULL" else string.format("BOARD LIFT  %d/%d", count, s.size)
 			b.Active = not full
 		end
-		if b:GetAttribute("RZ_StyleKey") ~= "primary" then
-			b:SetAttribute("RZ_StyleKey", "primary")
-			UiTheme.ApplyButton(b, nil, { variant = "primary", cornerRadius = 2 })
-		end
 	end
+	if b then stylePrimary(b) end
 	placePanel()
 	if UiTheme.GetPreferredInput() == "Gamepad" and primaryBtn and primaryBtn.Active then
 		local sel = GuiService.SelectedObject

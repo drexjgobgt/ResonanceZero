@@ -1506,6 +1506,33 @@ local function buildStatusBoardGui(boardInst: Instance, playerGui: PlayerGui)
 end
 
 -- === Room Visual Update ===
+-- Once aboard, the camera hangs right behind the gate beams and they cut the view into bright slabs.
+-- Our own lift's beams thin out to hairlines for this client; everybody else still sees a full gate.
+local BEAM_THIN = 0.03
+local beamFull: { [BasePart]: Vector3 } = {}
+local function syncOwnGateBeams()
+	local mine = math.floor(tonumber(localPlayer:GetAttribute("RZ_QueueRoom")) or 0)
+	for room, entry in pairs(roomsByModel) do
+		local beams = room:FindFirstChild("BarrierBeams")
+		for _, b in ipairs(if beams then beams:GetChildren() else {}) do
+			if b:IsA("BasePart") then
+				local full = beamFull[b]
+				if entry.roomIndex == mine then
+					if not full then
+						beamFull[b] = b.Size
+						b.Size = Vector3.new(math.min(b.Size.X, BEAM_THIN), math.min(b.Size.Y, BEAM_THIN), b.Size.Z)
+						b.LocalTransparencyModifier = 0.5
+					end
+				elseif full then
+					b.Size = full
+					b.LocalTransparencyModifier = 0
+					beamFull[b] = nil
+				end
+			end
+		end
+	end
+end
+
 local function updateRoomVisuals(entry: RoomEntry, instantDoors: boolean)
 	local displayName, state, count, maxPlayers, countdown, mode, difficulty = getRoomAttributes(entry.model)
 	local statusText, statusColor, stateAccent = formatStatusAndColors(state, countdown)
@@ -1762,23 +1789,23 @@ local function applyAdaptiveActionButtons()
 
 	if hudLeaveBtn then
 		if isTouch then
-			hudLeaveBtn.Size = UDim2.fromOffset(44, 44)
-			UiTheme.ApplyButton(hudLeaveBtn, nil, { variant = "danger", cornerRadius = 2 })
+			hudLeaveBtn.Size = UDim2.fromOffset(52, 52) -- 44 real px at the phone scale
+			UiTheme.ApplyButton(hudLeaveBtn, nil, { variant = "secondary", strokeColor = UiTheme.Palette.Stroke, textColor = UiTheme.Palette.Muted, cornerRadius = 2 })
 			if hudLeaveContent then hudLeaveContent.Visible = false end
 			if hudLeaveTouchIcon then
-				hudLeaveTouchIcon.ImageColor3 = UiTheme.Palette.DangerText
+				hudLeaveTouchIcon.ImageColor3 = UiTheme.Palette.Bone
 				hudLeaveTouchIcon.Visible = true
 			end
 		else
-			hudLeaveBtn.Size = UDim2.fromOffset(124, 44)
-			UiTheme.ApplyButton(hudLeaveBtn, nil, { variant = "danger", cornerRadius = 2 })
+			hudLeaveBtn.Size = UDim2.fromOffset(112, 44)
+			UiTheme.ApplyButton(hudLeaveBtn, nil, { variant = "secondary", strokeColor = UiTheme.Palette.Stroke, textColor = UiTheme.Palette.Muted, cornerRadius = 2 })
 			if hudLeaveContent then hudLeaveContent.Visible = true end
 			if hudLeaveTouchIcon then hudLeaveTouchIcon.Visible = false end
 			if hudLeaveKeycap then hudLeaveKeycap.Visible = true end
 			if hudLeaveKeycapLabel then hudLeaveKeycapLabel.Text = getLeaveKeycapText() end
 			if hudLeaveTextLabel then
 				hudLeaveTextLabel.Text = "LEAVE"
-				hudLeaveTextLabel.TextColor3 = UiTheme.Palette.DangerText
+				hudLeaveTextLabel.TextColor3 = UiTheme.Palette.Muted
 			end
 		end
 	end
@@ -2396,7 +2423,7 @@ local function ensureQueueHud(playerGui: PlayerGui)
 		refreshAllQueueUi()
 	end)
 
-	-- Danger LEAVE button (44 px tall; Keycap + Label on KB/Gamepad, 44x44 Touch button on Touch)
+	-- LEAVE is quiet on purpose, START is the action here (44 px tall; Keycap + Label on KB/Gamepad, 44x44 Touch button on Touch)
 	local leaveBtn = Instance.new("TextButton")
 	leaveBtn.Name = "Btn_LeaveQueue"
 	leaveBtn.LayoutOrder = 6
@@ -2405,7 +2432,7 @@ local function ensureQueueHud(playerGui: PlayerGui)
 	leaveBtn.Active = true
 	leaveBtn.ZIndex = 14
 	leaveBtn.Parent = row
-	UiTheme.ApplyButton(leaveBtn, nil, { variant = "danger", cornerRadius = 2 })
+	UiTheme.ApplyButton(leaveBtn, nil, { variant = "secondary", strokeColor = UiTheme.Palette.Stroke, textColor = UiTheme.Palette.Muted, cornerRadius = 2 })
 	bindButtonHoverAudio(leaveBtn)
 	hudLeaveBtn = leaveBtn
 
@@ -3469,6 +3496,7 @@ local function bindRoom(room: Model, playerGui: PlayerGui)
 
 	-- Snap doors to current state immediately for late joiners
 	updateRoomVisuals(entry, true)
+	syncOwnGateBeams()
 	syncOverviewAndStatusBoard()
 
 	local function onRoomAttrChanged()
@@ -3731,7 +3759,7 @@ local function wireLobbyGuiRuntimePolish(playerGui: PlayerGui)
 		local topBar = lg:FindFirstChild("LobbyTopBar")
 		if topBar then
 			local btnSpecs = {
-				{ name = "Btn_LobbyPhantom", variant = "danger" :: UiTheme.ButtonVariant, stroke = UiTheme.Palette.Danger },
+				{ name = "Btn_LobbyPhantom", variant = "secondary" :: UiTheme.ButtonVariant, stroke = UiTheme.Palette.Stroke },
 				{ name = "Btn_LobbyLoadout", variant = "secondary" :: UiTheme.ButtonVariant, stroke = UiTheme.Palette.Stroke },
 				{ name = "Btn_LobbyShop", variant = "secondary" :: UiTheme.ButtonVariant, stroke = UiTheme.Palette.Stroke },
 				{ name = "Btn_BackMenu", variant = "secondary" :: UiTheme.ButtonVariant, stroke = UiTheme.Palette.Stroke },
@@ -3886,6 +3914,7 @@ function QueueController.Init()
 
 	-- React to local player & match state attributes
 	localPlayer:GetAttributeChangedSignal("RZ_QueueRoom"):Connect(refreshAllQueueUi)
+	localPlayer:GetAttributeChangedSignal("RZ_QueueRoom"):Connect(syncOwnGateBeams)
 	localPlayer:GetAttributeChangedSignal("InMenu"):Connect(function()
 		refreshAllQueueUi()
 		if localPlayer:GetAttribute("InMenu") == false then

@@ -43,6 +43,10 @@ type LightEntry = {
 	buzzSound: Sound?,
 	bulb: BasePart?,
 	bulbColor: Color3?,
+	shadeGlow: Light?,
+	hazeTop: number?,
+	hazeWidth: number?,
+	hazeDist: number?,
 }
 local facilityLights: { LightEntry } = {}
 
@@ -69,6 +73,37 @@ local engineDampenerPos: Vector3? = nil
 local SHADOW_PRACTICAL_RANGE = 30
 -- Current shadow casters keep a small distance bonus so shadows do not pop between two equally near lamps
 local SHADOW_HOLD_BONUS = 5
+local SHADOW_LOOK_AHEAD = 6
+-- Lights further than this are switched off (fog hides them), and come back a little closer in
+local LIGHT_OFF_DIST = 120
+local LIGHT_ON_DIST = 112
+-- Lamp shades only need their own small light where the player can read them
+local SHADE_GLOW_DIST = 55
+
+-- Haze shafts: a fixed pool handed to the nearest practicals, so the cost never grows with the map
+type HazeRig = {
+	host: BasePart,
+	beams: { Beam },
+	entry: LightEntry?,
+	isRed: boolean,
+}
+local HAZE_RIGS = 5
+local HAZE_MIN_DIST = 5
+local HAZE_MAX_DIST = 58
+local HAZE_LENGTH = 9
+local HAZE_LAYERS = 6
+local hazeRigs: { HazeRig } = {}
+local hazePick: { LightEntry } = {}
+
+-- The core's white-hot centre is slid toward the camera along the true sight line, so it stays dead centre from any angle
+local coreHotCentre: BillboardGui? = nil
+local coreHotPos = Vector3.zero
+local coreHotOffset = 1
+
+local function nearerHaze(a: LightEntry, b: LightEntry): boolean
+	return (a.hazeDist or 0) < (b.hazeDist or 0)
+end
+
 -- Mimic v2 client tracking
 local trackedMimic: Model? = nil
 local mimicNeckMotor: Motor6D? = nil
@@ -372,8 +407,9 @@ local function tuneWallSignsAndPosters(mapFolder: Instance)
 					continue
 				end
 				if string.find(ln, "gaugeface", 1, true) ~= nil then
-					-- Pale gauge dials on the pipes read as switched-off lamps
-					desc.Color = Color3.fromRGB(84, 80, 64)
+					-- The round dials on the pipes are the pillar lamps: backlit amber, the visible source of the light beside them
+					desc.Material = Enum.Material.Neon
+					desc.Color = Color3.fromRGB(235, 96, 30)
 					continue
 				end
 
@@ -433,6 +469,64 @@ local function spawnLocalFxHost(name: string, worldPos: Vector3): BasePart
 	host.Parent = folder
 	table.insert(localFxHosts, host)
 	return host
+end
+
+-- Untextured beams have hard sides, so each shaft is six nested cones at very low opacity: the steps stay invisible
+local function buildHazeRigs()
+	table.clear(hazeRigs)
+	for i = 1, HAZE_RIGS do
+		local host = spawnLocalFxHost("RZ_HazeRig" .. i, Vector3.new(0, -1000, 0))
+		local top = Instance.new("Attachment")
+		top.Name = "Top"
+		top.Parent = host
+		local bottom = Instance.new("Attachment")
+		bottom.Name = "Bottom"
+		bottom.Position = Vector3.new(0, -HAZE_LENGTH, 0)
+		bottom.Parent = host
+		local beams: { Beam } = {}
+		for layer = 1, HAZE_LAYERS do
+			local b = Instance.new("Beam")
+			b.Name = "Haze" .. layer
+			b.Attachment0 = top
+			b.Attachment1 = bottom
+			b.FaceCamera = true
+			b.Segments = 1
+			b.LightEmission = 0.8
+			b.LightInfluence = 0
+			b.Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 0.972),
+				NumberSequenceKeypoint.new(0.4, 0.984),
+				NumberSequenceKeypoint.new(1, 1),
+			})
+			b.Enabled = false
+			b.Parent = host
+			table.insert(beams, b)
+		end
+		table.insert(hazeRigs, { host = host, beams = beams, entry = nil, isRed = false })
+	end
+end
+
+local function setHazeRig(rig: HazeRig, entry: LightEntry?, isRed: boolean, lit: boolean)
+	if entry and (rig.entry ~= entry or rig.isRed ~= isRed) then
+		local topWidth = entry.hazeTop or 1
+		local bottomWidth = entry.hazeWidth or 5
+		rig.host.CFrame = CFrame.new(entry.part.Position + Vector3.new(0, -0.3, 0))
+		local col = ColorSequence.new(if isRed then Config.Colors.DangerRed else entry.origColor)
+		for layer, b in ipairs(rig.beams) do
+			local k = 0.15 + layer * 0.17
+			b.Width0 = topWidth * k
+			b.Width1 = bottomWidth * k
+			b.Color = col
+		end
+	end
+	rig.entry = entry
+	rig.isRed = isRed
+	local on = entry ~= nil and lit
+	for _, b in ipairs(rig.beams) do
+		if b.Enabled ~= on then
+			b.Enabled = on
+		end
+	end
 end
 
 local function setupSignageGrazeLights(mapFolder: Instance)
@@ -593,7 +687,7 @@ local function setupCornerBounces()
 	local spawnBounce = Instance.new("PointLight")
 	spawnBounce.Name = "RZ_SpawnForegroundBounce"
 	spawnBounce.Color = Color3.fromRGB(116, 174, 216)
-	spawnBounce.Brightness = 1.05
+	spawnBounce.Brightness = 0.40
 	spawnBounce.Range = 14
 	spawnBounce.Shadows = false
 	spawnBounce.Parent = spawnHost
@@ -627,30 +721,48 @@ local function boostFuseCellLanterns(mapFolder: Instance)
 			pl.Name = "RZ_FuseWarmGlow"
 			pl.Parent = host
 		end
-		-- Internal lantern glow (Shadows = false so the solid metal lantern housing never occludes its own light!)
-		pl.Color = Color3.fromRGB(255, 176, 104)
-		pl.Brightness = 2.5
-		pl.Range = 8
+		-- Internal lantern glow in the cell's own green (Shadows = false so the housing never occludes its own light!)
+		pl.Color = Color3.fromRGB(156, 226, 104)
+		pl.Brightness = 2.2
+		pl.Range = 5
 		pl.Shadows = false
 
-		-- One unobstructed bounce just outside the housing: a small warm pool on the floor that marks the objective
+		-- One unobstructed bounce just outside the housing: warm reach that keeps the shelf behind the cell readable
 		local floorBounceHost = spawnLocalFxHost("RZ_FuseFloorBounceHost", host.Position + Vector3.new(0.7, 0.85, 0.2))
 		local floorBounce = Instance.new("PointLight")
 		floorBounce.Name = "RZ_FuseFloorBounce"
-		floorBounce.Color = Color3.fromRGB(255, 170, 96)
-		floorBounce.Brightness = 2.2
+		floorBounce.Color = Color3.fromRGB(255, 178, 108)
+		floorBounce.Brightness = 2.0
 		floorBounce.Range = 11
 		floorBounce.Shadows = false
 		floorBounce.Parent = floorBounceHost
+
+		if workshopCenter and (host.Position - workshopCenter).Magnitude < 1 then
+			-- The same glow reaching the underside and legs of the workbench beside the cell
+			local benchHost = spawnLocalFxHost("RZ_FuseBenchBounceHost", host.Position + Vector3.new(-1.0, 0.3, -3.6))
+			local benchBounce = Instance.new("PointLight")
+			benchBounce.Name = "RZ_FuseBenchBounce"
+			benchBounce.Color = Color3.fromRGB(176, 204, 120)
+			benchBounce.Brightness = 0.55
+			benchBounce.Range = 6
+			benchBounce.Shadows = false
+			benchBounce.Parent = benchHost
+		end
 	end
 end
 
 local function setupCoreCyanSpill(mapFolder: Instance)
 	-- Read-only lookup of core_orb world position; never modifies core_orb itself
 	local orbPos: Vector3? = nil
+	local orbSize = 1.6
 	for _, desc in ipairs(mapFolder:GetDescendants()) do
 		if desc:IsA("BasePart") and string.find(string.lower(desc.Name), "core_orb", 1, true) ~= nil then
+			local heart = if desc.Parent then desc.Parent:FindFirstChild("core_orb_heart") else nil
 			orbPos = desc.Position
+			if heart and heart:IsA("BasePart") then
+				orbPos = heart.Position
+				orbSize = heart.Size.X
+			end
 			break
 		end
 	end
@@ -659,6 +771,34 @@ local function setupCoreCyanSpill(mapFolder: Instance)
 	end
 
 	local host = spawnLocalFxHost("RZ_CoreCyanSpillHost", orbPos)
+
+	-- White-hot centre fading to the orb's own colour. Camera-facing discs in front of the heart, so core_orb stays untouched
+	local hot = Instance.new("BillboardGui")
+	hot.Name = "RZ_CoreHotCentre"
+	hot.Adornee = host
+	hot.Size = UDim2.fromScale(orbSize, orbSize)
+	hot.LightInfluence = 0
+	hot.Brightness = 1.6
+	hot.MaxDistance = 160
+	hot.Parent = host
+	coreHotCentre = hot
+	coreHotPos = orbPos
+	coreHotOffset = orbSize * 0.56
+	for i = 1, 8 do
+		local disc = Instance.new("Frame")
+		disc.AnchorPoint = Vector2.new(0.5, 0.5)
+		disc.Position = UDim2.fromScale(0.5, 0.5)
+		local d = 0.88 - (i - 1) * 0.10
+		disc.Size = UDim2.fromScale(d, d)
+		disc.BackgroundColor3 = Color3.fromRGB(236, 254, 255)
+		disc.BackgroundTransparency = 0.99 - i * 0.06
+		disc.BorderSizePixel = 0
+		disc.ZIndex = i
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0.5, 0)
+		corner.Parent = disc
+		disc.Parent = hot
+	end
 
 	local spill = Instance.new("PointLight")
 	spill.Name = "RZ_CoreCyanSpill"
@@ -750,43 +890,87 @@ local function setupSilhouetteRimLights(mapFolder: Instance)
 			frontKey.Name = "RZ_EngineDampFrontKey"
 			frontKey.Face = Enum.NormalId.Front
 			frontKey.Color = Color3.fromRGB(255, 212, 164)
-			frontKey.Brightness = 4.0
+			frontKey.Brightness = 5.0
 			frontKey.Angle = 42
 			frontKey.Range = 16
 			frontKey.Shadows = false
 			frontKey.Parent = frontHost
 
-			-- Faint cool grazing rims beside both dark side wall panels in 01 to catch bevel speculars
-			for _, sideX in ipairs({ -11.0, 11.0 }) do
-				local sideHost = spawnLocalFxHost("RZ_EngineSidePanelRim", p + Vector3.new(sideX, 3.2, -2.0))
-				local sideRim = Instance.new("PointLight")
-				sideRim.Name = "RZ_SidePanelRim"
-				sideRim.Color = Color3.fromRGB(96, 180, 232)
-				sideRim.Brightness = 1.15
-				sideRim.Range = 14
-				sideRim.Shadows = false
-				sideRim.Parent = sideHost
+			-- Pillar lamps: one short amber pool from each backlit dial
+			local props = mapFolder:FindFirstChild("RZ_PropVisuals")
+			if props then
+				for _, dial in ipairs(props:GetDescendants()) do
+					if
+						dial:IsA("BasePart")
+						and string.find(string.lower(dial.Name), "gaugeface", 1, true) ~= nil
+						and (dial.Position - p).Magnitude < 20
+					then
+						-- Aimed into the room: a point light here smeared an oval onto the wall behind the pipes
+						local toRoom = if dial.Position.X < p.X then 1 else -1
+						local lampHost = spawnLocalFxHost("RZ_PillarLampHost", dial.Position + Vector3.new(toRoom * 0.4, 0, 0))
+						lampHost.CFrame = CFrame.lookAt(lampHost.Position, lampHost.Position + Vector3.new(toRoom * 5, -4, 0))
+						local lampLight = Instance.new("SpotLight")
+						lampLight.Name = "RZ_PillarLamp"
+						lampLight.Face = Enum.NormalId.Front
+						lampLight.Color = Color3.fromRGB(255, 164, 88)
+						lampLight.Brightness = 2.8
+						lampLight.Angle = 150
+						lampLight.Range = 15
+						lampLight.Shadows = false
+						lampLight.Parent = lampHost
+					end
+				end
 			end
 		elseif isArchive then
-			-- Cool rim light behind foreground 04 dampener separating its louvered housing from midground concrete
-			local dampBackHost = spawnLocalFxHost("RZ_ArchiveDampBackRim", p + Vector3.new(0.0, 4.2, 4.4))
-			local dampBack = Instance.new("PointLight")
-			dampBack.Name = "RZ_ArchiveDampRim"
-			dampBack.Color = coolRimCol
-			dampBack.Brightness = 1.90
-			dampBack.Range = 18
-			dampBack.Shadows = false
-			dampBack.Parent = dampBackHost
+			-- Warm key from the lamp side: the one light that throws the machine's own shadow across the floor (04)
+			local keyHost = spawnLocalFxHost("RZ_ArchiveDampKeyHost", p + Vector3.new(-7.0, 8.7, 8.0))
+			keyHost.CFrame = CFrame.lookAt(keyHost.Position, p + Vector3.new(0, 0.7, 0))
+			local key = Instance.new("SpotLight")
+			key.Name = "RZ_ArchiveDampKey"
+			key.Face = Enum.NormalId.Front
+			key.Color = Color3.fromRGB(255, 196, 138)
+			key.Brightness = 6.0
+			key.Angle = 46
+			key.Range = 22
+			key.Shadows = false
+			key.Parent = keyHost
+			table.insert(facilityLights, {
+				light = key,
+				part = keyHost,
+				origBrightness = 6.0,
+				origColor = key.Color,
+				flickers = false,
+				phaseOffset = 0,
+				isHorrorLamp = false,
+				canCastShadow = true,
+				buzzSound = nil,
+			})
 
-			-- Cool grazing rims & edge speculars breaking up the dark shelving bay in 04
-			local shelfHost = spawnLocalFxHost("RZ_RimHost_" .. dModel.Name, p + Vector3.new(-9.0, 4.0, -2.5))
-			local shelfRim = Instance.new("PointLight")
-			shelfRim.Name = "RZ_GrazingRim"
-			shelfRim.Color = Color3.fromRGB(104, 186, 238)
-			shelfRim.Brightness = 1.65
-			shelfRim.Range = 22
-			shelfRim.Shadows = false
-			shelfRim.Parent = shelfHost
+			-- Cool rim from behind, aimed so it only edges the coils and housing
+			local rimHost = spawnLocalFxHost("RZ_ArchiveDampRimHost", p + Vector3.new(5.0, 7.7, -8.0))
+			rimHost.CFrame = CFrame.lookAt(rimHost.Position, p + Vector3.new(0, 2.7, 0))
+			local rim = Instance.new("SpotLight")
+			rim.Name = "RZ_ArchiveDampRim"
+			rim.Face = Enum.NormalId.Front
+			rim.Color = Color3.fromRGB(120, 196, 236)
+			rim.Brightness = 5.0
+			rim.Angle = 60
+			rim.Range = 16
+			rim.Shadows = false
+			rim.Parent = rimHost
+
+			-- The ceiling strip's own wash across the shelving bay, aimed so it leaves no patch on floor, ceiling or far wall
+			local shelfHost = spawnLocalFxHost("RZ_ArchiveShelfWashHost", p + Vector3.new(-3.0, 9.0, 6.0))
+			shelfHost.CFrame = CFrame.lookAt(shelfHost.Position, p + Vector3.new(-15.0, 2.0, 8.0))
+			local shelfWash = Instance.new("SpotLight")
+			shelfWash.Name = "RZ_ArchiveShelfWash"
+			shelfWash.Face = Enum.NormalId.Front
+			shelfWash.Color = Color3.fromRGB(116, 190, 236)
+			shelfWash.Brightness = 4.0
+			shelfWash.Angle = 78
+			shelfWash.Range = 24
+			shelfWash.Shadows = false
+			shelfWash.Parent = shelfHost
 		end
 	end
 end
@@ -998,6 +1182,8 @@ local function clearFacilityLights()
 		end
 	end
 	table.clear(localFxHosts)
+	table.clear(hazeRigs)
+	coreHotCentre = nil
 	if localFxFolder and localFxFolder.Parent then
 		localFxFolder:Destroy()
 	end
@@ -1023,6 +1209,11 @@ local function bindMapLights(mapFolder: Instance)
 		if desc:IsA("Light") and desc.Shadows and desc.Name ~= "CoreLight" then
 			desc.Shadows = false
 		end
+		-- Status LEDs are the size of a coin: at their map range they left coloured patches on floors with no visible source
+		if desc:IsA("PointLight") and desc.Parent and desc.Parent.Name == "StatusCore" then
+			desc.Range = math.min(desc.Range, 4.5)
+			desc.Brightness = math.min(desc.Brightness, 0.5)
+		end
 	end
 
 	detectKeyLandmarks(mapFolder)
@@ -1032,6 +1223,7 @@ local function bindMapLights(mapFolder: Instance)
 	boostFuseCellLanterns(mapFolder)
 	setupCoreCyanSpill(mapFolder)
 	setupSilhouetteRimLights(mapFolder)
+	buildHazeRigs()
 
 	bindCoreRedAccents(coreChamber, coreSystem)
 	syncCoreRedAccents(tostring(Shared:GetAttribute("MatchState") or "Act1") == "Act3")
@@ -1101,7 +1293,7 @@ local function bindMapLights(mapFolder: Instance)
 							child:SetAttribute("RZ_OrigRange", rr)
 						end
 						child.Brightness = math.clamp((rb :: number) * 1.15, 1.15, 2.5)
-						child.Range = math.clamp(rr :: number, 16, 22)
+						child.Range = 18
 						child.Color = Color3.fromRGB(255, 188, 112)
 					end
 				end
@@ -1111,8 +1303,8 @@ local function bindMapLights(mapFolder: Instance)
 				sconceSpot.Face = Enum.NormalId.Bottom
 				sconceSpot.Color = Color3.fromRGB(255, 178, 96)
 				sconceSpot.Brightness = 5.2
-				sconceSpot.Angle = 62
-				sconceSpot.Range = 22
+				sconceSpot.Angle = 50
+				sconceSpot.Range = 18
 				sconceSpot.Shadows = false
 				sconceSpot.Parent = sconceHost
 
@@ -1163,7 +1355,7 @@ local function bindMapLights(mapFolder: Instance)
 				poolSpot.Face = Enum.NormalId.Bottom
 				local poolB = if inWorkshop then 3.0 else 5.0
 				poolSpot.Brightness = poolB
-				poolSpot.Angle = if inWorkshop then 60 else 84
+				poolSpot.Angle = if inWorkshop then 60 else 104
 				poolSpot.Range = if inWorkshop then 16 else 28
 				poolSpot.Color = if inWorkshop
 					then Color3.fromRGB(255, 206, 158)
@@ -1179,6 +1371,8 @@ local function bindMapLights(mapFolder: Instance)
 					part = desc,
 					origBrightness = poolB,
 					origColor = poolSpot.Color,
+					hazeTop = if inWorkshop then nil else 2.4,
+					hazeWidth = if inWorkshop then nil else 6,
 					flickers = (not inWorkshop) and (idx % 4 == 0),
 					phaseOffset = idx * 1.73,
 					isHorrorLamp = false,
@@ -1270,7 +1464,7 @@ local function bindMapLights(mapFolder: Instance)
 				if not isRed then
 					forceWarmSconce = true
 					tunedOrig = math.clamp((rawB :: number) * 1.15, 1.15, 2.5)
-					desc.Range = math.clamp(rawRange :: number, 16, 22)
+					desc.Range = 18
 					if hostPart.Material == Enum.Material.Neon then
 						local rawHostColAttr = hostPart:GetAttribute("RZ_OrigSconceColor")
 						if typeof(rawHostColAttr) ~= "Color3" then
@@ -1285,8 +1479,8 @@ local function bindMapLights(mapFolder: Instance)
 					sconceSpot.Face = Enum.NormalId.Bottom
 					sconceSpot.Color = Color3.fromRGB(255, 178, 96)
 					sconceSpot.Brightness = 5.2
-					sconceSpot.Angle = 62
-					sconceSpot.Range = 22
+					sconceSpot.Angle = 50
+					sconceSpot.Range = 18
 					sconceSpot.Shadows = false
 					sconceSpot.Parent = sconceDownHost
 					table.insert(facilityLights, {
@@ -1352,8 +1546,16 @@ local function bindMapLights(mapFolder: Instance)
 				continue
 			end
 			local glow = bulb:FindFirstChild("LampGlow")
+			local shadeGlow: Light? = nil
 			if glow and glow:IsA("Light") then
 				glow.Enabled = false
+				if glow:IsA("PointLight") then
+					-- Reaches the inside of its own shade and nothing else: a longer range mirrored as ovals on walls and ceilings
+					glow.Range = 2.6
+					glow.Brightness = 3
+					glow.Color = Color3.fromRGB(255, 170, 92)
+					shadeGlow = glow
+				end
 			end
 			if lamp:GetAttribute("LampMode") == "Dead" then
 				continue
@@ -1394,9 +1596,9 @@ local function bindMapLights(mapFolder: Instance)
 					rawSpotRange = spot.Range
 					spot:SetAttribute("RZ_OrigRange", rawSpotRange)
 				end
-				spot.Range = if inWorkshop then 22 else math.clamp((rawSpotRange :: number) * 1.15, 32, 36)
-				-- Wide enough to light the walls of its own corridor, not just a disc on the floor
-				spot.Angle = if inWorkshop then 110 else 128
+				spot.Range = if inWorkshop then 22 else 26
+				-- A pool with a visible edge that still climbs the lower wall of its own corridor
+				spot.Angle = if inWorkshop then 110 else 108
 			end
 
 			local rawBulbColAttr = bulb:GetAttribute("RZ_OrigColor")
@@ -1420,6 +1622,9 @@ local function bindMapLights(mapFolder: Instance)
 				buzzSound = nil,
 				bulb = bulb,
 				bulbColor = tunedBulbCol,
+				shadeGlow = shadeGlow,
+				hazeTop = 1.1,
+				hazeWidth = 6.5,
 			})
 		end
 	end
@@ -1709,6 +1914,14 @@ function HorrorAtmosphereController.Init()
 		local hrp = if char then char:FindFirstChild("HumanoidRootPart") else nil
 		if hrp and hrp:IsA("BasePart") then
 			stepMimicClientTells(dt, hrp.Position)
+			local cam = workspace.CurrentCamera
+			if coreHotCentre and cam then
+				local toCam = cam.CFrame.Position - coreHotPos
+				local d = toCam.Magnitude
+				if d > 2 and d < 160 then
+					coreHotCentre.StudsOffsetWorldSpace = toCam * (coreHotOffset / d)
+				end
+			end
 		end
 	end)
 
@@ -1849,6 +2062,9 @@ function HorrorAtmosphereController.Init()
 			local shadowDist2 = SHADOW_PRACTICAL_RANGE
 			local shadow3: LightEntry? = nil
 			local shadowDist3 = SHADOW_PRACTICAL_RANGE
+			-- Measured from a point ahead of the camera, so lamps behind the player do not spend the budget
+			local cam = workspace.CurrentCamera
+			local shadowFrom = if cam then pPos + cam.CFrame.LookVector * SHADOW_LOOK_AHEAD else pPos
 			if not lowGfx then
 				for _, entry in ipairs(facilityLights) do
 					if not entry.canCastShadow then
@@ -1857,7 +2073,7 @@ function HorrorAtmosphereController.Init()
 					if not (entry.light.Parent and entry.part.Parent) then
 						continue
 					end
-					local d = (entry.part.Position - pPos).Magnitude
+					local d = (entry.part.Position - shadowFrom).Magnitude
 					if entry.light.Shadows then
 						d -= SHADOW_HOLD_BONUS
 					end
@@ -1880,6 +2096,40 @@ function HorrorAtmosphereController.Init()
 				end
 			end
 
+			-- Hand the haze pool to the nearest lamps that carry a shaft (steady lamps only, so haze never strobes)
+			if #hazeRigs > 0 then
+				table.clear(hazePick)
+				for _, entry in ipairs(facilityLights) do
+					if entry.hazeWidth and not entry.flickers and entry.light.Parent and entry.part.Parent then
+						local d = (entry.part.Position - pPos).Magnitude
+						if d >= HAZE_MIN_DIST and d <= HAZE_MAX_DIST then
+							entry.hazeDist = d
+							table.insert(hazePick, entry)
+						end
+					end
+				end
+				table.sort(hazePick, nearerHaze)
+				for i = #hazePick, #hazeRigs + 1, -1 do
+					hazePick[i] = nil
+				end
+				for _, rig in ipairs(hazeRigs) do
+					local at = if rig.entry then table.find(hazePick, rig.entry) else nil
+					if at then
+						table.remove(hazePick, at)
+						local e = rig.entry :: LightEntry
+						setHazeRig(rig, e, isAct3, e.light.Brightness > e.origBrightness * 0.5)
+					else
+						rig.entry = nil
+					end
+				end
+				for _, rig in ipairs(hazeRigs) do
+					if rig.entry == nil then
+						local e = table.remove(hazePick)
+						setHazeRig(rig, e, isAct3, e ~= nil and e.light.Brightness > e.origBrightness * 0.5)
+					end
+				end
+			end
+
 			for _, entry in ipairs(facilityLights) do
 				if not (entry.light.Parent and entry.part.Parent) then
 					continue
@@ -1887,6 +2137,16 @@ function HorrorAtmosphereController.Init()
 				local lPos = entry.part.Position
 				local distToPlayer = (lPos - pPos).Magnitude
 				-- Skip lights very far from player to stay super fast (drop their shadows first)
+				if entry.shadeGlow then
+					local wantGlow = distToPlayer < SHADE_GLOW_DIST and entry.light.Brightness > 0.5
+					if entry.shadeGlow.Enabled ~= wantGlow then
+						entry.shadeGlow.Enabled = wantGlow
+					end
+				end
+				local wantOn = distToPlayer < (if entry.light.Enabled then LIGHT_OFF_DIST else LIGHT_ON_DIST)
+				if entry.light.Enabled ~= wantOn then
+					entry.light.Enabled = wantOn
+				end
 				if distToPlayer > 110 then
 					if entry.light.Shadows then
 						entry.light.Shadows = false
@@ -1934,6 +2194,10 @@ function HorrorAtmosphereController.Init()
 							targetB = if drain > 0.55
 								then 0
 								else (if math.random() < drain then 0 else targetB * (1 - drain))
+						end
+						-- Lamps on the far side of the Echo keep a faint pool, so its body reads as a silhouette against them
+						if distToPlayer > echoDist + 4 then
+							targetB = math.max(targetB, baseB * 0.3)
 						end
 					end
 				end
