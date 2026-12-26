@@ -167,17 +167,25 @@ end
 
 local function onPlayerRemoving(player: Player)
 	rateBuckets[player] = nil
-	NoiseService.UnregisterPlayer(player)
-	HideService.UnregisterPlayer(player)
-	JumpscareService.UnregisterPlayer(player)
-	PhantomScareService.UnregisterPlayer(player)
-	CosmeticService.UnregisterPlayer(player)
-	MonetizationService.UnregisterPlayer(player)
-	ObjectiveService.UnregisterPlayer(player)
-	EntityService.UnregisterPlayer(player)
-	QueueService.RemovePlayer(player)
-	LobbyService.RemovePlayer(player)
-	MatchService.HandlePlayerLeaving(player)
+	-- An error in one cleanup must never skip the ones after it, least of all the final save
+	for _, cleanup in ipairs({
+		NoiseService.UnregisterPlayer,
+		HideService.UnregisterPlayer,
+		JumpscareService.UnregisterPlayer,
+		PhantomScareService.UnregisterPlayer,
+		CosmeticService.UnregisterPlayer,
+		MonetizationService.UnregisterPlayer,
+		ObjectiveService.UnregisterPlayer,
+		EntityService.UnregisterPlayer,
+		QueueService.RemovePlayer,
+		LobbyService.RemovePlayer,
+		MatchService.HandlePlayerLeaving,
+	} :: { (Player) -> any }) do
+		local ok, err = pcall(cleanup, player)
+		if not ok then
+			warn("[RZ] player cleanup failed: " .. tostring(err))
+		end
+	end
 	DataService.OnPlayerRemoving(player)
 end
 

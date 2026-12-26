@@ -1,7 +1,26 @@
-# Echo v2 body: how to wire it (nothing here is applied yet, nothing is uploaded)
+# Echo v2 body: how it is wired
 
-Untested in Studio. The numbers come from `manifest.json`; the pose maths was tested offline with a port of the
-controller's bone chain (`src/rig_pose.py`).
+## 0. Status (round r2, tested in Studio)
+- Uploaded as Model asset 127527101878363. It arrives at scale 1.000, turned about 180 degrees with a random extra yaw, unanchored.
+- Ready template: `ServerStorage.RZ_Gauntlet.RZ_PH_Echo_v4` (RigVersion 4). Code: `EchoClientController.lua` on this branch.
+  Rig v3 templates still take the old code path.
+- What testing changed against the plan below:
+  - **Lift 0.34**: the live HRP rides 4.30 studs above the floor, not 4.64. All parts and all `J_*` attributes are raised by 0.34
+    (attribute `Lift`). Do not apply the raw manifest numbers without it.
+  - **No MetalnessMap**: the importer adds one and the skin turns to chrome. It is cleared on all 16 parts.
+  - `SurfaceAppearance.Color` is (160, 142, 134): with a white tint the torch burns the skin out to plaster.
+  - The feet use a planted-foot IK, and claw tips are clamped to the floor by folding the elbow (section 3c is superseded by the code).
+  - Light strength per template: attributes `L_Chest L_Aura L_Face L_Crown L_Back` on `RZ_Visual` override the defaults.
+
+### Install for good (Edit mode; the code must be in place first)
+```lua
+local T, G = game.ServerStorage.RZ_Templates, game.ServerStorage.RZ_Gauntlet
+local old = T.RZ_PH_Echo; old.Name = "RZ_PH_Echo_v3_backup"; old.Parent = G
+local new = G.RZ_PH_Echo_v4:Clone(); new.Name = "RZ_PH_Echo"; new.Parent = T
+```
+Roll back by moving `RZ_PH_Echo_v3_backup` back under its old name; the code needs no change.
+
+The sections below are the original plan from r1, kept for the numbers.
 
 ## 1. Import (lead, after the owner approves the upload)
 - Import `echo_v2.glb` (or `.fbx`) in studs, scale 1, keep the 16 meshes separate, do not merge.

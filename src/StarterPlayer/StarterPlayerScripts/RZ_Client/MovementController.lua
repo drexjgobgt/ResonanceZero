@@ -27,6 +27,9 @@ local stamina = Config.StaminaMax
 local lastDrainTime = 0
 local lastSentCrouch = false
 local lastSentSprint = false
+local lastMoveSentAt = 0
+local MOVE_RESEND_SEC = 0.3
+local lastStaminaShown = -1
 local currentCrouchY = 0
 local localBaseHipHeight: number? = nil
 local crouchPoseAlpha: { [Player]: number } = {}
@@ -72,7 +75,16 @@ function MovementController.TriggerNoiseLure(allowWhilePaused: boolean?)
 end
 
 local function pushServerMovementState(crouch: boolean, sprint: boolean)
-	if crouch ~= lastSentCrouch or sprint ~= lastSentSprint then
+	local changed = crouch ~= lastSentCrouch or sprint ~= lastSentSprint
+	if not changed then
+		-- The server drops messages that arrive too fast and clears both flags after a capture or a locker.
+		-- Without a resend it kept treating a crouching player as walking, so silent movement made noise.
+		local drifted = (localPlayer:GetAttribute("Crouching") == true) ~= crouch
+			or (localPlayer:GetAttribute("Sprinting") == true) ~= sprint
+		changed = drifted and (os.clock() - lastMoveSentAt) >= MOVE_RESEND_SEC
+	end
+	if changed then
+		lastMoveSentAt = os.clock()
 		lastSentCrouch = crouch
 		lastSentSprint = sprint
 		MovementStateRemote:FireServer(crouch, sprint)
@@ -207,10 +219,13 @@ function MovementController.Init()
 			stamina = math.min(Config.StaminaMax, stamina + Config.StaminaRegenPerSec * dt)
 		end
 
-		localPlayer:SetAttribute("Stamina", math.floor(stamina + 0.5))
 		AudioController.SetLowStamina(stamina < Config.StaminaLowBreathThreshold)
-		if onStaminaChanged then
-			onStaminaChanged(stamina / Config.StaminaMax)
+		if math.abs(stamina - lastStaminaShown) >= 0.25 or (stamina ~= lastStaminaShown and stamina >= Config.StaminaMax) then
+			lastStaminaShown = stamina
+			localPlayer:SetAttribute("Stamina", math.floor(stamina + 0.5))
+			if onStaminaChanged then
+				onStaminaChanged(stamina / Config.StaminaMax)
+			end
 		end
 
 		if not hidden then
@@ -225,7 +240,10 @@ function MovementController.Init()
 
 		local targetCrouchY = if isCrouching then Config.CrouchCameraOffsetY else 0
 		currentCrouchY += (targetCrouchY - currentCrouchY) * math.min(1, dt * 10)
-		hum.CameraOffset = Vector3.new(0, currentCrouchY, 0)
+		if math.abs(targetCrouchY - currentCrouchY) < 0.001 then currentCrouchY = targetCrouchY end
+		if hum.CameraOffset.Y ~= currentCrouchY then
+			hum.CameraOffset = Vector3.new(0, currentCrouchY, 0)
+		end
 
 		-- Smooth local HipHeight crouch drop (mirrors server NoiseService so third-person Lobby & vents work identically to in-match)
 		if localBaseHipHeight == nil or (not isCrouching and hum.HipHeight > (localBaseHipHeight or 0) + 0.05) then
@@ -235,7 +253,10 @@ function MovementController.Init()
 		end
 		if localBaseHipHeight and not hidden then
 			local targetHH = if isCrouching then math.max(0.5, localBaseHipHeight - 0.85) else localBaseHipHeight
-			hum.HipHeight += (targetHH - hum.HipHeight) * math.min(1, dt * 8)
+			local gap = targetHH - hum.HipHeight
+			if math.abs(gap) > 0.001 then
+				hum.HipHeight += gap * math.min(1, dt * 8)
+			end
 		end
 	end)
 
@@ -252,7 +273,17 @@ function MovementController.Init()
 	end
 
 	-- Per-character rig cache: leg segment lengths read from the R15 rig attachments + standing HipHeight
-	type RigInfo = { l1: number, l2: number, baseHH: number?, restSpan: number? }
+	type RigInfo = {
+		l1: number,
+		l2: number,
+		baseHH: number?,
+		restSpan: number?,
+		sampledAt: number, -- last standing HipHeight / leg span sample
+		motorsAt: number, -- last joint lookup
+		motors: { [string]: any },
+	}
+	local STAND_SAMPLE_SEC = 0.2
+	local MOTOR_REFRESH_SEC = 0.5 -- joints are replaced when an avatar reloads or rescales
 	local rigInfo: { [Model]: RigInfo } = {}
 	local gaitPhase: { [Model]: number } = {}
 
@@ -273,7 +304,7 @@ function MovementController.Init()
 		local knee2Y, ankleY = attY(ll, "LeftKneeRigAttachment"), attY(ll, "LeftAnkleRigAttachment")
 		local l1 = if hipY and kneeY then math.abs(hipY - kneeY) else 1.0
 		local l2 = if knee2Y and ankleY then math.abs(knee2Y - ankleY) else 1.0
-		info = { l1 = math.max(l1, 0.2), l2 = math.max(l2, 0.2), baseHH = nil, restSpan = nil }
+		info = { l1 = math.max(l1, 0.2), l2 = math.max(l2, 0.2), baseHH = nil, restSpan = nil, sampledAt = -1, motorsAt = -1, motors = {} }
 		rigInfo[char] = info
 		char.AncestryChanged:Connect(function(_, parent)
 			if parent == nil then
@@ -330,6 +361,24 @@ function MovementController.Init()
 		return -1 + 2 * smooth01(sw), lift, sw
 	end
 
+	local CROUCH_JOINTS = {
+		{ "LowerTorso", "Root" },
+		{ "UpperTorso", "Waist" },
+		{ "Head", "Neck" },
+		{ "LeftUpperLeg", "LeftHip" },
+		{ "RightUpperLeg", "RightHip" },
+		{ "LeftLowerLeg", "LeftKnee" },
+		{ "RightLowerLeg", "RightKnee" },
+		{ "LeftFoot", "LeftAnkle" },
+		{ "RightFoot", "RightAnkle" },
+		{ "LeftUpperArm", "LeftShoulder" },
+		{ "RightUpperArm", "RightShoulder" },
+		{ "LeftLowerArm", "LeftElbow" },
+		{ "RightLowerArm", "RightElbow" },
+		{ "LeftHand", "LeftWrist" },
+		{ "RightHand", "RightWrist" },
+	}
+
 	local function applyCrouchPose(char: Model, alpha: number, dt: number)
 		if alpha <= 0.005 then return end
 		local lowerTorso = char:FindFirstChild("LowerTorso")
@@ -337,21 +386,29 @@ function MovementController.Init()
 		local hrp = char:FindFirstChild("HumanoidRootPart") :: BasePart?
 		if lowerTorso and hum and hrp then
 			local info = getRigInfo(char)
-			local rootM = findMotor(char, "LowerTorso", "Root")
-			local waistM = findMotor(char, "UpperTorso", "Waist")
-			local neckM = findMotor(char, "Head", "Neck")
-			local lHip = findMotor(char, "LeftUpperLeg", "LeftHip")
-			local rHip = findMotor(char, "RightUpperLeg", "RightHip")
-			local lKnee = findMotor(char, "LeftLowerLeg", "LeftKnee")
-			local rKnee = findMotor(char, "RightLowerLeg", "RightKnee")
-			local lAnkle = findMotor(char, "LeftFoot", "LeftAnkle")
-			local rAnkle = findMotor(char, "RightFoot", "RightAnkle")
-			local lShoulder = findMotor(char, "LeftUpperArm", "LeftShoulder")
-			local rShoulder = findMotor(char, "RightUpperArm", "RightShoulder")
-			local lElbow = findMotor(char, "LeftLowerArm", "LeftElbow")
-			local rElbow = findMotor(char, "RightLowerArm", "RightElbow")
-			local lWrist = findMotor(char, "LeftHand", "LeftWrist")
-			local rWrist = findMotor(char, "RightHand", "RightWrist")
+			local motors = info.motors
+			local clockNow = os.clock()
+			if clockNow - info.motorsAt >= MOTOR_REFRESH_SEC then
+				info.motorsAt = clockNow
+				for _, j in ipairs(CROUCH_JOINTS) do
+					motors[j[2]] = findMotor(char, j[1], j[2])
+				end
+			end
+			local rootM = motors.Root
+			local waistM = motors.Waist
+			local neckM = motors.Neck
+			local lHip = motors.LeftHip
+			local rHip = motors.RightHip
+			local lKnee = motors.LeftKnee
+			local rKnee = motors.RightKnee
+			local lAnkle = motors.LeftAnkle
+			local rAnkle = motors.RightAnkle
+			local lShoulder = motors.LeftShoulder
+			local rShoulder = motors.RightShoulder
+			local lElbow = motors.LeftElbow
+			local rElbow = motors.RightElbow
+			local lWrist = motors.LeftWrist
+			local rWrist = motors.RightWrist
 
 			local clock = (sneakClock[char] or 0) + dt
 			sneakClock[char] = clock
@@ -500,12 +557,17 @@ function MovementController.Init()
 			if cur < 0.004 and target == 0 then cur = 0 end
 			crouchPoseAlpha[p] = cur
 			if cur == 0 and not wantCrouch then
+				local known = rigInfo[char]
+				if known and os.clock() - known.sampledAt < STAND_SAMPLE_SEC then
+					continue
+				end
 				gaitSpeed[char], gaitMoving[char], gaitDir[char] = nil, nil, nil
 				-- Remember the standing HipHeight so the crouch IK knows how far the body was lowered
 				local hum = char:FindFirstChildOfClass("Humanoid")
 				local lt = char:FindFirstChild("LowerTorso")
 				if hum and lt then
 					local info = getRigInfo(char)
+					info.sampledAt = os.clock()
 					info.baseHH = hum.HipHeight
 					local hipA = lt:FindFirstChild("LeftHipRigAttachment")
 					local foot = char:FindFirstChild("LeftFoot")

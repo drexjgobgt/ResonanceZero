@@ -43,6 +43,10 @@ local cutsceneEpoch = 0
 
 -- Per-player revive offer tokens (offer opens when THAT player loses their last life)
 local reviveOfferTokens: { [Player]: number } = {}
+local reviveOfferHardEnd: { [Player]: number } = {} -- server time after which prompts stop extending the offer
+local REVIVE_PROMPT_GRACE_SEC = 30
+local REVIVE_OFFER_MAX_SEC = 120
+local revealInvulnerable: { [Player]: boolean } = {} -- made invulnerable by the running reveal, not by respawn grace
 -- Spectator streaming anchors (StreamingEnabled: keep the spectated area replicated)
 local spectateFocus: { [Player]: BasePart } = {}
 
@@ -552,6 +556,28 @@ local function enqueueCutscene(job: () -> ())
 			local ok, err = pcall(nextJob)
 			if not ok then
 				warn("[RZ] cutscene job failed: " .. tostring(err))
+				-- Never leave the squad or the Echo frozen behind a failed cutscene
+				if cutsceneActive then
+					cutsceneToken += 1
+					cutsceneActive = false
+					Shared:SetAttribute("CutsceneActive", false)
+					EntityService.SetCutsceneFrozen(false, nil)
+					local frozen: { Player } = {}
+					for _, p in ipairs(Players:GetPlayers()) do
+						if p:GetAttribute("InCutscene") == true then
+							if revealInvulnerable[p] then p:SetAttribute("Invulnerable", false) end
+							table.insert(frozen, p)
+						end
+					end
+					table.clear(revealInvulnerable)
+					setPlayersCutsceneFrozen(frozen, false)
+					-- A sight cutscene blinds the Echo first: give it the sight this act should have
+					local act = tonumber(string.match(MatchService.GetState(), "^Act(%d)$"))
+					if act then
+						local okAct, actErr = pcall(EntityService.SetAct, act)
+						if not okAct then warn("[RZ] sight recovery failed: " .. tostring(actErr)) end
+					end
+				end
 			end
 		end
 		cutsceneQueueRunning = false
@@ -610,12 +636,14 @@ local function runRevealCutscene(spec: any)
 	table.clear(cutsceneSkippedBy)
 
 	local prevInvuln: { [Player]: boolean } = {}
+	table.clear(revealInvulnerable)
 	if teamWide then
 		Shared:SetAttribute("CutsceneActive", true)
 		EntityService.SetCutsceneFrozen(true, nil)
 	else
 		for _, p in ipairs(targets) do
 			prevInvuln[p] = p:GetAttribute("Invulnerable") == true
+			if not prevInvuln[p] then revealInvulnerable[p] = true end
 			p:SetAttribute("Invulnerable", true)
 		end
 	end
@@ -650,6 +678,7 @@ local function runRevealCutscene(spec: any)
 				p:SetAttribute("Invulnerable", false)
 			end
 		end
+		table.clear(revealInvulnerable)
 	end
 	local stillAlive: { Player } = {}
 	for _, p in ipairs(targets) do
@@ -802,7 +831,8 @@ function MatchService.EndMatch(result: "Victory" | "TrueEnding" | "Defeat")
 	local won = (result ~= "Defeat")
 	for _, p in ipairs(activeParticipants) do
 		if p.Parent == Players then
-			DataService.RecordMatchEnd(p, won, durationSec)
+			-- Eliminated or left behind is not a win (Alive is still the in-match value here)
+			DataService.RecordMatchEnd(p, won and p:GetAttribute("Alive") == true, durationSec)
 			p:SetAttribute("InEndingScreen", true)
 			p:SetAttribute("Alive", false)
 			p:SetAttribute("Spectating", false)
@@ -839,7 +869,7 @@ function MatchService.CheckAllEliminated()
 	for _, p in ipairs(activeParticipants) do
 		if p.Parent == Players and p:GetAttribute("Alive") == true then
 			aliveCount += 1
-		elseif p.Parent == Players and isReviveOfferOpen(p) then
+		elseif p.Parent == Players and (isReviveOfferOpen(p) or EntityService.IsEliminationPending(p)) then
 			pendingOffer = true
 		end
 	end
@@ -883,6 +913,8 @@ end
 
 local function openReviveOffer(player: Player)
 	if getRevivesUsed(player) >= Config.RevivesPerPlayerPerMatch then return end
+	reviveOfferHardEnd[player] = workspace:GetServerTimeNow() + REVIVE_OFFER_MAX_SEC
+	player:SetAttribute("RevivePromptClosed", nil)
 	scheduleReviveOffer(player, Config.ReviveOfferDuration)
 end
 
@@ -917,13 +949,22 @@ function MatchService.RequestRevive(player: Player)
 	if not MatchService.IsReviveEligible(player) then return end
 	if DataService.GetReviveCredits(player) >= 1 then
 		applyRevive(player)
-	elseif MonetizationService.PromptProduct(player, "ReviveLife") then
+		return
+	end
+	local now = workspace:GetServerTimeNow()
+	local endsAt = tonumber(player:GetAttribute("ReviveOfferEndsAt")) or 0
+	local needsTime = endsAt - now < REVIVE_PROMPT_GRACE_SEC
+	-- Defeat cannot be held forever. Refuse a NEW prompt near the cap instead of cutting one short:
+	-- every prompt that does open gets its full time.
+	if needsTime and now + REVIVE_PROMPT_GRACE_SEC > (reviveOfferHardEnd[player] or 0) then
+		player:SetAttribute("RevivePromptClosed", true)
+		return
+	end
+	if not MonetizationService.PromptProduct(player, "ReviveLife") then
+		player:SetAttribute("RevivePromptClosed", true)
+	elseif needsTime then
 		-- Never let the offer expire while the purchase dialog is open
-		local endsAt = tonumber(player:GetAttribute("ReviveOfferEndsAt")) or 0
-		local remaining = endsAt - workspace:GetServerTimeNow()
-		if remaining < 30 then
-			scheduleReviveOffer(player, 30)
-		end
+		scheduleReviveOffer(player, REVIVE_PROMPT_GRACE_SEC)
 	end
 end
 
@@ -1446,6 +1487,8 @@ function MatchService.HandlePlayerLeaving(player: Player)
 	releaseMatchWaitHold(player)
 	clearSpectateFocus(player)
 	reviveOfferTokens[player] = nil
+	reviveOfferHardEnd[player] = nil
+	revealInvulnerable[player] = nil
 	pendingReturnTeleports[player] = nil
 	rejectedMatchPlayers[player] = nil
 	local accIdx = table.find(acceptedMatchPlayers, player)
@@ -1455,6 +1498,8 @@ function MatchService.HandlePlayerLeaving(player: Player)
 	local idx = table.find(activeParticipants, player)
 	if idx then
 		table.remove(activeParticipants, idx)
+		-- Still listed in Players while leaving: must not count as a survivor the others wait for at the exit
+		player:SetAttribute("Alive", false)
 		MatchService.CheckAllEliminated()
 	end
 end
@@ -1465,6 +1510,7 @@ end
 -- InMatch stays true. Sample each participant's last safe CFrame and put a respawned character back there.
 local lastSafeMatchCFrame: { [Player]: CFrame } = {}
 local respawnGuardConns: { [Player]: RBXScriptConnection } = {}
+local LOBBY_FLOOR_MIN_Y = -100 -- the facility sits near Y -296, the lobby near Y 0
 
 local function isActState(st: string): boolean
 	return st == "Act1" or st == "Act2" or st == "Act3"
@@ -1486,7 +1532,9 @@ local function restoreRespawnedParticipant(player: Player, char: Model)
 		else
 			RunService.Heartbeat:Wait()
 		end
-		if player.Parent ~= Players or player.Character ~= char or not isGuardedParticipant(player) then
+		if player.Parent ~= Players or player.Character ~= char or not isGuardedParticipant(player)
+			or player:GetAttribute("Alive") ~= true -- eliminated players wait in the lobby
+		then
 			return
 		end
 		HideService.ExitHide(player, true)
@@ -1528,8 +1576,15 @@ local function startRespawnGuard()
 					if hrp and hrp:IsA("BasePart") and hum and hum.Health > 0
 						and hum.FloorMaterial ~= Enum.Material.Air
 						and hrp.Position.Y > workspace.FallenPartsDestroyHeight + 50
+						and hrp.Position.Y < LOBBY_FLOOR_MIN_Y -- never remember a lobby spot (eliminated players wait there)
 					then
 						lastSafeMatchCFrame[p] = hrp.CFrame
+					elseif hrp and hrp:IsA("BasePart") and hrp.Position.Y >= LOBBY_FLOOR_MIN_Y
+						and p:GetAttribute("Alive") == true and isGuardedParticipant(p)
+					then
+						-- Character spawned too late for the lift teleport: bring them down instead of
+						-- leaving them alive in the lobby, where the match could never finish
+						teleportPlayerToCFrame(p, lastSafeMatchCFrame[p] or EntityService.GetSafeRespawnCFrame())
 					end
 				end
 			end

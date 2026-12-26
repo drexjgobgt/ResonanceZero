@@ -1076,7 +1076,9 @@ local function refresh()
 	else
 		reviveLabel = "LOADING PRICE..."
 	end
-	local buyable = canRevive and (credits >= 1 or revivePriceState == "ok")
+	local promptClosed = credits < 1 and localPlayer:GetAttribute("RevivePromptClosed") == true
+	if promptClosed then reviveLabel = "REVIVE UNAVAILABLE" end
+	local buyable = canRevive and not promptClosed and (credits >= 1 or revivePriceState == "ok")
 	if reviveCard then reviveCard.Visible = canRevive end
 	if reviveBtn then
 		reviveBtn.Text = reviveLabel
@@ -1092,7 +1094,7 @@ local function refresh()
 	end
 	if miniReviveBtn then
 		miniReviveBtn.Visible = canRevive
-		miniReviveBtn.Text = if credits >= 1 then "REVIVE (OWNED)" else string.format("REVIVE %ds", math.ceil(secs))
+		miniReviveBtn.Text = if credits >= 1 then "REVIVE (OWNED)" elseif promptClosed then "UNAVAILABLE" else string.format("REVIVE %ds", math.ceil(secs))
 		setButtonEnabled(miniReviveBtn, buyable)
 	end
 	if reviveNote then
@@ -1119,6 +1121,10 @@ local function refresh()
 	end
 
 	if mode == "Choice" then
+		-- DeathPos can replicate after Spectating: without a retry the camera stayed on the lobby
+		if not orbitBound then
+			startOrbit()
+		end
 		if feedCamLabel then
 			feedCamLabel.Text = "CAM: SIGNAL LOST"
 			feedCamLabel.TextColor3 = P.DangerText
@@ -1196,7 +1202,7 @@ function SpectateController.Init()
 		end
 	end)
 
-	for _, attr in ipairs({ "Alive", "Spectating", "InMatch", "ReviveOfferEndsAt", "ReviveCredits", "RevivesUsed" }) do
+	for _, attr in ipairs({ "Alive", "Spectating", "InMatch", "ReviveOfferEndsAt", "RevivePromptClosed", "ReviveCredits", "RevivesUsed" }) do
 		localPlayer:GetAttributeChangedSignal(attr):Connect(refresh)
 	end
 	Shared:GetAttributeChangedSignal("MatchState"):Connect(refresh)

@@ -79,6 +79,7 @@ type SessionEntry = {
 	lastSaveAt: number,
 	staggerOffset: number,
 	mockSaveFn: ((ProfileData) -> boolean)?,
+	releasing: boolean?, -- the final save is already owned by releaseSession
 }
 
 local sessions: { [Player]: SessionEntry } = {}
@@ -101,6 +102,7 @@ local store: DataStore? = nil
 local apiWarningLogged = false
 local shuttingDown = false
 local activeLeaveSaves = 0
+local RELEASE_WAIT_SEC = 15 -- must leave room for the save itself inside the 25 s shutdown cap
 local profileLoadedCallbacks: { (Player) -> () } = {}
 
 function DataService.OnProfileLoaded(cb: (Player) -> ())
@@ -451,7 +453,7 @@ function DataService.LoadPlayer(player: Player)
 
 	-- Retry when locked so players teleporting between Lobby <-> Match servers wait cleanly
 	-- for the source server's PlayerRemoving save to release the session lease.
-	local maxLeaseAttempts = 5
+	local maxLeaseAttempts = 8 -- about 24 s of waiting: longer than RELEASE_WAIT_SEC in the old session
 	for leaseAttempt = 1, maxLeaseAttempts do
 		outcome = "failed"
 		local ok, err = updateAsyncWithRetry(ds, key, function(oldData: any, keyInfo: DataStoreKeyInfo?)
@@ -576,6 +578,7 @@ local function saveSession(player: Player, releaseLease: boolean): boolean
 	local jobId = if game.JobId ~= "" then game.JobId else "STUDIO"
 	local token = entry.token
 	local snapshot = clonePlainForSave(entry.data, nil)
+	entry.dirty = false -- anything changed while the save is in flight marks it dirty again
 	local leaseLost = false
 
 	local ok, err = updateAsyncWithRetry(ds, key, function(oldData: any, keyInfo: DataStoreKeyInfo?)
@@ -616,10 +619,10 @@ local function saveSession(player: Player, releaseLease: boolean): boolean
 	end
 
 	if ok then
-		entry.dirty = false
 		entry.lastSaveAt = os.clock()
 		return true
 	else
+		entry.dirty = true
 		if not apiWarningLogged then
 			apiWarningLogged = true
 			warn("[DataService] Save failed for", player.Name, ":", tostring(err))
@@ -890,22 +893,30 @@ function DataService._SetMockSaveFnForStudioTest(player: Player, mockSaveFn: ((P
 	end
 end
 
-function DataService.OnPlayerRemoving(player: Player)
+-- Final save + lease release, shared by leaving and shutdown. Yields. Whoever comes first owns it; shutdown
+-- waits for all of them through activeLeaveSaves.
+local function releaseSession(player: Player)
 	local entry = sessions[player]
-	if not entry then return end
+	if not entry or entry.releasing then return end
 	if entry.writable and not entry.mockSaveFn then
+		entry.releasing = true
 		activeLeaveSaves += 1
-		-- Never skip the leave/teleport-out save if an autosave is currently in flight
-		local waitUntil = os.clock() + 5
+		-- Never skip the final save because an autosave is in flight
+		local waitUntil = os.clock() + RELEASE_WAIT_SEC
 		while entry.saving and os.clock() < waitUntil do
 			task.wait(0.1)
 		end
-		if entry.writable and not entry.saving then
-			saveSession(player, true)
+		if entry.saving then
+			warn("[DataService] Final save skipped for", player.Name, ": an earlier save never finished.")
 		end
+		saveSession(player, true)
 		activeLeaveSaves -= 1
 	end
 	sessions[player] = nil
+end
+
+function DataService.OnPlayerRemoving(player: Player)
+	releaseSession(player)
 end
 
 function DataService.Init()
@@ -928,18 +939,10 @@ function DataService.Init()
 	game:BindToClose(function()
 		shuttingDown = true
 		local deadline = os.clock() + (if RunService:IsStudio() then 3 else 25)
-		local remaining = 0
-		for player, entry in pairs(sessions) do
-			if entry.writable and not entry.mockSaveFn then
-				remaining += 1
-				task.spawn(function()
-					saveSession(player, true)
-					sessions[player] = nil
-					remaining -= 1
-				end)
-			end
+		for player in pairs(sessions) do
+			task.spawn(releaseSession, player)
 		end
-		while (remaining > 0 or activeLeaveSaves > 0) and os.clock() < deadline do
+		while activeLeaveSaves > 0 and os.clock() < deadline do
 			task.wait(0.1)
 		end
 	end)

@@ -20,6 +20,7 @@ local WorldSfxRemote = Remotes:WaitForChild("WorldSfx") :: RemoteEvent
 
 local NoiseService = require(script.Parent:WaitForChild("NoiseService"))
 local DataService = require(script.Parent:WaitForChild("DataService"))
+local HideService = require(script.Parent:WaitForChild("HideService"))
 
 local ObjectiveService = {}
 
@@ -1395,6 +1396,8 @@ local function relocatePlayersOutOfArchive()
 			local char = p.Character
 			local hrp = if char then char:FindFirstChild("HumanoidRootPart") else nil
 			if hrp and hrp:IsA("BasePart") and hrp.Position.Z > 110 then
+				-- Out of the locker first, or they stay anchored and step out behind the collapse
+				HideService.ExitHide(p, true)
 				hubOffset += 1
 				local xOff = ((hubOffset % 3) - 1) * 3.5
 				hrp.AssemblyLinearVelocity = Vector3.zero
@@ -2242,11 +2245,36 @@ local function triggerAct3CoreOpen()
 			ObjectiveService.Broadcast(nil)
 		end
 		if activeRunToken == token and currentAct == 3 and escapeTimer <= 0 then
-			if onMatchTimeoutCb then
+			-- Anyone already out has escaped: whoever is left behind is lost, but it is not a wipe
+			local anyExtracted = false
+			for p in pairs(extractedPlayers) do
+				if p.Parent == Players and p:GetAttribute("Alive") == true then
+					anyExtracted = true
+					break
+				end
+			end
+			if anyExtracted and onMatchWinCb then
+				for _, p in ipairs(Players:GetPlayers()) do
+					if p:GetAttribute("InMatch") == true and not extractedPlayers[p] then
+						p:SetAttribute("Alive", false)
+					end
+				end
+				onMatchWinCb(logsFoundCount >= Config.AudioLogsTotal)
+			elseif onMatchTimeoutCb then
 				onMatchTimeoutCb()
 			end
 		end
 	end)
+end
+
+-- End an attempt that can no longer succeed (station finished by a teammate, act moved on, walked away)
+-- and close the panel on that client, which would otherwise keep submitting into nothing
+local function dropAttempt(player: Player, att: any)
+	activeAttempts[player] = nil
+	local rem = getChallengeRemote()
+	if rem then
+		rem:FireClient(player, { kind = "Close", attemptId = att.attemptId })
+	end
 end
 
 -- === Server-Authoritative Challenge Submission Handler ===
@@ -2301,7 +2329,7 @@ function ObjectiveService.HandleChallengeAction(player: Player, payload: unknown
 		local pPos = getPlayerPos(player)
 		local maxDist = if att.kind == "Act3CorePurge" then (Config.TuneInteractMaxDist + 12) else (Config.TuneInteractMaxDist + 4)
 		if not pPos or (pPos - att.stationPos).Magnitude > maxDist then
-			activeAttempts[player] = nil
+			dropAttempt(player, att)
 			return
 		end
 
@@ -2310,7 +2338,7 @@ function ObjectiveService.HandleChallengeAction(player: Player, payload: unknown
 		-- ACT 1: Multi-Band Frequency + Phase Tuning (with Deterministic Drift)
 		if att.kind == "Act1Tune" then
 			if currentAct ~= 1 or att.stationModel:GetAttribute("Completed") == true then
-				activeAttempts[player] = nil
+				dropAttempt(player, att)
 				return
 			end
 			if not isFiniteNumber(p.freq) or not isFiniteNumber(p.phase) then return end
@@ -2326,7 +2354,7 @@ function ObjectiveService.HandleChallengeAction(player: Player, payload: unknown
 			if inTime and freqOk and phaseOk then
 				local bIdx = att.bandIndex or 1
 				local bTot = att.bandsTotal or Config.DampenerBandsPerStation
-				att.stationModel:SetAttribute("BandsCompleted", bIdx)
+				att.stationModel:SetAttribute("BandsCompleted", math.max(bIdx, tonumber(att.stationModel:GetAttribute("BandsCompleted")) or 0))
 				NoiseService.AddBurst(player, 14, att.stationPos)
 
 				if bIdx < bTot then
@@ -2421,13 +2449,13 @@ function ObjectiveService.HandleChallengeAction(player: Player, payload: unknown
 		-- ACT 2 PANEL A: Mimic Spoof Filter validation
 		if att.kind == "Act2PatternFilter" then
 			if currentAct ~= 2 then
-				activeAttempts[player] = nil
+				dropAttempt(player, att)
 				return
 			end
 			local routeKey = att.routeKey or ""
 			local r = routeStates[routeKey]
 			if not r or r.completed then
-				activeAttempts[player] = nil
+				dropAttempt(player, att)
 				return
 			end
 			local chosen = tonumber(p.channel)
@@ -2473,13 +2501,13 @@ function ObjectiveService.HandleChallengeAction(player: Player, payload: unknown
 		-- ACT 2 CONSOLE B: 5/6-Tone Sequence + Mimic Handshake validation
 		if att.kind == "Act2Route" then
 			if currentAct ~= 2 then
-				activeAttempts[player] = nil
+				dropAttempt(player, att)
 				return
 			end
 			local routeKey = att.routeKey or ""
 			local r = routeStates[routeKey]
 			if not r or r.completed then
-				activeAttempts[player] = nil
+				dropAttempt(player, att)
 				return
 			end
 
@@ -2564,7 +2592,7 @@ function ObjectiveService.HandleChallengeAction(player: Player, payload: unknown
 				local pulses = att.handshakePulses
 				local idx = att.handshakeIndex or 1
 				if not pulses or not pulses[idx] then
-					activeAttempts[player] = nil
+					dropAttempt(player, att)
 					return
 				end
 				local pulse = pulses[idx]
@@ -2676,15 +2704,19 @@ function ObjectiveService.HandleChallengeAction(player: Player, payload: unknown
 		-- ACT 3: Multi-Hit Needle Alignment (Substation Breakers, Ordered Phase Panels, Central Core Purge)
 		if att.kind == "Act3Breaker" or att.kind == "Act3Phase" or att.kind == "Act3CorePurge" then
 			if currentAct ~= 3 then
-				activeAttempts[player] = nil
+				dropAttempt(player, att)
+				return
+			end
+			if att.kind == "Act3Breaker" and att.stationModel:GetAttribute("Completed") == true then
+				dropAttempt(player, att) -- a teammate finished this breaker first: must not count twice
 				return
 			end
 			if att.kind == "Act3Phase" and phaseLockedForever then
-				activeAttempts[player] = nil
+				dropAttempt(player, att)
 				return
 			end
 			if att.kind == "Act3CorePurge" and (not corePurgeReady or corePurged) then
-				activeAttempts[player] = nil
+				dropAttempt(player, att)
 				return
 			end
 			if not isFiniteNumber(p.needleValue) then return end

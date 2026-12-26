@@ -26,7 +26,7 @@ local EchoClientController = {}
 
 local localPlayer = Players.LocalPlayer
 
--- bone: torso | head | core | uarm | farm | thigh | shin ; side: "L" | "R" | ""
+-- bone: torso | head | core | uarm | farm | thigh | shin (v4 adds jaw | pelvis | claws | foot) ; side: "L" | "R" | ""
 type VisualJointEntry = {
 	part: BasePart,
 	motor: Motor6D,
@@ -47,8 +47,22 @@ local DEFAULT_JOINTS: { [string]: Vector3 } = {
 	HipR = Vector3.new(-0.357, 0.918, 0.018),
 	KneeL = Vector3.new(0.393, -1.296, -0.089),
 	KneeR = Vector3.new(-0.393, -1.296, -0.089),
+	-- Rig v4 (organic body) only; template attributes override these
+	Jaw = Vector3.new(0, 3.28, -0.84),
+	WristL = Vector3.new(1.36, -1.59, -0.04),
+	WristR = Vector3.new(-1.38, -1.90, -0.06),
+	AnkleL = Vector3.new(0.42, -4.28, 0.02),
+	AnkleR = Vector3.new(-0.42, -4.28, 0.02),
 }
 local joints: { [string]: Vector3 } = table.clone(DEFAULT_JOINTS)
+
+-- Rig v4: 16 textured organic meshes (RZ_Visual attribute RigVersion >= 4) with extra jaw, pelvis, wrist and ankle
+-- bones and planted-foot leg IK. Rig v3 keeps its original code path.
+local organicRig = false
+local ORGANIC_DROP = 1.16 -- the v4 chest and head sit this much lower than on v3 (studs)
+-- Light multipliers for the pale wet v4 skin; an RZ_Visual attribute "L_<name>" overrides one
+local ORGANIC_LIGHT_DEFAULT: { [string]: number } = { Chest = 0.35, Aura = 0.35, Face = 1.3, Crown = 0.6, Back = 0.8 }
+local lightMul: { [string]: number } = { Chest = 1, Aura = 1, Face = 1, Crown = 1, Back = 1 }
 
 -- Idle stalking baseline (held immediately from frame 1, even when anchored/staged at zero velocity).
 -- Coiled listening posture: hunched upper spine, shoulders rolled forward, elbows bent with claws poised
@@ -88,6 +102,7 @@ local pose = {
 	legL = 0, legR = 0,
 	stanceL = IDLE_STANCE_L, stanceR = IDLE_STANCE_R,
 	torsoYaw = IDLE_TORSO_YAW, torsoRoll = IDLE_TORSO_ROLL, sway = IDLE_SWAY, breathAmt = 1,
+	jaw = 0, wrist = -0.18, -- rig v4 only
 }
 
 local function resetPoseToPredatoryIdle()
@@ -118,6 +133,8 @@ local function resetPoseToPredatoryIdle()
 	pose.torsoRoll = IDLE_TORSO_ROLL
 	pose.sway = IDLE_SWAY
 	pose.breathAmt = 1
+	pose.jaw = 0
+	pose.wrist = -0.18
 end
 local lastDigBeat = -1
 
@@ -1069,6 +1086,10 @@ local function rigEchoVisual(echoModel: Model)
 				joints[name] = v
 			end
 		end
+		organicRig = (tonumber(visual:GetAttribute("RigVersion")) or 3) >= 4
+		for name, default in pairs(ORGANIC_LIGHT_DEFAULT) do
+			lightMul[name] = if organicRig then (tonumber(visual:GetAttribute("L_" .. name)) or default) else 1
+		end
 		-- Disable any WeldConstraint attached to visual parts (even if parented to root/model)
 		for _, inst in ipairs(echoModel:GetDescendants()) do
 			if inst:IsA("WeldConstraint") then
@@ -1109,7 +1130,15 @@ local function rigEchoVisual(echoModel: Model)
 				local lastChar = string.sub(desc.Name, -1)
 				local side = if lastChar == "L" or lastChar == "R" then lastChar else ""
 				local bone = "torso"
-				if string.find(lowerName, "eye") then
+				if organicRig and lowerName == "echo_jaw" then
+					bone = "jaw"
+				elseif organicRig and lowerName == "echo_pelvis" then
+					bone = "pelvis"
+				elseif organicRig and side ~= "" and string.find(lowerName, "foot") then
+					bone = "foot"
+				elseif organicRig and side ~= "" and string.find(lowerName, "claws") then
+					bone = "claws"
+				elseif string.find(lowerName, "eye") then
 					bone = "head"
 					table.insert(blindEyeParts, desc)
 				elseif string.find(lowerName, "head") then
@@ -1121,7 +1150,7 @@ local function rigEchoVisual(echoModel: Model)
 				elseif string.find(lowerName, "core") then
 					bone = "core"
 					table.insert(coreParts, desc)
-				elseif string.find(lowerName, "body") then
+				elseif string.find(lowerName, "body") or lowerName == "echo_torso" then
 					bone = "torso"
 					if not bodyPart then
 						bodyPart = desc
@@ -1143,7 +1172,9 @@ local function rigEchoVisual(echoModel: Model)
 					boneHosts["shin" .. side] = { part = desc, rest = restLocal }
 				end
 
-				applyEchoPartShading(desc, lowerName, bone, hasEchoFlesh)
+				if not organicRig then
+					applyEchoPartShading(desc, lowerName, bone, hasEchoFlesh)
+				end
 
 				table.insert(visualJoints, {
 					part = desc,
@@ -1162,103 +1193,105 @@ local function rigEchoVisual(echoModel: Model)
 		-- Build sculpted anatomical replacements rigidly welded to each bone host part (99 sculpted parts total, under 120):
 		local torsoHost = bodyPart or root
 		local torsoRest = bodyRest or CFrame.new()
-		buildShouldersAndNeck(visual, torsoHost, torsoRest, hasEchoFlesh)
+		if not organicRig then
+			buildShouldersAndNeck(visual, torsoHost, torsoRest, hasEchoFlesh)
 
-		if headPart and headRest then
-			buildSculptedHead(visual, headPart, headRest, hasEchoFlesh)
-		end
-
-		-- Tapered arms + elbow sinew + 3-segment articulated clawed hands; tapered legs + knee sinew + planted feet
-		local mv = if hasEchoFlesh then "RZ_EchoFlesh" else ""
-		local limbCol = if hasEchoFlesh then COL_FLESH_LIMB_MV else COL_FLESH_BODY_RAW
-		local thighCol = if hasEchoFlesh then COL_FLESH_THIGH_MV else COL_FLESH_THIGH_RAW
-		local shinCol = if hasEchoFlesh then COL_FLESH_SHIN_MV else COL_FLESH_SHIN_RAW
-		local footCol = if hasEchoFlesh then COL_FLESH_FOOT_MV else COL_FLESH_THIGH_RAW
-		local sinewCol = if hasEchoFlesh then COL_FLESH_SINEW_MV else COL_FLESH_NECK_RAW
-
-		for _, sideName in ipairs({ "L", "R" }) do
-			local s = if sideName == "L" then 1 else -1
-			local sh = joints["Shoulder" .. sideName]
-			local el = joints["Elbow" .. sideName]
-			local uarmH = boneHosts["uarm" .. sideName]
-			if uarmH then
-				buildTaperedBone(visual, uarmH.part, uarmH.rest, "RZ_EchoSculpt_UArm" .. sideName, sh, el, 0.38, 0.20, 0.30, true, hasEchoFlesh, limbCol)
+			if headPart and headRest then
+				buildSculptedHead(visual, headPart, headRest, hasEchoFlesh)
 			end
 
-			local farmH = boneHosts["farm" .. sideName]
-			if farmH then
-				local fCenter = farmH.rest.Position
-				local rawVec = (fCenter - el) * 2
-				local fLen = math.clamp(rawVec.Magnitude, 1.45, 2.40)
-				local fDir = if rawVec.Magnitude > 0.01 then rawVec.Unit else Vector3.new(s * 0.08, -0.99, 0.02).Unit
-				local wrist = el + fDir * fLen
-				buildTaperedBone(visual, farmH.part, farmH.rest, "RZ_EchoSculpt_FArm" .. sideName, el, wrist, 0.28, 0.16, 0.22, false, hasEchoFlesh, limbCol)
+			-- Tapered arms + elbow sinew + 3-segment articulated clawed hands; tapered legs + knee sinew + planted feet
+			local mv = if hasEchoFlesh then "RZ_EchoFlesh" else ""
+			local limbCol = if hasEchoFlesh then COL_FLESH_LIMB_MV else COL_FLESH_BODY_RAW
+			local thighCol = if hasEchoFlesh then COL_FLESH_THIGH_MV else COL_FLESH_THIGH_RAW
+			local shinCol = if hasEchoFlesh then COL_FLESH_SHIN_MV else COL_FLESH_SHIN_RAW
+			local footCol = if hasEchoFlesh then COL_FLESH_FOOT_MV else COL_FLESH_THIGH_RAW
+			local sinewCol = if hasEchoFlesh then COL_FLESH_SINEW_MV else COL_FLESH_NECK_RAW
 
-				-- Taut flexor sinew strand seated cleanly inside the inner elbow crease across any bend angle
-				local eSinA = el + Vector3.new(-s * 0.03, 0.14, -0.12)
-				local eSinB = el + Vector3.new(s * 0.02, -0.46, -0.10)
-				local eSinCF, eSinLen = cframeAlongY(eSinA, eSinB, Vector3.new(0, 0, -1))
-				addSculptPart(
-					visual, farmH.part, farmH.rest, "RZ_EchoSculpt_ElbSinew" .. sideName,
-					Vector3.new(0.085, eSinLen * 1.08, 0.085), eSinCF, "cylY", Enum.Material.Slate, mv, sinewCol, 0
-				)
+			for _, sideName in ipairs({ "L", "R" }) do
+				local s = if sideName == "L" then 1 else -1
+				local sh = joints["Shoulder" .. sideName]
+				local el = joints["Elbow" .. sideName]
+				local uarmH = boneHosts["uarm" .. sideName]
+				if uarmH then
+					buildTaperedBone(visual, uarmH.part, uarmH.rest, "RZ_EchoSculpt_UArm" .. sideName, sh, el, 0.38, 0.20, 0.30, true, hasEchoFlesh, limbCol)
+				end
 
-				-- Gnarled 3-segment articulated hand + curved dark keratin talons welded at exact wrist
-				buildArticulatedHand(visual, farmH.part, farmH.rest, sideName, el, wrist, hasEchoFlesh)
+				local farmH = boneHosts["farm" .. sideName]
+				if farmH then
+					local fCenter = farmH.rest.Position
+					local rawVec = (fCenter - el) * 2
+					local fLen = math.clamp(rawVec.Magnitude, 1.45, 2.40)
+					local fDir = if rawVec.Magnitude > 0.01 then rawVec.Unit else Vector3.new(s * 0.08, -0.99, 0.02).Unit
+					local wrist = el + fDir * fLen
+					buildTaperedBone(visual, farmH.part, farmH.rest, "RZ_EchoSculpt_FArm" .. sideName, el, wrist, 0.28, 0.16, 0.22, false, hasEchoFlesh, limbCol)
+
+					-- Taut flexor sinew strand seated cleanly inside the inner elbow crease across any bend angle
+					local eSinA = el + Vector3.new(-s * 0.03, 0.14, -0.12)
+					local eSinB = el + Vector3.new(s * 0.02, -0.46, -0.10)
+					local eSinCF, eSinLen = cframeAlongY(eSinA, eSinB, Vector3.new(0, 0, -1))
+					addSculptPart(
+						visual, farmH.part, farmH.rest, "RZ_EchoSculpt_ElbSinew" .. sideName,
+						Vector3.new(0.085, eSinLen * 1.08, 0.085), eSinCF, "cylY", Enum.Material.Slate, mv, sinewCol, 0
+					)
+
+					-- Gnarled 3-segment articulated hand + curved dark keratin talons welded at exact wrist
+					buildArticulatedHand(visual, farmH.part, farmH.rest, sideName, el, wrist, hasEchoFlesh)
+				end
+
+				local hip = joints["Hip" .. sideName]
+				local knee = joints["Knee" .. sideName]
+				local thighH = boneHosts["thigh" .. sideName]
+				if thighH then
+					buildTaperedBone(visual, thighH.part, thighH.rest, "RZ_EchoSculpt_Thigh" .. sideName, hip, knee, 0.44, 0.24, 0.34, true, hasEchoFlesh, thighCol)
+				end
+
+				local shinH = boneHosts["shin" .. sideName]
+				if shinH then
+					local sCenter = shinH.rest.Position
+					local rawLeg = (sCenter - knee) * 2
+					local sLen = math.clamp(rawLeg.Magnitude, 1.55, 2.50)
+					local sDir = if rawLeg.Magnitude > 0.01 then rawLeg.Unit else Vector3.new(0, -1, 0)
+					local ankle = knee + sDir * sLen
+					buildTaperedBone(visual, shinH.part, shinH.rest, "RZ_EchoSculpt_Shin" .. sideName, knee, ankle, 0.32, 0.18, 0.23, false, hasEchoFlesh, shinCol)
+
+					-- Posterior hamstring/knee tendon seated cleanly behind the knee crease across crouch bends
+					local kSinA = knee + Vector3.new(0, 0.16, 0.14)
+					local kSinB = knee + Vector3.new(0, -0.48, 0.13)
+					local kSinCF, kSinLen = cframeAlongY(kSinA, kSinB, Vector3.new(0, 0, -1))
+					addSculptPart(
+						visual, shinH.part, shinH.rest, "RZ_EchoSculpt_KneeSinew" .. sideName,
+						Vector3.new(0.095, kSinLen * 1.08, 0.095), kSinCF, "cylY", Enum.Material.Slate, mv, sinewCol, 0
+					)
+
+					-- Heel + planted elongated gaunt foot counter-pitched +22 deg so sole sits flush with heel on floor in crouch
+					addSculptPart(
+						visual, shinH.part, shinH.rest, "RZ_EchoSculpt_Heel" .. sideName,
+						Vector3.new(0.24, 0.24, 0.24), CFrame.new(ankle), "ball", Enum.Material.Slate, mv, footCol, 0
+					)
+					local footCF = CFrame.new(ankle + Vector3.new(0, 0.04, -0.28)) * CFrame.Angles(math.rad(22), math.rad(s * 6), 0)
+					addSculptPart(
+						visual, shinH.part, shinH.rest, "RZ_EchoSculpt_Foot" .. sideName,
+						Vector3.new(0.30, 0.16, 0.78), footCF, "wedge", Enum.Material.Slate, mv, footCol, 0
+					)
+					local shadowPart = addSculptPart(
+						visual, shinH.part, shinH.rest, "RZ_EchoSculpt_ContactShadow" .. sideName,
+						Vector3.new(1.12, 0.03, 1.12), footCF * CFrame.new(0, -0.09, 0.02),
+						"cylY", Enum.Material.Fabric, "", Color3.fromRGB(4, 3, 3), 0
+					)
+					shadowPart.Transparency = 0.34
+				end
 			end
 
-			local hip = joints["Hip" .. sideName]
-			local knee = joints["Knee" .. sideName]
-			local thighH = boneHosts["thigh" .. sideName]
-			if thighH then
-				buildTaperedBone(visual, thighH.part, thighH.rest, "RZ_EchoSculpt_Thigh" .. sideName, hip, knee, 0.44, 0.24, 0.34, true, hasEchoFlesh, thighCol)
+			-- Tightly tucked organic dorsal spine shrouds welded to echo_body
+			if coreParts[1] then
+				createSpineShrouds(visual, root, torsoHost, torsoRest, coreParts[1], hasEchoFlesh)
 			end
-
-			local shinH = boneHosts["shin" .. sideName]
-			if shinH then
-				local sCenter = shinH.rest.Position
-				local rawLeg = (sCenter - knee) * 2
-				local sLen = math.clamp(rawLeg.Magnitude, 1.55, 2.50)
-				local sDir = if rawLeg.Magnitude > 0.01 then rawLeg.Unit else Vector3.new(0, -1, 0)
-				local ankle = knee + sDir * sLen
-				buildTaperedBone(visual, shinH.part, shinH.rest, "RZ_EchoSculpt_Shin" .. sideName, knee, ankle, 0.32, 0.18, 0.23, false, hasEchoFlesh, shinCol)
-
-				-- Posterior hamstring/knee tendon seated cleanly behind the knee crease across crouch bends
-				local kSinA = knee + Vector3.new(0, 0.16, 0.14)
-				local kSinB = knee + Vector3.new(0, -0.48, 0.13)
-				local kSinCF, kSinLen = cframeAlongY(kSinA, kSinB, Vector3.new(0, 0, -1))
-				addSculptPart(
-					visual, shinH.part, shinH.rest, "RZ_EchoSculpt_KneeSinew" .. sideName,
-					Vector3.new(0.095, kSinLen * 1.08, 0.095), kSinCF, "cylY", Enum.Material.Slate, mv, sinewCol, 0
-				)
-
-				-- Heel + planted elongated gaunt foot counter-pitched +22 deg so sole sits flush with heel on floor in crouch
-				addSculptPart(
-					visual, shinH.part, shinH.rest, "RZ_EchoSculpt_Heel" .. sideName,
-					Vector3.new(0.24, 0.24, 0.24), CFrame.new(ankle), "ball", Enum.Material.Slate, mv, footCol, 0
-				)
-				local footCF = CFrame.new(ankle + Vector3.new(0, 0.04, -0.28)) * CFrame.Angles(math.rad(22), math.rad(s * 6), 0)
-				addSculptPart(
-					visual, shinH.part, shinH.rest, "RZ_EchoSculpt_Foot" .. sideName,
-					Vector3.new(0.30, 0.16, 0.78), footCF, "wedge", Enum.Material.Slate, mv, footCol, 0
-				)
-				local shadowPart = addSculptPart(
-					visual, shinH.part, shinH.rest, "RZ_EchoSculpt_ContactShadow" .. sideName,
-					Vector3.new(1.12, 0.03, 1.12), footCF * CFrame.new(0, -0.09, 0.02),
-					"cylY", Enum.Material.Fabric, "", Color3.fromRGB(4, 3, 3), 0
-				)
-				shadowPart.Transparency = 0.34
-			end
-		end
-
-		-- Tightly tucked organic dorsal spine shrouds welded to echo_body
-		if coreParts[1] then
-			createSpineShrouds(visual, root, torsoHost, torsoRest, coreParts[1], hasEchoFlesh)
 		end
 
 		-- Fallback chest aura light if template lacked EchoAura
 		if not echoAuraLight then
-			local coreHost: BasePart = coreParts[1] or root
+			local coreHost: BasePart = coreParts[1] or bodyPart or root
 			local coreLight = Instance.new("PointLight")
 			coreLight.Name = "RZ_EchoCoreLight"
 			coreLight.Color = COL_AURA_TEAL
@@ -1280,7 +1313,8 @@ local function rigEchoVisual(echoModel: Model)
 	end
 	local chestAtt = Instance.new("Attachment")
 	chestAtt.Name = "RZ_EchoChestAtt"
-	chestAtt.Position = Vector3.new(-IDLE_TORSO_ROLL * 2.0, 2.88 - IDLE_CROUCH * 0.85, -1.02 - IDLE_LEAN * 1.45)
+	local drop = if organicRig then ORGANIC_DROP else 0
+	chestAtt.Position = Vector3.new(-IDLE_TORSO_ROLL * 2.0, 2.88 - drop - IDLE_CROUCH * 0.85, -1.02 - IDLE_LEAN * 1.45)
 	chestAtt.Parent = root
 	echoChestAtt = chestAtt
 	table.insert(visualFxInstances, chestAtt)
@@ -1329,7 +1363,7 @@ local function rigEchoVisual(echoModel: Model)
 	end
 	local crownAtt = Instance.new("Attachment")
 	crownAtt.Name = "RZ_EchoCrownRimAtt"
-	crownAtt.Position = Vector3.new(1.5, 5.8 - IDLE_CROUCH * 0.85, -0.45 - IDLE_LEAN * 1.4)
+	crownAtt.Position = Vector3.new(1.5, 5.8 - drop - IDLE_CROUCH * 0.85, -0.45 - IDLE_LEAN * 1.4)
 	crownAtt.Parent = root
 	echoCrownAtt = crownAtt
 	table.insert(visualFxInstances, crownAtt)
@@ -1352,7 +1386,7 @@ local function rigEchoVisual(echoModel: Model)
 	end
 	local backAtt = Instance.new("Attachment")
 	backAtt.Name = "RZ_EchoBacklightAtt"
-	backAtt.Position = Vector3.new(0, 3.3 - IDLE_CROUCH * 0.7, 2.8)
+	backAtt.Position = Vector3.new(0, 3.3 - drop - IDLE_CROUCH * 0.7, 2.8)
 	backAtt.Parent = root
 	echoBackAtt = backAtt
 	table.insert(visualFxInstances, backAtt)
@@ -1378,7 +1412,7 @@ local function rigEchoVisual(echoModel: Model)
 	end
 	local motesAtt = Instance.new("Attachment")
 	motesAtt.Name = "RZ_EchoMotesAtt"
-	motesAtt.Position = Vector3.new(0, 2.8 - IDLE_CROUCH * 0.85, -0.45 - IDLE_LEAN * 0.55)
+	motesAtt.Position = Vector3.new(0, 2.8 - drop - IDLE_CROUCH * 0.85, -0.45 - IDLE_LEAN * 0.55)
 	motesAtt.Parent = root
 	table.insert(visualFxInstances, motesAtt)
 
@@ -1573,23 +1607,24 @@ local function updateEchoPresence(
 		end
 	end
 
+	local drop = if organicRig then ORGANIC_DROP else 0
 	-- 2) Tight chest-cavity cyan bounce: lights adjacent protruding ribs, sternum, and coiled inner forearms (no leg wash)
 	local lightsVisible = viewerDist < 85
 	if echoChestAtt and echoChestAtt.Parent then
-		echoChestAtt.Position = Vector3.new(-pose.torsoRoll * 2.0, 2.88 - pose.crouch * 0.85, -1.02 - pose.lean * 1.45)
+		echoChestAtt.Position = Vector3.new(-pose.torsoRoll * 2.0, 2.88 - drop - pose.crouch * 0.85, -1.02 - pose.lean * 1.45)
 	end
 	if echoChestLight and echoChestLight.Parent then
 		echoChestLight.Enabled = lightsVisible
 		if lightsVisible then
 			if isHostile then
 				echoChestLight.Color = COL_CHASE_LIGHT
-				echoChestLight.Brightness = if reduced then 2.35 else (2.20 + pulseWave * 0.55)
+				echoChestLight.Brightness = (if reduced then 2.35 else (2.20 + pulseWave * 0.55)) * lightMul.Chest
 				echoChestLight.Range = 10.0
 			else
 				local alertBoost = noiseFlare * 0.65 + (if isInvestigate then 0.25 else 0)
 				local breath = if reduced then 0.03 else (pulseWave * 0.20 - 0.07)
 				echoChestLight.Color = COL_CHEST_TEAL:Lerp(COL_CHEST_TEAL_HI, math.clamp(noiseFlare * 0.70, 0, 1))
-				echoChestLight.Brightness = 1.60 + alertBoost + breath
+				echoChestLight.Brightness = (1.60 + alertBoost + breath) * lightMul.Chest
 				echoChestLight.Range = 7.2 + noiseFlare * 1.2 + (if isInvestigate then 0.5 else 0)
 			end
 		end
@@ -1603,12 +1638,12 @@ local function updateEchoPresence(
 			local baseR = math.clamp(echoAuraBaseRange, 5.8, 6.8)
 			if isHostile then
 				echoAuraLight.Color = COL_DANGER_RED
-				echoAuraLight.Brightness = if reduced then (baseB * 1.60) else (baseB * (1.45 + pulseWave * 0.45))
+				echoAuraLight.Brightness = (if reduced then (baseB * 1.60) else (baseB * (1.45 + pulseWave * 0.45))) * lightMul.Aura
 				echoAuraLight.Range = baseR + 2.0
 			else
 				local breath = if reduced then 0.02 else (pulseWave * 0.10 - 0.04)
 				echoAuraLight.Color = COL_AURA_TEAL:Lerp(COL_CHEST_TEAL_HI, math.clamp(noiseFlare * 0.55, 0, 1))
-				echoAuraLight.Brightness = baseB + noiseFlare * 0.38 + (if isInvestigate then 0.14 else 0) + breath
+				echoAuraLight.Brightness = (baseB + noiseFlare * 0.38 + (if isInvestigate then 0.14 else 0) + breath) * lightMul.Aura
 				echoAuraLight.Range = baseR + noiseFlare * 0.8
 			end
 		end
@@ -1621,12 +1656,12 @@ local function updateEchoPresence(
 		if faceOn then
 			if isHostile then
 				echoFaceLight.Color = COL_FACE_GLOW_CHASE
-				echoFaceLight.Brightness = if reduced then 1.40 else (1.30 + pulseWave * 0.28)
+				echoFaceLight.Brightness = (if reduced then 1.40 else (1.30 + pulseWave * 0.28)) * lightMul.Face
 				echoFaceLight.Range = 3.8
 			else
 				local breath = if reduced then 0.0 else (pulseWave * 0.10 - 0.03)
 				echoFaceLight.Color = COL_FACE_GLOW_COLD
-				echoFaceLight.Brightness = 0.65 + noiseFlare * 0.35 + (if isInvestigate then 0.14 else 0) + breath
+				echoFaceLight.Brightness = (0.65 + noiseFlare * 0.35 + (if isInvestigate then 0.14 else 0) + breath) * lightMul.Face
 				echoFaceLight.Range = 3.0 + noiseFlare * 0.35
 			end
 		end
@@ -1634,7 +1669,7 @@ local function updateEchoPresence(
 
 	-- 5) High 3/4 directional rim light: sculpts skull, shoulders, outer ribs, and damp claws so silhouette reads at range
 	if echoCrownAtt and echoCrownAtt.Parent then
-		echoCrownAtt.Position = Vector3.new(1.5, 5.8 - pose.crouch * 0.85, -0.45 - pose.lean * 1.4)
+		echoCrownAtt.Position = Vector3.new(1.5, 5.8 - drop - pose.crouch * 0.85, -0.45 - pose.lean * 1.4)
 	end
 	if echoCrownRimLight and echoCrownRimLight.Parent then
 		local rimOn = viewerDist < 85
@@ -1642,12 +1677,12 @@ local function updateEchoPresence(
 		if rimOn then
 			if isHostile then
 				echoCrownRimLight.Color = COL_CROWN_RIM_CHASE
-				echoCrownRimLight.Brightness = if reduced then 2.15 else (2.00 + pulseWave * 0.40)
+				echoCrownRimLight.Brightness = (if reduced then 2.15 else (2.00 + pulseWave * 0.40)) * lightMul.Crown
 				echoCrownRimLight.Range = 10.2
 			else
 				local breath = if reduced then 0.0 else (pulseWave * 0.14 - 0.05)
 				echoCrownRimLight.Color = COL_CROWN_RIM_COLD
-				echoCrownRimLight.Brightness = 1.75 + noiseFlare * 0.35 + (if isInvestigate then 0.20 else 0) + breath
+				echoCrownRimLight.Brightness = (1.75 + noiseFlare * 0.35 + (if isInvestigate then 0.20 else 0) + breath) * lightMul.Crown
 				echoCrownRimLight.Range = 9.5 + noiseFlare * 0.9
 			end
 		end
@@ -1655,19 +1690,19 @@ local function updateEchoPresence(
 
 	-- 6) Silhouette separation backlight (+Z behind Echo): dimly lights the corridor wall/floor behind the Echo at range (00)
 	if echoBackAtt and echoBackAtt.Parent then
-		echoBackAtt.Position = Vector3.new(0, 3.3 - pose.crouch * 0.7, 2.8)
+		echoBackAtt.Position = Vector3.new(0, 3.3 - drop - pose.crouch * 0.7, 2.8)
 	end
 	if echoBackLight and echoBackLight.Parent then
 		echoBackLight.Enabled = lightsVisible
 		if lightsVisible then
 			if isHostile then
 				echoBackLight.Color = COL_BACKLIGHT_CHASE
-				echoBackLight.Brightness = if reduced then 1.65 else (1.55 + pulseWave * 0.35)
+				echoBackLight.Brightness = (if reduced then 1.65 else (1.55 + pulseWave * 0.35)) * lightMul.Back
 				echoBackLight.Range = 16.0
 			else
 				local breath = if reduced then 0.0 else (pulseWave * 0.10 - 0.04)
 				echoBackLight.Color = COL_BACKLIGHT_COLD
-				echoBackLight.Brightness = 1.25 + noiseFlare * 0.28 + (if isInvestigate then 0.15 else 0) + breath
+				echoBackLight.Brightness = (1.25 + noiseFlare * 0.28 + (if isInvestigate then 0.15 else 0) + breath) * lightMul.Back
 				echoBackLight.Range = 14.5 + noiseFlare * 1.2
 			end
 		end
@@ -1839,6 +1874,24 @@ local function stepEchoVisualLocomotion(dt: number)
 		tHeadRoll = IDLE_HEAD_ROLL + math.sin(idleClock * 0.23) * 0.07
 	end
 
+	-- Rig v4 extras: jaw, wrist, and arm targets for its longer forearms (claws must not mask the face up close)
+	local tJaw, tWrist = 0.03 + smoothHeardNoise * 0.22, -0.18
+	if organicRig then
+		if isCapture then
+			tArmFwd, tArmOutL, tArmOutR, tElbow = 1.15, 0.16, 0.16, 0.50
+			tElbRollL, tElbRollR = -0.30, 0.30
+			tHeadPitch = 0.10
+			tJaw, tWrist = 0.98, 0.10
+		elseif isChase then
+			tArmFwd, tArmOutL, tArmOutR, tElbow = 0.70, 0.26, 0.26, 0.70
+			tJaw = 0.50 + (if reduced then 0 else 0.14 * math.sin(idleClock * 7.3))
+			tWrist = 0.10
+		elseif isInvestigate then
+			tReachR, tWrist = 0.55, -0.50
+			tJaw += 0.10
+		end
+	end
+
 	-- Server-chosen dwell act (Look / Crouch / Fidget / Still) while standing in Patrol
 	local idleAct = tostring(activeEcho:GetAttribute("IdleAct") or "")
 	local act: IdleTargets? = nil
@@ -1862,6 +1915,15 @@ local function stepEchoVisualLocomotion(dt: number)
 		tElbL, tElbR = a.elbL, a.elbR
 		tTorsoYaw = a.torsoYaw
 		tSway = a.sway
+		if organicRig then
+			if idleAct == "Fidget" then
+				-- longer forearm: keep the claw beside the face with the hand curled over, not waving above the head
+				tArmR, tElbR, tWrist = math.min(a.armR, 0.60), a.elbR - 0.30, -0.90
+			elseif idleAct == "Crouch" then
+				tArmFwd, tElbow = tArmFwd - 0.18, tElbow * 0.60 -- claws down on the floor (the floor clamp stops them there)
+				tWrist = 0.35
+			end
+		end
 
 		-- claw scrape sound on each dig stroke
 		local beat = math.floor(actT * 6.5 / math.pi)
@@ -1902,6 +1964,8 @@ local function stepEchoVisualLocomotion(dt: number)
 	blendLimb("torsoYaw", tTorsoYaw)
 	blendLimb("torsoRoll", tTorsoRoll)
 	blendLimb("sway", tSway)
+	blendLimb("wrist", tWrist)
+	pose.jaw += (tJaw - pose.jaw) * (1 - math.exp(-(if isCapture then 22 elseif isChase then 12 else 5) * dt))
 	pose.breathAmt += ((if act then act.breathAmt else 1) - pose.breathAmt) * poseAlpha
 	pose.crouch += (tCrouch - pose.crouch) * poseAlpha
 	pose.lean += (tLean - pose.lean) * poseAlpha
@@ -1922,6 +1986,15 @@ local function stepEchoVisualLocomotion(dt: number)
 	local tGaitAmp = 0.32 + speedNorm * 0.38
 	pose.gaitAmp += (tGaitAmp - pose.gaitAmp) * poseAlpha
 	local cycleLen = math.max(2, 4 * legLen * math.sin(pose.gaitAmp) * 0.85)
+	-- Rig v4: half-stride the leg can really reach from the current hip height, so ground speed and feet agree exactly
+	local organicStep = 0
+	if organicRig then
+		legLen = (joints.HipL.Y - joints.AnkleL.Y)
+		local hipH = legLen - pose.crouch - 0.12
+		local reachMax = math.sqrt(math.max(0.2, (legLen * 0.99) ^ 2 - hipH * hipH))
+		organicStep = math.min(legLen * math.sin(pose.gaitAmp), reachMax)
+		cycleLen = math.max(2, 4 * organicStep)
+	end
 	if moving then
 		stridePhase += dt * (2 * math.pi * smoothSpeed / cycleLen)
 	end
@@ -1937,8 +2010,12 @@ local function stepEchoVisualLocomotion(dt: number)
 		+ (1 - gaitWeight) * math.sin(idleClock * 0.5) * math.rad(1.2)
 	local twist = gaitWeight * math.sin(phi) * math.rad(6 + speedNorm * 6)
 
+	if organicRig then
+		bobY = gaitWeight * (0.05 + speedNorm * 0.07) * math.cos(2 * phi) + (1 - gaitWeight) * breath * 0.05
+	end
+
 	-- Footsteps on every foot plant (each half cycle)
-	local halfCycle = math.floor(stridePhase / math.pi)
+	local halfCycle = math.floor((if organicRig then stridePhase + math.pi / 2 else stridePhase) / math.pi)
 	if moving and smoothSpeed > 2.2 and halfCycle > lastStepHalfCycle then
 		lastStepHalfCycle = halfCycle
 		local stepVol = if isChase then 0.92 elseif isInvestigate then 0.72 else 0.58
@@ -2002,6 +2079,7 @@ local function stepEchoVisualLocomotion(dt: number)
 	local crouchFlex = math.acos(math.clamp(1 - pose.crouch / (2 * thighSeg), -1, 1))
 	local legCF: { [string]: CFrame } = {}
 	local shinCF: { [string]: CFrame } = {}
+	local footCF: { [string]: CFrame } = {}
 	for _, s in ipairs({ "L", "R" }) do
 		local hip = joints["Hip" .. s]
 		local knee = joints["Knee" .. s]
@@ -2011,10 +2089,33 @@ local function stepEchoVisualLocomotion(dt: number)
 		local stance = if s == "L" then pose.stanceL else pose.stanceR
 		local thighPitch = crouchFlex + stance + gaitWeight * pose.gaitAmp * math.sin(phiS) + lift
 		local kneeBend = 2 * crouchFlex + gaitWeight * (0.25 + pose.gaitAmp * 1.3) * swingFwd + lift * 1.7
+		local footPitch = 0
+		if organicRig then
+			-- Planted-foot IK: linear heel-to-toe travel while the foot is down, eased lifted return while it is up
+			local cyc = (phiS - math.pi / 2) % (2 * math.pi)
+			local travel, bell = 0, 0
+			if cyc < math.pi then
+				travel = 1 - 2 * cyc / math.pi
+			else
+				local u = (cyc - math.pi) / math.pi
+				travel, bell = -math.cos(math.pi * u), math.sin(math.pi * u)
+			end
+			local len = joints.HipL.Y - joints.AnkleL.Y
+			local fwd = gaitWeight * organicStep * travel + (1 - gaitWeight) * len * math.sin(stance) * 0.8 + lift * 0.9
+			local raise = gaitWeight * bell * (0.30 + pose.gaitAmp * 0.55) + lift * 1.3
+			local h = math.max(1, len - pose.crouch + bobY - raise)
+			local flex = math.acos(math.clamp(math.sqrt(fwd * fwd + h * h) / len, 0.2, 1))
+			thighPitch = math.atan2(fwd, h) + flex
+			kneeBend = 2 * flex
+			footPitch = kneeBend - thighPitch - gaitWeight * bell * 0.32
+		end
 		local splay = (if hip.X >= 0 then 1 else -1) * math.rad(2.5)
 		local thigh = base * pivot(hip, CFrame.Angles(thighPitch, 0, splay))
 		legCF[s] = thigh
 		shinCF[s] = thigh * pivot(knee, CFrame.Angles(-kneeBend, 0, 0))
+		if organicRig then
+			footCF[s] = shinCF[s] * pivot(joints["Ankle" .. s], CFrame.Angles(footPitch, 0, -splay))
+		end
 	end
 
 	-- Arms: roll shoulders slightly forward/inward, bend elbows clearly with claws poised forward outside torso
@@ -2039,6 +2140,27 @@ local function stepEchoVisualLocomotion(dt: number)
 		farmCF[s] = upper * pivot(el, CFrame.Angles(pose.elbow + extraElb + reach * 0.4 + claw + gaitWeight * 0.15 * math.max(0, -math.sin(phiS)), 0, elbRoll))
 	end
 
+	local pelvisCF, jawCF = torsoCF, headCF
+	local clawsCF: { [string]: CFrame } = {}
+	if organicRig then
+		pelvisCF = base * pivot((joints.HipL + joints.HipR) * 0.5, CFrame.Angles(-pose.lean * 0.12, 0, rollZ * 0.5))
+		jawCF = headCF * pivot(joints.Jaw, CFrame.Angles(-pose.jaw, 0, pose.jaw * 0.06))
+		for _, s in ipairs({ "L", "R" }) do
+			local wrist = joints["Wrist" .. s]
+			local wristCF = pivot(wrist, CFrame.Angles(if s == "L" then math.max(pose.wrist, -0.2) else pose.wrist, 0, 0))
+			-- Claw tips never sink through the floor: fold the elbow by exactly the missing angle
+			local elbow = uarmCF[s] * joints["Elbow" .. s]
+			local rel = farmCF[s] * wristCF * (wrist - Vector3.new(0, if s == "L" then 1.30 else 1.46, 0)) - elbow
+			local floorRel = joints["Ankle" .. s].Y - 0.33 - elbow.Y
+			if rel.Y < floorRel then
+				local reachLen = math.max(0.1, math.sqrt(rel.Y * rel.Y + rel.Z * rel.Z))
+				local fold = math.acos(math.clamp(-floorRel / reachLen, -1, 1)) - math.atan2(-rel.Z, -rel.Y)
+				farmCF[s] = CFrame.new(elbow) * CFrame.Angles(fold, 0, 0) * CFrame.new(-elbow) * farmCF[s]
+			end
+			clawsCF[s] = farmCF[s] * wristCF
+		end
+	end
+
 	for _, entry in ipairs(visualJoints) do
 		if entry.motor.Parent then
 			local bone = entry.bone
@@ -2057,6 +2179,14 @@ local function stepEchoVisualLocomotion(dt: number)
 				cf = legCF[s]
 			elseif bone == "shin" and shinCF[s] then
 				cf = shinCF[s]
+			elseif bone == "jaw" then
+				cf = jawCF
+			elseif bone == "pelvis" then
+				cf = pelvisCF
+			elseif bone == "foot" and footCF[s] then
+				cf = footCF[s]
+			elseif bone == "claws" and clawsCF[s] then
+				cf = clawsCF[s]
 			else
 				cf = torsoCF
 			end

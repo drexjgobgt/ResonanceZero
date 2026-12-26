@@ -572,7 +572,8 @@ function CutsceneController.Stop()
 	resetSkipPrompt()
 
 	restorePlayerCamera()
-	if fadeFrame and fadeFrame.BackgroundTransparency < 1 then
+	-- Always: a fade-out that only just started still reads as fully transparent and would end on black
+	if fadeFrame then
 		tweenFade(1, REVEAL_FADE_IN)
 	end
 	if onStateChangeCb then

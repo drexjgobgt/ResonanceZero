@@ -56,6 +56,8 @@ end
 function MonetizationService.PromptProduct(player: Player, productKey: string): boolean
 	local spec = Config.Products[productKey]
 	if not spec or spec.id <= 0 then return false end
+	-- Without a writable profile a receipt cannot be granted now, so never take the payment
+	if not DataService.IsWritable(player) then return false end
 	local gate = promptGates[productKey]
 	if gate and not gate(player) then return false end
 	MarketplaceService:PromptProductPurchase(player, spec.id)

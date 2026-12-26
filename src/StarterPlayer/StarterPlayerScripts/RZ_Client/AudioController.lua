@@ -45,6 +45,11 @@ local busSliders = {
 
 local ambienceDuckMult = 1.0
 local duckToken = 0
+local duckBusyUntil = 0
+local hushMult = 1.0 -- ambience thins out while the Echo is close (see attachEchoKit)
+-- Last requested state per loop, so callers may repeat a request every frame without spawning tweens
+local loopGoals: { [string]: number } = {}
+local heartbeatFearDrive = 0
 local loopingInstances: { [string]: Sound } = {}
 local activeZone = "Menu"
 local activeAreaKey = ""
@@ -57,6 +62,17 @@ local klaxonToken = 0
 -- Echo 3D kit state (cleaned up completely on Echo despawn)
 local echoSounds: { Sound } = {}
 local echoWatcherToken = 0
+local echoRootPart: BasePart? = nil
+local echoGroup: SoundGroup? = nil -- child of SFX: everything the Echo emits, muffled behind walls
+local echoGroupEq: EqualizerSoundEffect? = nil
+
+local ECHO_TICK_SEC = 0.22
+local HUSH_START_DIST = 36
+local HUSH_FULL_DIST = 12
+local HUSH_MIN = 0.32
+local OCCLUDED_HIGH_GAIN = -24
+local OCCLUDED_MID_GAIN = -8
+local OCCLUDED_VOLUME = 0.74
 
 -- Dampener 3D hum loops (cleaned up on stabilize or Map reset)
 local dampenerHums: { [Instance]: Sound } = {}
@@ -131,7 +147,7 @@ local function applyBusVolumes()
 		local v = busSliders[name] or 1
 		local target = v * v
 		if name == "Ambience" then
-			target *= ambienceDuckMult
+			target *= ambienceDuckMult * hushMult
 		end
 		grp.Volume = target
 	end
@@ -159,16 +175,17 @@ function AudioController.DuckAmbience(durationSec: number, factor: number?)
 	if not ambGrp then return end
 	duckToken += 1
 	local tok = duckToken
+	duckBusyUntil = os.clock() + durationSec + 0.5
 	ambienceDuckMult = math.clamp(factor or 0.4, 0.05, 1.0)
 	local baseVol = (busSliders.Ambience or 0.8) ^ 2
 	TweenService:Create(ambGrp, TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-		Volume = baseVol * ambienceDuckMult,
+		Volume = baseVol * ambienceDuckMult * hushMult,
 	}):Play()
 
 	task.delay(durationSec, function()
 		if duckToken ~= tok then return end
 		ambienceDuckMult = 1.0
-		local restoreVol = (busSliders.Ambience or 0.8) ^ 2
+		local restoreVol = (busSliders.Ambience or 0.8) ^ 2 * hushMult
 		TweenService:Create(ambGrp, TweenInfo.new(0.45, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
 			Volume = restoreVol,
 		}):Play()
@@ -309,7 +326,7 @@ function AudioController.PlayKeyOnInstance(key: string, host: Instance, minDist:
 	snd.RollOffMaxDistance = maxDist or 80
 	snd.Volume = math.min(0.80, baseVol * (volumeMult or 1))
 	snd.PlaybackSpeed = pitchOverride or basePitch
-	local grp = ensureBusGroup(busName)
+	local grp = if echoGroup and host == echoRootPart then echoGroup else ensureBusGroup(busName)
 	if grp then
 		snd.SoundGroup = grp
 	end
@@ -453,6 +470,9 @@ local function play3DOnPart(name: string, part: BasePart, minDist: number, maxDi
 	clone.PlaybackSpeed = pitch
 	local baseVol = tonumber(template:GetAttribute("BaseVolume")) or template.Volume
 	clone.Volume = math.min(0.80, baseVol * volMult)
+	if echoGroup and part == echoRootPart then
+		clone.SoundGroup = echoGroup
+	end
 	clone.Parent = part
 	clone:Play()
 	clone.Ended:Connect(function()
@@ -474,6 +494,10 @@ function AudioController.SetLoopActive(name: string, active: boolean, targetVolu
 	local existing = loopingInstances[name]
 
 	if active then
+		if existing and not existing.Parent then
+			existing = nil -- destroyed elsewhere
+			loopGoals[name] = nil
+		end
 		if not existing then
 			local template = audioFolder:FindFirstChild(name)
 			if not (template and template:IsA("Sound")) then return end
@@ -485,9 +509,14 @@ function AudioController.SetLoopActive(name: string, active: boolean, targetVolu
 		end
 		local baseVol = tonumber(existing:GetAttribute("BaseVolume")) or 0.4
 		local goalVol = math.min(0.75, baseVol * (targetVolumeMult or 1))
-		if pitchOverride then
+		if pitchOverride and math.abs(existing.PlaybackSpeed - pitchOverride) > 0.004 then
 			existing.PlaybackSpeed = pitchOverride
 		end
+		local lastGoal = loopGoals[name]
+		if lastGoal and existing.IsPlaying and math.abs(lastGoal - goalVol) < 0.012 then
+			return
+		end
+		loopGoals[name] = goalVol
 		if not existing.IsPlaying then
 			existing:Play()
 		end
@@ -495,13 +524,14 @@ function AudioController.SetLoopActive(name: string, active: boolean, targetVolu
 			Volume = goalVol,
 		}):Play()
 	else
-		if existing and existing.IsPlaying then
+		if existing and existing.IsPlaying and loopGoals[name] ~= 0 then
+			loopGoals[name] = 0
 			local tw = TweenService:Create(existing, TweenInfo.new(0.4, Enum.EasingStyle.Sine, Enum.EasingDirection.In), {
 				Volume = 0,
 			})
 			tw:Play()
 			tw.Completed:Connect(function()
-				if existing and existing.Volume <= 0.01 then
+				if existing and existing.Volume <= 0.01 and loopGoals[name] == 0 then
 					existing:Stop()
 				end
 			end)
@@ -597,11 +627,9 @@ function AudioController.SetFearAudio(fear: number)
 	local f = math.clamp(fear, 0, 1)
 	fearLevelState = f
 	updateBreathingState()
-	-- Drive fear heartbeat when Echo chase heartbeat is not actively overriding it
-	if Config.EchoChaseEnabled ~= true or chaseIntensityState <= 0.08 then
-		local hbDrive = if f > 0.32 then math.clamp((f - 0.32) / 0.68, 0, 1) else 0
-		AudioController.UpdateHeartbeat(hbDrive * 0.88, f > 0.82)
-	end
+	-- Only recorded here: UpdateHeartbeat runs every frame and takes the stronger of Echo proximity and
+	-- fear. Both used to write the same Sound each frame and stop / restart each other.
+	heartbeatFearDrive = if f > 0.32 then math.clamp((f - 0.32) / 0.68, 0, 1) * 0.88 else 0
 end
 
 function AudioController.SetLowStamina(isLow: boolean)
@@ -688,7 +716,7 @@ end
 
 -- Real-time distance-scaled Heartbeat driven by EchoClientController
 function AudioController.UpdateHeartbeat(proximity: number, isChasing: boolean)
-	local p = math.clamp(proximity, 0, 1)
+	local p = math.clamp(math.max(proximity, heartbeatFearDrive), 0, 1)
 	local inPlayableZone = (activeZone == "Map" or activeZone == "Act3")
 	if not inPlayableZone or (p <= 0.08 and not isChasing) then
 		local hb = loopingInstances["Heartbeat"]
@@ -699,6 +727,7 @@ function AudioController.UpdateHeartbeat(proximity: number, isChasing: boolean)
 	end
 
 	if not audioFolder then return end
+	loopGoals["Heartbeat"] = nil -- volume is driven directly from here on
 	local hb = loopingInstances["Heartbeat"]
 	if not hb then
 		local template = audioFolder:FindFirstChild("Heartbeat")
@@ -762,8 +791,58 @@ function AudioController.SetChaseDroneLevel(level: number, pitchScale: number?)
 end
 
 -- === Echo 3D Audio Kit (wired with AudioIds.EchoBreathLoop & EchoClicks + fallbacks) ===
+local function ensureEchoGroup()
+	if echoGroup and echoGroup.Parent then return end
+	local sfx = ensureBusGroup("SFX")
+	if not sfx then return end
+	local grp = Instance.new("SoundGroup")
+	grp.Name = "Echo"
+	grp.Volume = 1
+	local eq = Instance.new("EqualizerSoundEffect")
+	eq.Name = "Occlusion"
+	eq.LowGain, eq.MidGain, eq.HighGain = 0, 0, 0
+	eq.Parent = grp
+	grp.Parent = sfx
+	echoGroup = grp
+	echoGroupEq = eq
+end
+
+-- 0 = clear line to the Echo, 1 = behind a wall
+local function applyEchoOcclusion(amount: number)
+	if echoGroup then
+		echoGroup.Volume = 1 + (OCCLUDED_VOLUME - 1) * amount
+	end
+	if echoGroupEq then
+		echoGroupEq.HighGain = OCCLUDED_HIGH_GAIN * amount
+		echoGroupEq.MidGain = OCCLUDED_MID_GAIN * amount
+	end
+end
+
+local hushFlushPending = false
+local function flushHush()
+	local busyFor = duckBusyUntil - os.clock()
+	if busyFor <= 0 then
+		applyBusVolumes()
+	elseif not hushFlushPending then
+		-- Nothing may call again after the Echo is gone, so land on the final level once the duck is over
+		hushFlushPending = true
+		task.delay(busyFor + 0.05, function()
+			hushFlushPending = false
+			flushHush()
+		end)
+	end
+end
+
+local function applyHush(mult: number)
+	if math.abs(mult - hushMult) < 0.004 then return end
+	hushMult = mult
+	flushHush() -- a scripted duck owns the bus while it runs
+end
+
 local function cleanupEchoKit()
 	echoWatcherToken += 1
+	echoRootPart = nil
+	applyHush(1)
 	for _, s in ipairs(echoSounds) do
 		if s then
 			s:Stop()
@@ -781,6 +860,9 @@ local function attachEchoKit(echoModel: Model)
 	if not (root and root:IsA("BasePart")) then return end
 
 	local tok = echoWatcherToken
+	ensureEchoGroup()
+	echoRootPart = root
+	applyEchoOcclusion(0)
 
 	local function makeEchoLoopFromKey(key: string, minDist: number, maxDist: number, startVol: number): Sound?
 		local soundId, busName, _baseVol, basePitch = AudioController.ResolveKey(key)
@@ -794,7 +876,7 @@ local function attachEchoKit(echoModel: Model)
 		s.RollOffMaxDistance = maxDist
 		s.Volume = startVol
 		s.PlaybackSpeed = basePitch
-		local grp = ensureBusGroup(busName)
+		local grp = echoGroup or ensureBusGroup(busName)
 		if grp then s.SoundGroup = grp end
 		s.Parent = root
 		s:Play()
@@ -812,6 +894,7 @@ local function attachEchoKit(echoModel: Model)
 		s.RollOffMinDistance = minDist
 		s.RollOffMaxDistance = maxDist
 		s.Volume = startVol
+		if echoGroup then s.SoundGroup = echoGroup end
 		s.Parent = root
 		s:Play()
 		table.insert(echoSounds, s)
@@ -832,15 +915,56 @@ local function attachEchoKit(echoModel: Model)
 		local nextClick = os.clock() + math.random(4, 8)
 		local nextGroan = os.clock() + math.random(7, 13)
 		local groanToggle = false
+		local lastState = "Patrol"
+		local lastClick = 0
+		local occlusion = 0
+		local occlusionTarget = 0
+		local occParams = RaycastParams.new()
+		occParams.FilterType = Enum.RaycastFilterType.Exclude
+		occParams.RespectCanCollide = true
+		occParams.IgnoreWater = true
+		local occChar: Model? = nil
+		occParams.FilterDescendantsInstances = { echoModel }
 
 		while echoWatcherToken == tok and echoModel.Parent and root.Parent do
-			task.wait(0.22)
+			task.wait(ECHO_TICK_SEC)
+			if echoWatcherToken ~= tok then break end
 			local now = os.clock()
 			local st = tostring(echoModel:GetAttribute("EchoState") or "Patrol")
 			local cInt = tonumber(echoModel:GetAttribute("ChaseIntensity")) or 0
 
+			-- Walls muffle the Echo: a clear sound means there is nothing between you and it
+			local cam = workspace.CurrentCamera
+			if cam then
+				local myChar = localPlayer.Character
+				if myChar ~= occChar then
+					occChar = myChar
+					occParams.FilterDescendantsInstances = if myChar then { echoModel, myChar } else { echoModel }
+				end
+				local ear = cam.CFrame.Position
+				local toEcho = root.Position + Vector3.new(0, 2, 0) - ear
+				local dist = toEcho.Magnitude
+				occlusionTarget = if dist < 120 and workspace:Raycast(ear, toEcho, occParams) ~= nil then 1 else 0
+				if math.abs(occlusionTarget - occlusion) > 0.01 then
+					occlusion += (occlusionTarget - occlusion) * 0.45
+					applyEchoOcclusion(occlusion)
+				end
+
+				-- The room goes quiet as it gets close; only its own sounds are left (chase has its own mix)
+				local near = if st == "Chase" or st == "Capture" or localPlayer:GetAttribute("Alive") ~= true
+					then 0
+					else math.clamp((HUSH_START_DIST - dist) / (HUSH_START_DIST - HUSH_FULL_DIST), 0, 1)
+				applyHush(hushMult + ((1 - near * (1 - HUSH_MIN)) - hushMult) * 0.25)
+			end
+
+			-- It just heard something: an immediate listening call, in step with its pause on the server
+			if st == "Investigate" and lastState == "Patrol" and now - lastClick > 3 then
+				nextClick = now
+			end
+			lastState = st
+
 			if breathLoop and breathLoop.Parent then
-				breathLoop.Volume = if st == "Chase" then 0.52 else 0.34
+				breathLoop.Volume = if st == "Chase" then 0.52 elseif st == "Investigate" then 0.42 else 0.34
 			end
 			if chaseWhine and chaseWhine.Parent then
 				chaseWhine.Volume = math.min(0.65, cInt * 0.58)
@@ -848,13 +972,16 @@ local function attachEchoKit(echoModel: Model)
 			end
 
 			if (st == "Patrol" or st == "Investigate" or st == "LostTrack") and now >= nextClick then
+				lastClick = now
 				nextClick = now + math.random(5, 10)
 				local blind = echoModel:GetAttribute("EchoCanSee") == false
 				local clickKey = if blind and math.random() < 0.5 then "EchoBlindListen" else "EchoClicks"
 				AudioController.PlayKeyOnInstance(clickKey, root, 10, 90, 0.85, 0.92 + math.random() * 0.18)
 			end
 
-			if st == "Patrol" and now >= nextGroan then
+			-- No groans while it stands listening
+			local listening = echoModel:GetAttribute("IdleAct") == "Still" or echoModel:GetAttribute("IdleAct") == "Look"
+			if st == "Patrol" and not listening and now >= nextGroan then
 				nextGroan = now + math.random(9, 16)
 				groanToggle = not groanToggle
 				play3DOnPart(if groanToggle then "EchoGroan" else "EchoGroan2", root, 14, 115, 0.78, 0.82 + math.random() * 0.14)

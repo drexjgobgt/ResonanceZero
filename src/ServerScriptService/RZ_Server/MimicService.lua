@@ -275,8 +275,9 @@ end
 
 -- Server-side reveal face distortion (darkens skin, hides original face, welds glowing eyes & stretched mouth)
 local function applyServerRevealDistortion(model: Model)
+	local heldLight = model:FindFirstChild("RZ_EquippedFlashlight")
 	for _, d in ipairs(model:GetDescendants()) do
-		if d:IsA("BasePart") and not d:IsDescendantOf(model:FindFirstChild("RZ_EquippedFlashlight") or model) then
+		if d:IsA("BasePart") and not (heldLight and d:IsDescendantOf(heldLight)) then
 			if d.Name ~= "HumanoidRootPart" then
 				d.Color = Color3.fromRGB(16, 14, 18)
 			end
@@ -405,6 +406,19 @@ local function updateMimicTracks(
 	end
 end
 
+local LUNGE_MAX_SEC = 0.9
+local LUNGE_CONTACT_DIST = 6
+
+local function isAttackable(player: Player): boolean
+	return player.Parent == Players
+		and player:GetAttribute("Alive") == true
+		and player:GetAttribute("InMatch") == true
+		and player:GetAttribute("Hidden") ~= true
+		and player:GetAttribute("Invulnerable") ~= true
+		and player:GetAttribute("InCutscene") ~= true
+		and player:GetAttribute("Extracted") ~= true
+end
+
 local function triggerRevealSequence(victim: Player, tok: number, tracks: { idle: AnimationTrack?, walk: AnimationTrack?, run: AnimationTrack? })
 	if revealInProgress or mimicToken ~= tok then return end
 	if not (activeMimic and activeMimic.Parent and activeRoot and activeRoot.Parent and activeHum) then return end
@@ -477,25 +491,43 @@ local function triggerRevealSequence(victim: Player, tok: number, tracks: { idle
 		pitch = 1.24,
 	})
 
-	task.wait(0.32)
-	if mimicToken ~= tok or not model.Parent then return end
+	-- The lunge has to reach the victim: backing off far enough or getting into a locker beats it
+	local contact = false
+	local lungeUntil = os.clock() + LUNGE_MAX_SEC
+	while os.clock() < lungeUntil do
+		task.wait(0.08)
+		if mimicToken ~= tok or not model.Parent then return end
+		if not isAttackable(victim) then break end
+		vRoot = getPlayerRoot(victim)
+		if not vRoot then break end
+		local ignore: { Instance } = { model }
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p.Character then table.insert(ignore, p.Character) end
+		end
+		if (vRoot.Position - root.Position).Magnitude <= LUNGE_CONTACT_DIST
+			and hasLineOfSight(root.Position + Vector3.new(0, 1.5, 0), vRoot.Position + Vector3.new(0, 1.5, 0), ignore)
+		then
+			contact = true
+			break
+		end
+		hum:MoveTo(vRoot.Position)
+	end
 
-	-- Trigger Mimic Jumpscare v2 on victim
-	local victimPos = if vRoot and vRoot.Parent then vRoot.Position else root.Position
-	JumpscareService.Trigger(
-		victim,
-		"Mimic",
-		"IT WAS NEVER THEM",
-		2.2,
-		1.0,
-		true,
-		root.Position,
-		victimPos
-	)
+	if contact and vRoot then
+		-- Trigger Mimic Jumpscare v2 on victim
+		JumpscareService.Trigger(
+			victim,
+			"Mimic",
+			"IT WAS NEVER THEM",
+			2.2,
+			1.0,
+			true,
+			root.Position,
+			vRoot.Position
+		)
 
-	-- Damage gate: Config.MimicAttackEnabled == false in playtest mode (scare only, 0 life lost)
-	if Config.MimicAttackEnabled == true and onMimicAttackCb then
-		if victim.Parent == Players and victim:GetAttribute("Alive") == true and victim:GetAttribute("Invulnerable") ~= true then
+		-- Damage gate: Config.MimicAttackEnabled == false in playtest mode (scare only, 0 life lost)
+		if Config.MimicAttackEnabled == true and onMimicAttackCb then
 			onMimicAttackCb(victim)
 		end
 	end
@@ -543,6 +575,11 @@ local function runMimicInstance(target: Player, forcedSpawnPos: Vector3?, forceA
 
 	local model, root, hum, tracks = buildMimicModel(target, spawnPos)
 	if not (model and root and hum) then return end
+	-- Building the avatar yields: the match may have ended, or another Mimic started, in the meantime
+	if mimicToken ~= tok then
+		model:Destroy()
+		return
+	end
 
 	activeMimic = model
 	activeRoot = root
@@ -629,7 +666,7 @@ local function runMimicInstance(target: Player, forcedSpawnPos: Vector3?, forceA
 			-- 2) Check reveal conditions (any alive non-hidden player < 8.5 studs OR staring for 2.4s within 28 studs)
 			local revealVictim: Player? = nil
 			for _, p in ipairs(Players:GetPlayers()) do
-				if p:GetAttribute("Alive") ~= true or p:GetAttribute("InMatch") ~= true or p:GetAttribute("Hidden") == true then
+				if not isAttackable(p) then
 					stareAccum[p] = 0
 					continue
 				end
@@ -831,6 +868,9 @@ function MimicService.SpawnForMatch(mapFolder: Instance)
 		while matchToken == mTok do
 			task.wait(1.0)
 			if currentAct < 2 then continue end
+			-- currentAct keeps its last value after a match ends: never spawn in the lobby or a lift ride
+			local st = Shared:GetAttribute("MatchState")
+			if (st ~= "Act2" and st ~= "Act3") or Shared:GetAttribute("CutsceneActive") == true then continue end
 			if activeMimic and activeMimic.Parent then
 				nextSpawnAt = os.clock() + math.random(Config.MimicIntervalMin, Config.MimicIntervalMax)
 				continue

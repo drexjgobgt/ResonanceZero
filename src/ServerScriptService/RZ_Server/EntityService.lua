@@ -56,6 +56,40 @@ local LUNGE_RAMP_SEC = 0.60
 local BRAIN_TICK_SEC = 0.10
 local CHASE_LOS_GRACE_SEC = 0.45
 
+-- Stuck escalation: repath -> nudge -> give the goal up -> move to an unseen, connected waypoint
+local STUCK_ANCHOR_DISP = 6.0
+local STUCK_ABANDON_SEC = 5.0
+local STUCK_RELOCATE_SEC = 12.0
+local STUCK_RELOCATE_FORCE_SEC = 25.0
+local RELOCATE_MIN_PLAYER_DIST = 45
+local RELOCATE_MAX_PATH_CHECKS = 10
+local HUNT_MAX_PATH_FAILS = 4
+-- The solid locker keeps the Echo's body this far from someone it saw climb in (measured flat: it may lean up on it)
+local LOCKER_PULL_RANGE = 6
+
+-- Search & pacing: after losing a noise the Echo stops, listens, then sweeps the spots around it
+local REACT_PAUSE_SEC = 0.55
+local REACT_COOLDOWN_SEC = 6
+local SWEEP_POINTS = 3
+local SWEEP_RADIUS = 20
+local SWEEP_MIN_REACH = 8
+local SWEEP_SPEED = 11
+local PACING_FAR_DIST = 95
+local PACING_FAR_SEC = 30
+local PACING_NEAR_DIST = 32
+local PACING_NEAR_SEC = 25
+
+local retreating = false -- LostTrack used to back off after a capture: no search on arrival
+local reachCheckPending = false
+local sweepPoints: { Vector3 } = {}
+
+-- Players who cannot act (reveal cutscene), are in respawn grace, or already escaped are never prey
+local function isProtected(player: Player): boolean
+	return player:GetAttribute("Invulnerable") == true
+		or player:GetAttribute("InCutscene") == true
+		or player:GetAttribute("Extracted") == true
+end
+
 function EntityService.SetCaptureCallback(fn: (Player) -> ())
 	onPlayerCapturedCb = fn
 end
@@ -171,7 +205,10 @@ function EntityService.SetCutsceneFrozen(frozen: boolean, stageCFrame: CFrame?)
 		targetPlayer = nil
 		investigatePos = nil
 		if echoModel and echoModel.Parent and echoRoot and echoRoot.Parent then
-			savedPreCutsceneCFrame = echoRoot.CFrame
+			-- A second freeze (queued cutscene) must not overwrite the real position with the staged one
+			if savedPreCutsceneCFrame == nil then
+				savedPreCutsceneCFrame = echoRoot.CFrame
+			end
 			if stageCFrame then
 				echoModel:PivotTo(stageCFrame)
 			end
@@ -220,6 +257,10 @@ function EntityService.SetCutsceneFrozen(frozen: boolean, stageCFrame: CFrame?)
 			end
 			if echoHum then
 				echoHum.WalkSpeed = Config.EchoPatrolSpeed
+			end
+			-- Act changes close doors and drop debris: make sure the Echo is not sealed off from everyone
+			if currentAct >= 2 then
+				reachCheckPending = true
 			end
 		end
 	end
@@ -294,6 +335,15 @@ local function getSightParams(widerFov: boolean?): (number, number)
 	return maxRange, angleDeg
 end
 
+-- A locker the target was seen climbing into does not protect them: rays to that player pass through it
+local function ignoreSeenLocker(ignore: { Instance }, char: Instance?)
+	local player = if char and char:IsA("Model") then Players:GetPlayerFromCharacter(char) else nil
+	if player and HideService.WasSeenHiding(player) then
+		local locker = HideService.GetHiddenLocker(player)
+		if locker then table.insert(ignore, locker) end
+	end
+end
+
 local function hasLineOfSight(fromPos: Vector3, targetRoot: BasePart, widerFov: boolean?): boolean
 	if not echoCanSee or cutsceneFrozen then
 		return false
@@ -326,6 +376,7 @@ local function hasLineOfSight(fromPos: Vector3, targetRoot: BasePart, widerFov: 
 	if targetRoot.Parent then table.insert(ignore, targetRoot.Parent) end
 	local zones = workspace:FindFirstChild("Map") and workspace.Map:FindFirstChild("Zones")
 	if zones then table.insert(ignore, zones) end
+	ignoreSeenLocker(ignore, targetRoot.Parent)
 	params.FilterDescendantsInstances = ignore
 	params.IgnoreWater = true
 
@@ -344,6 +395,7 @@ local function hasClearDirectPath(fromPos: Vector3, toPos: Vector3, targetChar: 
 	if targetChar then table.insert(ignore, targetChar) end
 	local zones = workspace:FindFirstChild("Map") and workspace.Map:FindFirstChild("Zones")
 	if zones then table.insert(ignore, zones) end
+	ignoreSeenLocker(ignore, targetChar)
 	params.FilterDescendantsInstances = ignore
 	params.IgnoreWater = true
 
@@ -355,6 +407,24 @@ local function hasClearDirectPath(fromPos: Vector3, toPos: Vector3, targetChar: 
 	local hitLow = workspace:Raycast(fromPos + Vector3.new(0, -1.2, 0), delta, params)
 	if hitLow then return false end
 	return true
+end
+
+-- Contact needs an open line between the two bodies: no grabs through walls or closed doors
+local function hasContactPath(fromPos: Vector3, targetRoot: BasePart): boolean
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.RespectCanCollide = true
+	params.IgnoreWater = true
+	local ignore: { Instance } = {}
+	if echoModel then table.insert(ignore, echoModel) end
+	local entities = workspace:FindFirstChild("ActiveEntities")
+	if entities then table.insert(ignore, entities) end
+	for _, p in ipairs(Players:GetPlayers()) do -- a teammate's body is not a shield
+		if p.Character then table.insert(ignore, p.Character) end
+	end
+	ignoreSeenLocker(ignore, targetRoot.Parent)
+	params.FilterDescendantsInstances = ignore
+	return workspace:Raycast(fromPos, targetRoot.Position - fromPos, params) == nil
 end
 
 function EntityService.CanSeePlayer(player: Player): boolean
@@ -372,7 +442,7 @@ local function findVisiblePlayer(): Player?
 
 	for _, player in ipairs(Players:GetPlayers()) do
 		if player:GetAttribute("Alive") ~= true then continue end
-		if player:GetAttribute("Invulnerable") == true or capturingPlayers[player] then continue end
+		if isProtected(player) or capturingPlayers[player] then continue end
 		if player:GetAttribute("Hidden") == true and not HideService.WasSeenHiding(player) then
 			continue
 		end
@@ -487,6 +557,8 @@ end
 
 local function pushEchoAwayFrom(safePos: Vector3)
 	targetPlayer = nil
+	retreating = true
+	table.clear(sweepPoints)
 	if not (echoRoot and echoRoot.Parent) then return end
 
 	local farthestWp: Vector3? = nil
@@ -505,12 +577,17 @@ local function pushEchoAwayFrom(safePos: Vector3)
 	setEchoAttributes("LostTrack", if Config.EchoChaseEnabled == true then 0.35 else 0.0)
 end
 
-local function capturePlayer(victim: Player): (boolean, string?)
+-- A Mimic hit on one player must not end the Echo's chase of another
+local function isEchoChasingOther(victim: Player): boolean
+	return echoState == "Chase" and targetPlayer ~= nil and targetPlayer ~= victim
+end
+
+local function capturePlayer(victim: Player, byMimic: boolean?): (boolean, string?)
 	if victim.Parent ~= Players then return false, "LEFT" end
 	if victim:GetAttribute("Alive") ~= true then return false, "NOT_ALIVE" end
 	if victim:GetAttribute("InMatch") ~= true then return false, "NOT_IN_MATCH" end
 	if capturingPlayers[victim] then return false, "ALREADY_CAPTURING" end
-	if victim:GetAttribute("Invulnerable") == true then return false, "INVULNERABLE" end
+	if isProtected(victim) then return false, "INVULNERABLE" end
 
 	capturingPlayers[victim] = true
 	if victim:GetAttribute("Hidden") == true then
@@ -532,16 +609,22 @@ local function capturePlayer(victim: Player): (boolean, string?)
 		})
 	end
 
-	JumpscareService.Trigger(victim, "EchoCapture", "CAPTURED BY THE ECHO", 1.6, 1.0, true, echoRoot and echoRoot.Position or nil)
+	-- The Mimic already played its own scare: do not stack an Echo one that blames the wrong monster
+	if byMimic ~= true then
+		JumpscareService.Trigger(victim, "EchoCapture", "CAPTURED BY THE ECHO", 1.6, 1.0, true, echoRoot and echoRoot.Position or nil)
+	end
 
 	local capToken = activeToken
 	if newLives > 0 then
 		-- Keep player Alive; grant immediate invulnerability during jumpscare + respawn + 4s grace
 		victim:SetAttribute("Invulnerable", true)
 		local initialSafeCf = pickSafeRespawnCFrame()
-		pushEchoAwayFrom(initialSafeCf.Position)
+		if not (byMimic == true and isEchoChasingOther(victim)) then
+			pushEchoAwayFrom(initialSafeCf.Position)
+		end
 
 		task.delay(Config.LifeLostRespawnDelay, function()
+			if activeToken ~= capToken then return end -- match ended or restarted meanwhile; its state is not ours
 			capturingPlayers[victim] = nil
 			if victim.Parent ~= Players then return end
 			if victim:GetAttribute("InMatch") ~= true or victim:GetAttribute("Alive") ~= true then
@@ -550,7 +633,9 @@ local function capturePlayer(victim: Player): (boolean, string?)
 			end
 
 			local safeCf = pickSafeRespawnCFrame()
-			if echoRoot and echoRoot.Parent and (echoRoot.Position - safeCf.Position).Magnitude < 35 then
+			if echoRoot and echoRoot.Parent and (echoRoot.Position - safeCf.Position).Magnitude < 35
+				and not (byMimic == true and isEchoChasingOther(victim))
+			then
 				pushEchoAwayFrom(safeCf.Position)
 			end
 
@@ -570,7 +655,7 @@ local function capturePlayer(victim: Player): (boolean, string?)
 			invulnTokens[victim] = iTok
 			victim:SetAttribute("Invulnerable", true)
 			task.delay(Config.LifeLostInvulnDuration, function()
-				if invulnTokens[victim] == iTok and victim.Parent == Players then
+				if activeToken == capToken and invulnTokens[victim] == iTok and victim.Parent == Players then
 					victim:SetAttribute("Invulnerable", false)
 				end
 			end)
@@ -583,17 +668,22 @@ local function capturePlayer(victim: Player): (boolean, string?)
 		victim:SetAttribute("Invulnerable", false)
 
 		task.delay(2.75, function()
+			-- The player may have left for the lobby, or the match ended / restarted, during the jumpscare
+			if activeToken ~= capToken then return end
 			capturingPlayers[victim] = nil
-			if victim.Parent ~= Players then return end
-			if activeToken ~= capToken and victim:GetAttribute("InMatch") ~= true then return end
+			if victim.Parent ~= Players or victim:GetAttribute("InMatch") ~= true or victim:GetAttribute("Alive") == true then
+				return
+			end
 
-			victim:SetAttribute("Spectating", true)
 			local char = victim.Character
 			local hrp = if char then char:FindFirstChild("HumanoidRootPart") else nil
 			local hum = if char then char:FindFirstChildOfClass("Humanoid") else nil
+			-- Remember where the player fell so the spectator camera has a fallback view (set before Spectating)
 			if hrp and hrp:IsA("BasePart") then
-				-- Remember where the player fell so the spectator camera has a fallback view
 				victim:SetAttribute("DeathPos", hrp.Position)
+			end
+			victim:SetAttribute("Spectating", true)
+			if hrp and hrp:IsA("BasePart") then
 				hrp.Anchored = false
 				hrp.AssemblyLinearVelocity = Vector3.zero
 				hrp.CFrame = CFrame.new(0, 5, 18)
@@ -611,6 +701,11 @@ local function capturePlayer(victim: Player): (boolean, string?)
 	end
 end
 
+-- Out of lives, but the final jumpscare is still playing: the revive offer has not opened yet
+function EntityService.IsEliminationPending(player: Player): boolean
+	return capturingPlayers[player] == true and player:GetAttribute("Alive") ~= true
+end
+
 -- Public helpers used by the squad-wipe revive (MatchService)
 function EntityService.GetSafeRespawnCFrame(): CFrame
 	local cf = pickSafeRespawnCFrame()
@@ -624,7 +719,7 @@ function EntityService.CapturePlayerFromMimic(victim: Player): (boolean, string?
 	if Config.MimicAttackEnabled ~= true then
 		return false, "MIMIC_ATTACK_DISABLED"
 	end
-	return capturePlayer(victim)
+	return capturePlayer(victim, true)
 end
 
 function EntityService.SimulateCaptureForTest(victim: Player): (boolean, string?)
@@ -646,6 +741,59 @@ local function getResonatorDistortion(pos: Vector3): number
 		end
 	end
 	return maxDistort
+end
+
+local ECHO_PATH_PARAMS = {
+	AgentRadius = 2.2,
+	AgentHeight = 8.0,
+	AgentCanJump = false,
+	WaypointSpacing = 4,
+	Costs = {
+		BlockedDoor = math.huge,
+		Glass = math.huge,
+	},
+}
+
+local function getPreyRoots(): { BasePart }
+	local roots: { BasePart } = {}
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p:GetAttribute("InMatch") == true and p:GetAttribute("Alive") == true and p:GetAttribute("Extracted") ~= true then
+			local root = getPlayerRoot(p)
+			if root then
+				table.insert(roots, root)
+			end
+		end
+	end
+	return roots
+end
+
+local function nearestRootDistance(roots: { BasePart }, pos: Vector3): number
+	local best = math.huge
+	for _, r in ipairs(roots) do
+		best = math.min(best, (r.Position - pos).Magnitude)
+	end
+	return best
+end
+
+-- Could any of these players have this spot in view (ignores where they are facing)
+local function isSpotVisible(roots: { BasePart }, pos: Vector3): boolean
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.IgnoreWater = true
+	params.RespectCanCollide = true
+	local ignore: { Instance } = {}
+	if echoModel then table.insert(ignore, echoModel) end
+	for _, r in ipairs(roots) do
+		if r.Parent then table.insert(ignore, r.Parent) end
+	end
+	params.FilterDescendantsInstances = ignore
+	for _, r in ipairs(roots) do
+		local eye = r.Position + Vector3.new(0, 1.5, 0)
+		if workspace:Raycast(eye, pos - eye, params) == nil then
+			return true
+		end
+	end
+	return false
 end
 
 local function computeSafeMimicPos(pRoot: BasePart): Vector3
@@ -684,6 +832,9 @@ function EntityService.SpawnForMatch(mapFolder: Instance)
 	echoState = "Patrol"
 	targetPlayer = nil
 	investigatePos = nil
+	retreating = false
+	reachCheckPending = false
+	table.clear(sweepPoints)
 	table.clear(waypoints)
 	table.clear(resonatorZones)
 	table.clear(lastLockerPeekTarget)
@@ -771,6 +922,16 @@ function EntityService.SpawnForMatch(mapFolder: Instance)
 	local chaseRampStartSpeed = Config.EchoInvestigateSpeed
 	local prevBrainState = "Patrol"
 	local dwellUntil = 0
+	local goalKind = "Patrol" -- "Patrol" | "Sweep" | "Hunt"
+	local sweepFailed = false
+	local huntPathFails = 0
+	local abandonHunt = false
+	local reactUntil = -999
+	local stuckAnchor = spawnPos
+	local stuckSeconds = 0
+	local relocating = false
+	local farSince: number? = nil
+	local nearSince: number? = nil
 
 	local function startDwell(now: number, act: string, minSec: number, maxSec: number)
 		dwellUntil = now + minSec + math.random() * (maxSec - minSec)
@@ -792,10 +953,163 @@ function EntityService.SpawnForMatch(mapFolder: Instance)
 			table.clear(patrolUnreachableUntil)
 			return (patrolIdx % #waypoints) + 1
 		end
+
+		-- Pacing: drift back towards the squad after a long quiet stretch (never right onto them), and
+		-- leave after hanging around them for a while without hearing anything
+		local wantNear = farSince ~= nil and (now - farSince) >= PACING_FAR_SEC
+		local wantFar = nearSince ~= nil and (now - nearSince) >= PACING_NEAR_SEC
+		if wantNear or wantFar then
+			local roots = getPreyRoots()
+			local fitting: { number } = {}
+			for _, idx in ipairs(candidates) do
+				local d = nearestRootDistance(roots, waypoints[idx])
+				if (wantNear and d >= 35 and d <= 80) or (wantFar and d >= 70) then
+					table.insert(fitting, idx)
+				end
+			end
+			if #fitting > 0 then
+				return fitting[math.random(1, #fitting)]
+			end
+		end
 		return candidates[math.random(1, #candidates)]
 	end
 
-	local function startAsyncPathCompute(startPos: Vector3, destPos: Vector3, isPatrolGoal: boolean, patrolTargetIdx: number)
+	-- Up to SWEEP_POINTS open floor spots around where the noise was, in different directions
+	local function beginSweep(center: Vector3)
+		table.clear(sweepPoints)
+		local params = RaycastParams.new()
+		params.FilterType = Enum.RaycastFilterType.Exclude
+		params.RespectCanCollide = true
+		params.IgnoreWater = true
+		local ignore: { Instance } = {}
+		if echoModel then table.insert(ignore, echoModel) end
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p.Character then table.insert(ignore, p.Character) end
+		end
+		params.FilterDescendantsInstances = ignore
+
+		local origin = center + Vector3.new(0, 1.5, 0)
+		local startYaw = math.random() * math.pi * 2
+		local found: { { pos: Vector3, reach: number, dir: Vector3 } } = {}
+		for i = 0, 7 do
+			local yaw = startYaw + i * math.pi / 4
+			local dir = Vector3.new(math.cos(yaw), 0, math.sin(yaw))
+			local hit = workspace:Raycast(origin, dir * SWEEP_RADIUS, params)
+			local reach = if hit then hit.Distance - 3.5 else SWEEP_RADIUS
+			if reach >= SWEEP_MIN_REACH then
+				local spot = origin + dir * reach
+				if workspace:Raycast(spot, Vector3.new(0, -9, 0), params) then
+					table.insert(found, { pos = spot, reach = reach + math.random() * 4, dir = dir })
+				end
+			end
+		end
+		table.sort(found, function(a, b)
+			return a.reach > b.reach
+		end)
+		local usedDirs: { Vector3 } = {}
+		for _, f in ipairs(found) do
+			local distinct = true
+			for _, d in ipairs(usedDirs) do
+				if d:Dot(f.dir) > 0.3 then
+					distinct = false
+					break
+				end
+			end
+			if distinct then
+				table.insert(usedDirs, f.dir)
+				table.insert(sweepPoints, f.pos)
+				if #sweepPoints >= SWEEP_POINTS then break end
+			end
+		end
+	end
+
+	local function pathConnects(a: Vector3, b: Vector3): boolean
+		local path = PathfindingService:CreatePath(ECHO_PATH_PARAMS)
+		local ok = pcall(function()
+			path:ComputeAsync(a, b)
+		end)
+		return ok and path.Status == Enum.PathStatus.Success
+	end
+
+	-- Last resort for a wedged or sealed-off Echo. Yields; runs in its own thread, one at a time.
+	-- onlyIfSealed: leave it alone when it can already walk to somebody.
+	local function relocateEcho(onlyIfSealed: boolean)
+		if relocating then return end
+		relocating = true
+		task.spawn(function()
+			local roots = getPreyRoots()
+			local root = echoRoot
+			if #roots > 0 and root then
+				local from = root.Position
+				table.sort(roots, function(a, b)
+					return (a.Position - from).Magnitude < (b.Position - from).Magnitude
+				end)
+				local prey = roots[1].Position
+				local anchorWp: Vector3? = nil
+				local anchorD = math.huge
+				for _, wp in ipairs(waypoints) do
+					local d = (wp - prey).Magnitude
+					if d < anchorD then
+						anchorD = d
+						anchorWp = wp
+					end
+				end
+
+				local sealed = true
+				if onlyIfSealed then
+					for _, r in ipairs(roots) do
+						if pathConnects(from, r.Position) then
+							sealed = false
+							break
+						end
+					end
+					if sealed and anchorWp and pathConnects(from, anchorWp) then
+						sealed = false
+					end
+				end
+
+				if sealed then
+					local options: { Vector3 } = {}
+					for _, wp in ipairs(waypoints) do
+						if xzDistance(wp, from) > 6
+							and nearestRootDistance(roots, wp) >= RELOCATE_MIN_PLAYER_DIST
+							and not isSpotVisible(roots, wp + Vector3.new(0, 4, 0))
+						then
+							table.insert(options, wp)
+						end
+					end
+					table.sort(options, function(a, b)
+						return (a - from).Magnitude < (b - from).Magnitude
+					end)
+					for i = 1, math.min(#options, RELOCATE_MAX_PATH_CHECKS) do
+						local wp = options[i]
+						local connected = pathConnects(wp, prey) or (anchorWp ~= nil and pathConnects(wp, anchorWp))
+						if activeToken ~= token or not echoRoot or not echoModel then break end
+						if connected then
+							if not cutsceneFrozen and echoState ~= "Chase" and echoState ~= "Capture" then
+								echoModel:PivotTo(CFrame.new(wp + Vector3.new(0, 3, 0)))
+								echoState = "Patrol"
+								investigatePos = nil
+								targetPlayer = nil
+								table.clear(sweepPoints)
+								table.clear(activePathPts)
+								table.clear(patrolUnreachableUntil)
+								activeWpIdx = 1
+								forceRepath = true
+								stuckSeconds = 0
+								stuckAnchor = echoRoot.Position
+								lastGoodWaypoint = echoRoot.Position
+							end
+							break
+						end
+					end
+				end
+			end
+			relocating = false
+		end)
+	end
+
+	local function startAsyncPathCompute(startPos: Vector3, destPos: Vector3, kind: string, patrolTargetIdx: number)
 		if pathComputing then return end
 		pathComputing = true
 		lastPathComputeAt = os.clock()
@@ -803,16 +1117,7 @@ function EntityService.SpawnForMatch(mapFolder: Instance)
 		forceRepath = false
 
 		task.spawn(function()
-			local path = PathfindingService:CreatePath({
-				AgentRadius = 2.2,
-				AgentHeight = 8.0,
-				AgentCanJump = false,
-				WaypointSpacing = 4,
-				Costs = {
-					BlockedDoor = math.huge,
-					Glass = math.huge,
-				},
-			})
+			local path = PathfindingService:CreatePath(ECHO_PATH_PARAMS)
 
 			local ok = pcall(function()
 				path:ComputeAsync(startPos, destPos)
@@ -824,6 +1129,7 @@ function EntityService.SpawnForMatch(mapFolder: Instance)
 			end
 
 			if ok and path.Status == Enum.PathStatus.Success then
+				huntPathFails = 0
 				local rawPts = path:GetWaypoints()
 				local newPts: { Vector3 } = {}
 				for i = 2, #rawPts do
@@ -850,14 +1156,23 @@ function EntityService.SpawnForMatch(mapFolder: Instance)
 					end
 				end
 			else
-				if isPatrolGoal and patrolTargetIdx > 0 then
+				if kind == "Patrol" and patrolTargetIdx > 0 then
 					patrolUnreachableUntil[patrolTargetIdx] = os.clock() + 12.0
-					patrolIdx = pickNextPatrolIndex(os.clock())
-					if waypoints[patrolIdx] then
-						goalPos = waypoints[patrolIdx]
+					-- Only redirect if the brain is still patrolling (it may have heard something meanwhile)
+					if patrolIdx == patrolTargetIdx then
+						patrolIdx = pickNextPatrolIndex(os.clock())
+						if goalKind == "Patrol" and goalPos and waypoints[patrolIdx] then
+							goalPos = waypoints[patrolIdx]
+						end
 					end
 					forceRepath = true
+				elseif kind == "Sweep" then
+					sweepFailed = true
 				elseif not goalDirect and not movementPaused and goalPos then
+					huntPathFails += 1
+					if huntPathFails >= HUNT_MAX_PATH_FAILS and echoState ~= "Chase" then
+						abandonHunt = true
+					end
 					-- Short fallback steer while waiting for next repath
 					echoHum:MoveTo(goalPos)
 					lastMoveToAt = os.clock()
@@ -904,7 +1219,7 @@ function EntityService.SpawnForMatch(mapFolder: Instance)
 	end
 
 	-- Dedicated Heartbeat mover: never blocks brain loop and never lets Humanoid idle while repathing
-	moverConn = RunService.Heartbeat:Connect(function()
+	moverConn = RunService.Heartbeat:Connect(function(dt: number)
 		if activeToken ~= token or not echoRoot or not echoHum or not echoRoot.Parent then
 			if moverConn then
 				moverConn:Disconnect()
@@ -967,7 +1282,7 @@ function EntityService.SpawnForMatch(mapFolder: Instance)
 				or ((now - lastPathComputeAt) >= REPATH_INTERVAL)
 
 			if needCompute and not pathComputing then
-				startAsyncPathCompute(curPos, dest, echoState == "Patrol", patrolIdx)
+				startAsyncPathCompute(curPos, dest, goalKind, patrolIdx)
 			end
 
 			-- Advance waypoints early (XZ-only <= 4.2 studs) so Humanoid never brakes to zero
@@ -1003,6 +1318,30 @@ function EntityService.SpawnForMatch(mapFolder: Instance)
 
 		-- 3) Stuck detection: if horizontal displacement < 1 stud over 1.0s while having a distant goal
 		local distToGoalXZ = xzDistance(curPos, goalPos :: Vector3)
+		if xzDistance(curPos, stuckAnchor) > STUCK_ANCHOR_DISP then
+			stuckAnchor = curPos
+			stuckSeconds = 0
+		elseif distToGoalXZ > 4.5 then
+			-- Only time spent trying to move counts; survives goal changes and pauses
+			local before = stuckSeconds
+			stuckSeconds += dt
+			if before < STUCK_ABANDON_SEC and stuckSeconds >= STUCK_ABANDON_SEC then
+				if goalKind == "Patrol" then
+					patrolUnreachableUntil[patrolIdx] = now + 12.0
+					patrolIdx = pickNextPatrolIndex(now)
+				elseif goalKind == "Sweep" then
+					sweepFailed = true
+				elseif echoState ~= "Chase" then
+					abandonHunt = true
+				end
+			end
+			if stuckSeconds >= STUCK_RELOCATE_SEC and echoState ~= "Chase" and not relocating
+				and math.floor(stuckSeconds) ~= math.floor(before)
+				and (stuckSeconds >= STUCK_RELOCATE_FORCE_SEC or not isSpotVisible(getPreyRoots(), curPos))
+			then
+				relocateEcho(false)
+			end
+		end
 		if distToGoalXZ > 4.5 then
 			if (now - stuckSampleTime) >= STUCK_WINDOW_SEC then
 				local disp = xzDistance(curPos, stuckSamplePos)
@@ -1014,7 +1353,7 @@ function EntityService.SpawnForMatch(mapFolder: Instance)
 					forceRepath = true
 					table.clear(activePathPts)
 					activeWpIdx = 1
-					if echoState == "Patrol" and stuckStrikes >= 2 then
+					if goalKind == "Patrol" and stuckStrikes >= 2 then
 						patrolUnreachableUntil[patrolIdx] = now + 10.0
 						patrolIdx = pickNextPatrolIndex(now)
 					end
@@ -1047,9 +1386,21 @@ function EntityService.SpawnForMatch(mapFolder: Instance)
 				goalTargetRoot = nil
 				setEchoAttributes("Patrol", 0)
 				dwellUntil = 0
+				table.clear(sweepPoints)
 				setEchoIdleAct("")
 				task.wait(BRAIN_TICK_SEC)
 				continue
+			end
+
+			if reachCheckPending then
+				reachCheckPending = false
+				relocateEcho(true)
+			end
+
+			do
+				local nearest = nearestRootDistance(getPreyRoots(), echoRoot.Position)
+				farSince = if nearest ~= math.huge and nearest > PACING_FAR_DIST then (farSince or now) else nil
+				nearSince = if nearest < PACING_NEAR_DIST then (nearSince or now) else nil
 			end
 
 			local seen = if echoCanSee then findVisiblePlayer() else nil
@@ -1060,7 +1411,7 @@ function EntityService.SpawnForMatch(mapFolder: Instance)
 			-- Silent crouching or standing-still players are completely ignored even if Echo walks right past them.
 			if not echoCanSee and not loudPlayer then
 				for _, p in ipairs(Players:GetPlayers()) do
-					if p:GetAttribute("Alive") == true and p:GetAttribute("Hidden") ~= true and p:GetAttribute("Invulnerable") ~= true then
+					if p:GetAttribute("Alive") == true and p:GetAttribute("Hidden") ~= true and not isProtected(p) then
 						local pRoot = getPlayerRoot(p)
 						if pRoot and (pRoot.Position - echoRoot.Position).Magnitude <= 4.5 then
 							if NoiseService.IsPlayerMakingNoise(p, Config.EchoBlindCollisionAlertNoise or 10) then
@@ -1111,7 +1462,7 @@ function EntityService.SpawnForMatch(mapFolder: Instance)
 					echoState = "Investigate"
 				end
 			elseif loudPos and loudLevel >= Config.EchoHighNoiseChaseThreshold and loudPlayer then
-				if chaseEnabled and loudPlayer:GetAttribute("Invulnerable") ~= true then
+				if chaseEnabled and not isProtected(loudPlayer) then
 					targetPlayer = loudPlayer
 					investigatePos = loudPos
 					lastChaseLosAt = now
@@ -1126,7 +1477,7 @@ function EntityService.SpawnForMatch(mapFolder: Instance)
 					echoState = if investigatePos then "Investigate" else "Patrol"
 					targetPlayer = nil
 				else
-					local tRoot = if targetPlayer and targetPlayer:GetAttribute("Alive") == true and targetPlayer:GetAttribute("Invulnerable") ~= true then getPlayerRoot(targetPlayer) else nil
+					local tRoot = if targetPlayer and targetPlayer:GetAttribute("Alive") == true and not isProtected(targetPlayer) then getPlayerRoot(targetPlayer) else nil
 					if tRoot and (targetPlayer:GetAttribute("Hidden") ~= true or HideService.WasSeenHiding(targetPlayer)) then
 						local d = (tRoot.Position - echoRoot.Position).Magnitude
 						if echoCanSee then
@@ -1192,6 +1543,27 @@ function EntityService.SpawnForMatch(mapFolder: Instance)
 				chaseEnteredAt = now
 				chaseRampStartSpeed = math.clamp(echoHum.WalkSpeed, Config.EchoInvestigateSpeed, chaseSpeed)
 			end
+			if echoState == "Investigate" and prevBrainState == "Patrol" and not lureActive and (now - reactUntil) > REACT_COOLDOWN_SEC then
+				-- It heard you: it stops dead for a beat before coming. Silence is the warning.
+				reactUntil = now + REACT_PAUSE_SEC
+				echoHum:MoveTo(echoRoot.Position)
+			end
+			if echoState ~= "Patrol" then
+				table.clear(sweepPoints)
+				sweepFailed = false
+			end
+			if echoState ~= "LostTrack" then
+				retreating = false
+			end
+			if abandonHunt then
+				abandonHunt = false
+				huntPathFails = 0
+				if echoState == "Investigate" or echoState == "LostTrack" then
+					echoState = "Patrol"
+					investigatePos = nil
+					startDwell(now, "Look", 1.2, 2.0)
+				end
+			end
 			prevBrainState = echoState
 
 			local chaseInt = if not chaseEnabled then 0.0 elseif echoState == "Chase" then 1.0 elseif echoState == "Investigate" then 0.5 elseif echoState == "LostTrack" then 0.35 else 0.0
@@ -1202,7 +1574,11 @@ function EntityService.SpawnForMatch(mapFolder: Instance)
 				if tRoot and echoRoot then
 					local dist = (tRoot.Position - echoRoot.Position).Magnitude
 					local targetMakingNoise = NoiseService.IsPlayerMakingNoise(targetPlayer, Config.EchoBlindCollisionAlertNoise or 10)
-					if dist <= Config.EchoCaptureRange and (echoCanSee or targetMakingNoise) then
+					local inReach = dist <= Config.EchoCaptureRange
+						or (HideService.WasSeenHiding(targetPlayer) and xzDistance(tRoot.Position, echoRoot.Position) <= LOCKER_PULL_RANGE)
+					if inReach and (echoCanSee or targetMakingNoise)
+						and hasContactPath(echoRoot.Position, tRoot)
+					then
 						echoState = "Capture"
 						prevBrainState = "Capture"
 						movementPaused = true
@@ -1215,14 +1591,18 @@ function EntityService.SpawnForMatch(mapFolder: Instance)
 						targetPlayer = nil
 						task.wait(1.5)
 						if activeToken ~= token then break end
-						echoState = "Patrol"
-						prevBrainState = "Patrol"
+						-- capturePlayer sends it away (LostTrack to a far waypoint) while the victim respawns: keep that
+						if echoState ~= "LostTrack" then
+							echoState = "Patrol"
+						end
+						prevBrainState = echoState
 						movementPaused = false
 						forceRepath = true
 						continue
 					else
 						movementPaused = false
 						desiredSpeed = chaseSpeed
+						goalKind = "Hunt"
 						goalPos = tRoot.Position
 						local canDirect = dist < DIRECT_PURSUIT_DIST
 							and hasLineOfSight(echoRoot.Position, tRoot, true)
@@ -1241,12 +1621,21 @@ function EntityService.SpawnForMatch(mapFolder: Instance)
 				goalDirect = false
 				goalTargetRoot = nil
 				local dist = xzDistance(investigatePos, echoRoot.Position)
-				if dist <= 5.5 then
-					if echoState == "Investigate" and not lureActive then
+				if now < reactUntil then
+					movementPaused = true
+					goalPos = nil
+				elseif dist <= 5.5 then
+					if not lureActive then
+						-- Reached the sound: drop down, listen, then sweep the spots around it
+						if not retreating then
+							beginSweep(investigatePos)
+							startDwell(now, "Crouch", 2.2, 3.6)
+						end
+						retreating = false
 						echoState = "Patrol"
+						prevBrainState = "Patrol"
 						investigatePos = nil
-						-- Reached the sound: drop down and search the floor where it came from
-						startDwell(now, "Crouch", 3.5, 5.5)
+						setEchoAttributes("Patrol", 0)
 					end
 					goalPos = nil
 					table.clear(activePathPts)
@@ -1256,6 +1645,7 @@ function EntityService.SpawnForMatch(mapFolder: Instance)
 						invSpeed += Config.EchoHighNoiseSpeedBonus
 					end
 					desiredSpeed = invSpeed
+					goalKind = "Hunt"
 					goalPos = investigatePos
 				end
 			else
@@ -1267,8 +1657,27 @@ function EntityService.SpawnForMatch(mapFolder: Instance)
 					movementPaused = true
 					goalPos = nil
 					table.clear(activePathPts)
+				elseif #sweepPoints > 0 then
+					setEchoIdleAct("")
+					local spot = sweepPoints[1]
+					if sweepFailed or xzDistance(spot, echoRoot.Position) <= 5.0 then
+						table.remove(sweepPoints, 1)
+						if not sweepFailed then
+							-- Stand still and listen before moving on
+							startDwell(now, if math.random() < 0.5 then "Look" else "Still", 1.4, 2.6)
+						end
+						sweepFailed = false
+						goalPos = nil
+						table.clear(activePathPts)
+						forceRepath = true
+					else
+						desiredSpeed = SWEEP_SPEED
+						goalKind = "Sweep"
+						goalPos = spot
+					end
 				elseif #waypoints > 0 then
 					setEchoIdleAct("")
+					goalKind = "Patrol"
 					local wp = waypoints[patrolIdx]
 					if wp and xzDistance(wp, echoRoot.Position) <= 5.5 then
 						patrolIdx = pickNextPatrolIndex(now)

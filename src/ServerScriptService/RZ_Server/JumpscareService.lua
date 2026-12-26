@@ -24,6 +24,8 @@ local passedLockers: { [Player]: { [Model]: boolean } } = {}
 local openedLockers: { [Model]: boolean } = {}
 local triggeredZonesPerPlayer: { [Player]: { [string]: boolean } } = {}
 local activeZones: { BasePart } = {}
+-- Lights currently held dark: overlapping blackouts share one record so 0 is never saved as the real brightness
+local darkLights: { [Light]: { orig: number, holds: number } } = {}
 local mapRef: Instance? = nil
 local running = false
 
@@ -44,13 +46,13 @@ local function sequentialLightBlackout(origin: Vector3, radius: number, sequenti
 	local arch = mapRef:FindFirstChild("Architecture")
 	if not arch then return end
 
-	local lights: { { light: Light, orig: number, dist: number } } = {}
+	local lights: { { light: Light, dist: number } } = {}
 	for _, desc in ipairs(arch:GetDescendants()) do
 		if (desc:IsA("PointLight") or desc:IsA("SurfaceLight")) and desc.Parent and desc.Parent:IsA("BasePart") then
 			if desc.Parent.Name ~= "AlarmBeacon" then
 				local d = (desc.Parent.Position - origin).Magnitude
 				if d <= radius then
-					table.insert(lights, { light = desc, orig = desc.Brightness, dist = d })
+					table.insert(lights, { light = desc, dist = d })
 				end
 			end
 		end
@@ -67,6 +69,12 @@ local function sequentialLightBlackout(origin: Vector3, radius: number, sequenti
 		local stepDelay = if sequential and #lights > 1 then math.clamp(1.1 / #lights, 0.14, 0.26) else 0
 		for _, item in ipairs(lights) do
 			if item.light and item.light.Parent then
+				local rec = darkLights[item.light]
+				if rec then
+					rec.holds += 1
+				else
+					darkLights[item.light] = { orig = item.light.Brightness, holds = 1 }
+				end
 				item.light.Brightness = 0
 				if sequential and item.light.Parent:IsA("BasePart") then
 					WorldSfxRemote:FireAllClients({
@@ -84,8 +92,15 @@ local function sequentialLightBlackout(origin: Vector3, radius: number, sequenti
 		end
 		task.wait(holdDarkSec)
 		for _, item in ipairs(lights) do
-			if item.light and item.light.Parent then
-				item.light.Brightness = item.orig
+			local rec = darkLights[item.light]
+			if rec then
+				rec.holds -= 1
+				if rec.holds <= 0 then
+					darkLights[item.light] = nil
+					if item.light.Parent then
+						item.light.Brightness = rec.orig
+					end
+				end
 			end
 		end
 	end)
@@ -161,9 +176,9 @@ local function crackOpenLockerDoor(locker: Model)
 		})
 	end
 
-	-- Quietly close again after 14s if still unoccupied
+	-- Quietly close again after 14s (also when somebody got in: otherwise the door stays open for good)
 	task.delay(14, function()
-		if locker.Parent and locker:GetAttribute("Occupied") ~= true then
+		if locker.Parent then
 			for _, entry in ipairs(origCFrames) do
 				if entry.part.Parent then
 					TweenService:Create(entry.part, TweenInfo.new(0.8, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), {
@@ -171,6 +186,7 @@ local function crackOpenLockerDoor(locker: Model)
 					}):Play()
 				end
 			end
+			task.wait(1) -- let the close tween finish, or the next crack would start from a half-open door
 		end
 		openedLockers[locker] = nil
 	end)
@@ -331,7 +347,9 @@ function JumpscareService.Init()
 			end
 
 			for _, player in ipairs(Players:GetPlayers()) do
-				if player:GetAttribute("Alive") ~= true or player:GetAttribute("Hidden") == true then
+				if player:GetAttribute("Alive") ~= true or player:GetAttribute("Hidden") == true
+					or player:GetAttribute("InCutscene") == true or player:GetAttribute("Extracted") == true
+				then
 					continue
 				end
 				local char = player.Character

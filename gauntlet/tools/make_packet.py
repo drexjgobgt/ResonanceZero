@@ -20,7 +20,7 @@ def sheet(d, out):
     for f in files:
         args += ["-i", os.path.join(d, f)]
     n = len(files)
-    chains = "".join(f"[{i}]scale=640:-2[s{i}];" for i in range(n))
+    chains = "".join(f"[{i}]scale=640:360:force_original_aspect_ratio=decrease,pad=640:360:-1:-1[s{i}];" for i in range(n))
     if n == 6:
         fc = chains + "[s0][s1][s2]hstack=3[t];[s3][s4][s5]hstack=3[u];[t][u]vstack"
     else:

@@ -269,7 +269,7 @@ local function moveLureVisual(obj: Instance, pos: Vector3, spinRad: number)
 end
 
 function NoiseService.SpawnNoiseLure(player: Player, clientAimDir: Vector3?): (boolean, string?)
-	if player:GetAttribute("Alive") ~= true or player:GetAttribute("Hidden") == true then
+	if player:GetAttribute("Alive") ~= true or player:GetAttribute("Hidden") == true or player:GetAttribute("Extracted") == true then
 		return false, "UNAVAILABLE"
 	end
 	local stock = playerLureStock[player] or 0
@@ -436,7 +436,9 @@ function NoiseService.GetLoudestSource(origin: Vector3, radius: number): (Vector
 
 	local now = os.clock()
 	for player, rec in pairs(playerNoise) do
-		if player.Parent == Players and player:GetAttribute("Alive") == true and player:GetAttribute("Hidden") ~= true then
+		if player.Parent == Players and player:GetAttribute("Alive") == true and player:GetAttribute("Hidden") ~= true
+			and player:GetAttribute("Extracted") ~= true -- already out: cannot be caught, so must not act as a decoy
+		then
 			local root = getRoot(player)
 			if root and rec.level > bestLevel then
 				-- Only report last heard noise position (do not magically track a player who went silent/crouching)
