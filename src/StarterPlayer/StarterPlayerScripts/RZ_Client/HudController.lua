@@ -220,30 +220,6 @@ local function outlineText(label: TextLabel)
 	label.TextStrokeTransparency = 0.3
 end
 
--- Dark ground behind the objective text. `solid` is the share of the width, counted from the right edge, that
--- has text on it: that part must hold 4.5:1 even over a white tube light, the rest fades out.
-local function setBacking(frame: GuiObject, solid: number)
-	frame.BackgroundColor3 = P.Bg
-	frame.BackgroundTransparency = 0
-	frame.BorderSizePixel = 0
-	local g = frame:FindFirstChild("RZ_Backing") :: UIGradient?
-	if not g then
-		g = Instance.new("UIGradient")
-		g.Name = "RZ_Backing"
-		g.Rotation = 180
-		g.Parent = frame
-	end
-	local keys = { NumberSequenceKeypoint.new(0, 0.14) }
-	if solid < 0.86 then
-		table.insert(keys, NumberSequenceKeypoint.new(math.max(solid, 0.05), 0.14))
-		table.insert(keys, NumberSequenceKeypoint.new(solid + 0.12, 1))
-		table.insert(keys, NumberSequenceKeypoint.new(1, 1))
-	else
-		table.insert(keys, NumberSequenceKeypoint.new(1, 0.14))
-	end
-	g.Transparency = NumberSequence.new(keys)
-end
-
 -- Worn steel body shared by the noise meter, the pulse monitor and the tool keys: a lit top edge, scratches
 -- and, on the two instruments, the same slotted screws the calibration panel has.
 local function steelPlate(frame: GuiObject, radius: number, screwAt: { UDim2 }?)
@@ -898,6 +874,7 @@ function HudController.ShowActCard(title: string, subtitle: string, holdSec: num
 		})
 		tw:Play()
 		tw.Completed:Connect(function()
+			task.wait() -- a scare hides this card while a frame is drawn, and tweens complete in that window
 			if card.BackgroundTransparency >= 0.98 then
 				card.Visible = false
 			end
@@ -1444,7 +1421,7 @@ local function refreshLivesPanelStyle()
 
 	local color = if curLives <= 1 then P.DangerText else P.Bone
 	if livesCountLabel then
-		local word = if hc then "  HARDCORE" elseif curLives <= 1 then "  LAST LIFE" else ""
+		local word = if hc then "  HARDCORE" elseif curLives <= 0 then "  SIGNAL LOST" elseif curLives == 1 then "  LAST LIFE" else ""
 		livesCountLabel.Text = string.format("%d/%d%s", curLives, maxLives, word)
 		livesCountLabel.TextColor3 = color
 	end
@@ -2103,23 +2080,26 @@ local function renderObjective(objT: TextLabel, raw: string)
 			local full = UDim2.fromScale(1, 1)
 			local inset = UDim2.new(1, -2 * edge, 1, -2 * edge)
 			local lamp: Frame
+			-- Empty is a dim outline round a black hole. Only a fitted part has a lit body and bright metal. A fuse
+			-- is a glass tube in two deep end caps, so it keeps that outline when it is empty.
 			if asFuse then
-				lamp = box(row, UDim2.fromOffset(12, 24), UDim2.new(), P.Bg, 6, false)
+				lamp = box(row, UDim2.fromOffset(18, 30), UDim2.new(), P.Bg, 6, false)
 				lamp.BackgroundTransparency = 1
-				local glass = box(lamp, UDim2.new(1, -2, 1, -8), UDim2.fromOffset(1, 4), P.Bone, 6, false)
-				local core = box(glass, UDim2.new(1, -2 * edge, 1, 0), UDim2.fromOffset(edge, 0), if on then P.Signal else P.Bg, 7, false)
-				if on then -- the wire inside: only a fitted fuse has one
-					box(core, UDim2.new(0, 2, 1, 0), UDim2.new(0.5, -1, 0, 0), P.Bg, 8, false)
-				end
-				box(lamp, UDim2.new(1, 0, 0, 5), UDim2.new(), P.Bone, 8, false)
-				box(lamp, UDim2.new(1, 0, 0, 5), UDim2.new(0, 0, 1, -5), P.Bone, 8, false)
-			else
-				lamp = box(row, UDim2.fromOffset(18, 18), UDim2.new(), P.Bone, 6, true)
-				local glass = box(lamp, inset, UDim2.fromOffset(edge, edge), if on then P.Signal else P.PanelHi, 7, true)
-				local shine = box(glass, UDim2.fromScale(0.3, 0.3), UDim2.fromScale(0.2, 0.16), P.Bone, 8, true)
-				shine.BackgroundTransparency = if on then 0 else 0.6
+				local glass = box(lamp, UDim2.new(1, -2, 1, -8), UDim2.fromOffset(1, 4), if on then P.Signal else P.Muted, 6, false)
 				if on then
-					lamp.BackgroundColor3 = P.Signal:Lerp(P.Bone, 0.5)
+					box(glass, UDim2.new(0, 2, 1, 0), UDim2.new(0.5, -1, 0, 0), P.Bg, 7, false) -- the wire inside
+				else
+					box(glass, UDim2.new(1, -2 * edge, 1, 0), UDim2.fromOffset(edge, 0), P.Bg, 7, false)
+				end
+				local cap = if on then P.Bone else P.Muted
+				box(lamp, UDim2.new(1, 0, 0, 8), UDim2.new(), cap, 8, false)
+				box(lamp, UDim2.new(1, 0, 0, 8), UDim2.new(0, 0, 1, -8), cap, 8, false)
+			else
+				lamp = box(row, UDim2.fromOffset(22, 22), UDim2.new(), if on then P.Signal else P.Muted, 6, true)
+				if on then
+					box(lamp, UDim2.fromScale(0.28, 0.28), UDim2.fromScale(0.22, 0.18), P.Bone, 8, true)
+				else
+					box(lamp, inset, UDim2.fromOffset(edge, edge), P.Bg, 7, true)
 				end
 			end
 			lamp.Name = "Lamp"
@@ -2246,7 +2226,7 @@ local function upgradeExistingSlotInPlace(slot: TextButton, indexText: string, i
 	-- Icon/Status children (keeping NoiseMeterController refs intact).
 	slot.Text = ""
 	slot.AutoButtonColor = false
-	slot.Size = UDim2.fromOffset(64, 64)
+	slot.Size = UDim2.fromOffset(72, 72)
 	slot.BorderSizePixel = 0
 
 	for _, legacyName in ipairs({ "Title", "KeyHint", "RZ_ThemeGrunge", "RZ_ThemeScratches", "RZ_ThemeGradient", "UIAspectRatioConstraint" }) do
@@ -2284,7 +2264,7 @@ local function upgradeExistingSlotInPlace(slot: TextButton, indexText: string, i
 		badge.Parent = slot
 	end
 	badge.Position = UDim2.fromOffset(2, 0)
-	badge.Size = UDim2.fromOffset(22, 22)
+	badge.Size = UDim2.fromOffset(24, 24)
 	badge.BackgroundTransparency = 1
 	badge.BorderSizePixel = 0
 	badge.Active = false
@@ -2302,7 +2282,7 @@ local function upgradeExistingSlotInPlace(slot: TextButton, indexText: string, i
 	badgeLbl.BackgroundTransparency = 1
 	badgeLbl.Size = UDim2.fromScale(1, 1)
 	badgeLbl.Text = indexText
-	UiTheme.ApplyMono(badgeLbl, 17, P.Bone)
+	UiTheme.ApplyMono(badgeLbl, 19, P.Bone)
 	outlineText(badgeLbl)
 	badgeLbl.Active = false
 	badgeLbl.Interactable = false
@@ -2334,8 +2314,8 @@ local function upgradeExistingSlotInPlace(slot: TextButton, indexText: string, i
 	status.BackgroundTransparency = 1
 	status.AnchorPoint = Vector2.new(0.5, 1)
 	status.Position = UDim2.new(0.5, 0, 1, -3)
-	status.Size = UDim2.new(1, -4, 0, 16)
-	UiTheme.ApplyMono(status, 14, P.Bone)
+	status.Size = UDim2.new(1, -4, 0, 19)
+	UiTheme.ApplyMono(status, 17, P.Bone)
 	outlineText(status)
 	status.TextXAlignment = Enum.TextXAlignment.Center
 	status.TextYAlignment = Enum.TextYAlignment.Center
@@ -2465,19 +2445,24 @@ applyPhoneHudLayout = function(isTouch: boolean)
 
 	local bl = hudGui:FindFirstChild("BottomLeftHud") :: Frame?
 	if bl then
-		phoneSet(hudGui:FindFirstChild("LivesPanel"), { Position = UDim2.fromOffset(10, 10) }, isTouch)
-		-- 10 (LivesPanel top) + 40 (its height) + 6 gap
+		local lives = hudGui:FindFirstChild("LivesPanel")
+		phoneSet(lives, { Position = UDim2.fromOffset(10, 8), Size = UDim2.fromOffset(0, 32) }, isTouch)
+		phoneSet(if lives then lives:FindFirstChild("Case") else nil, { Size = UDim2.fromOffset(0, 32) }, isTouch)
+		-- 8 (LivesPanel top) + 32 (its height) + 11 gap
 		phoneSet(bl, {
 			AnchorPoint = Vector2.new(0, 0),
-			Position = UDim2.new(0, 10, 0, 56),
+			Position = UDim2.new(0, 10, 0, 51),
 		}, isTouch)
+		-- The whole meter shrinks as one instrument; NoiseMeterController sets its readings larger to match
+		local np = bl:FindFirstChild("NoisePanel")
+		phoneSet(if np then np:FindFirstChild("PhoneScale") else nil, { Scale = 0.78 }, isTouch)
 		phoneSet(bl:FindFirstChildOfClass("UIListLayout"), { Padding = UDim.new(0, 3) }, isTouch)
 	end
 
 	local obj = hudGui:FindFirstChild("ObjectivePanel") :: Frame?
 	if obj then
 		-- Narrower than on PC: the caption sits between this and the meter
-		phoneSet(obj, { Position = UDim2.new(1, -4, 0, 4), Size = UDim2.new(0.3, 0, 0, 0) }, isTouch)
+		phoneSet(obj, { Position = UDim2.new(1, -10, 0, 8), Size = UDim2.new(0.3, 0, 0, 0) }, isTouch)
 		phoneSet(obj:FindFirstChild("ObjectiveConstraint"), { MinSize = Vector2.new(230, 0) }, isTouch)
 		-- The gui is drawn at about 0.72 on a phone, so these land at 19, 14 and 14 px
 		phoneSet(obj:FindFirstChild("ObjectiveText", true), { TextSize = 26 }, isTouch)
@@ -2496,12 +2481,14 @@ local function applyInputModeLayout(mode: UiTheme.InputMode)
 	rebuildControlHintsForInput(mode)
 	updateSubtitlePosition()
 
-	-- Hotbar slots: phones render this gui at >= 0.72 (UiScaleController touchFloor), so 64 units
-	-- is ~46 px, above the 44 px tap target, and keeps slot 4 clear of the touch SPRINT button.
+	-- Hotbar slots: phones render this gui at >= 0.72 (UiScaleController touchFloor), so a
+	-- slot stays above the 44 px tap target.
 	if hotbarFrame then
-		-- 74 units is 53 px on a phone. The row sits a little left there, so a fourth key stays clear of SPRINT.
-		local slotPx = if isTouch then 74 else 64
-		hotbarFrame.Position = UDim2.new(if isTouch then 0.46 else 0.5, 0, 1, -16)
+		-- 74 units is 53 px on a phone. Centred, except on the narrowest phones, where a fourth key would
+		-- reach under SPRINT.
+		local slotPx = if isTouch then 74 else 72
+		local narrow = isTouch and hudGui ~= nil and hudGui.AbsoluteSize.X < 700
+		hotbarFrame.Position = UDim2.new(if narrow then 0.46 else 0.5, 0, 1, -16)
 		for _, ch in ipairs(hotbarFrame:GetChildren()) do
 			if ch:IsA("TextButton") then
 				ch.Size = UDim2.fromOffset(slotPx, slotPx)
@@ -2575,12 +2562,12 @@ local function ensureObjectiveHintAndControlsUi()
 		oldTip.Visible = false
 	end
 
-	-- ===== 1. Top-right objective: text on a shade that fades before the centre of the view =====
+	-- ===== 1. Top-right objective: the same steel as the meter, as wide as the longest line =====
 	local objPanel = hudGui:FindFirstChild("ObjectivePanel") :: Frame?
 	if objPanel then
-		setBacking(objPanel, 1)
+		objPanel.BackgroundTransparency = 1
 		objPanel.AnchorPoint = Vector2.new(1, 0)
-		objPanel.Position = UDim2.new(1, -12, 0, 10)
+		objPanel.Position = UDim2.new(1, -18, 0, 10) -- same margin as the lives on the left
 		objPanel.Size = UDim2.new(0.36, 0, 0, 0)
 		objPanel.AutomaticSize = Enum.AutomaticSize.Y
 		objPanel.ClipsDescendants = false
@@ -2591,8 +2578,8 @@ local function ensureObjectiveHintAndControlsUi()
 			if old then old:Destroy() end
 		end
 		local objPad = Instance.new("UIPadding")
-		objPad.PaddingRight = UDim.new(0, 10)
-		objPad.PaddingTop = UDim.new(0, 6)
+		objPad.PaddingRight = UDim.new(0, 12)
+		objPad.PaddingTop = UDim.new(0, 8)
 		objPad.PaddingBottom = UDim.new(0, 8)
 		objPad.Parent = objPanel
 
@@ -2835,7 +2822,31 @@ local function ensureObjectiveHintAndControlsUi()
 		chipsLayout.SortOrder = Enum.SortOrder.LayoutOrder
 		chipsLayout.Parent = chipsRow
 
-		-- The shade is only as wide as the widest line on it
+		-- The plate is a sibling, so the panel's padding and automatic height never count it. It is only as wide
+		-- as the widest line on it.
+		local oldPlate = hudGui:FindFirstChild("ObjectivePlate")
+		if oldPlate then oldPlate:Destroy() end
+		local plate = Instance.new("Frame")
+		plate.Name = "ObjectivePlate"
+		plate.AnchorPoint = Vector2.new(1, 0)
+		plate.Position = objPanel.Position
+		plate.Size = UDim2.fromOffset(0, 0)
+		plate.Visible = objPanel.Visible
+		plate.ZIndex = 3
+		steelPlate(plate, 6)
+		-- A shade lighter than the instruments: this is a label, not a window. The foot stays dark enough for the
+		-- red Act 3 clock.
+		local tone = plate:FindFirstChildOfClass("UIGradient")
+		if tone then
+			tone.Color = ColorSequence.new(P.PanelHi:Lerp(P.Stroke, 0.85), P.Panel:Lerp(P.PanelHi, 0.35))
+		end
+		plate.Parent = hudGui
+		objPanel:GetPropertyChangedSignal("Visible"):Connect(function()
+			plate.Visible = objPanel.Visible
+		end)
+		objPanel:GetPropertyChangedSignal("Position"):Connect(function()
+			plate.Position = objPanel.Position
+		end)
 		local queued = false
 		local function fit()
 			if queued then return end
@@ -2847,21 +2858,26 @@ local function ensureObjectiveHintAndControlsUi()
 				local left = objPanel.AbsolutePosition.X + panelW
 				local right = left
 				for _, d in ipairs(objContent:GetDescendants()) do
-					if not (d:IsA("TextLabel") and d.Text ~= "") then continue end
+					local lamp = d:IsA("Frame") and d.Name == "Lamp"
+					if not (lamp or (d:IsA("TextLabel") and d.Text ~= "")) then continue end
 					local shown, up = d.Visible, d.Parent
 					while shown and up and up ~= objPanel do
 						shown = not up:IsA("GuiObject") or up.Visible
 						up = up.Parent
 					end
 					if shown then
-						left = math.min(left, d.AbsolutePosition.X + d.AbsoluteSize.X - d.TextBounds.X)
+						local width = if d:IsA("TextLabel") then d.TextBounds.X else d.AbsoluteSize.X
+						left = math.min(left, d.AbsolutePosition.X + d.AbsoluteSize.X - width)
 					end
 				end
-				setBacking(objPanel, (right - left) / panelW + 0.03)
+				local device = plate.Parent and (plate.Parent :: Instance):FindFirstChild("RZ_DeviceScale")
+				local s = if device and device:IsA("UIScale") then math.max(device.Scale, 0.01) else 1
+				plate.Size = UDim2.fromOffset(math.ceil((right - left) / s) + 14, math.ceil(objPanel.AbsoluteSize.Y / s))
 			end)
 		end
 		pulse.fitObjective = fit
 		objContent:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
+		objPanel:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
 		fit()
 	end
 
@@ -2919,6 +2935,9 @@ local function ensureObjectiveHintAndControlsUi()
 				end
 			end
 			steelPlate(np, 6)
+			local phoneScale = np:FindFirstChild("PhoneScale") or Instance.new("UIScale")
+			phoneScale.Name = "PhoneScale"
+			phoneScale.Parent = np
 			local wave = np:FindFirstChild("NoiseWaveform")
 			if wave and wave:IsA("Frame") then
 				wave.Parent = bl
@@ -2984,7 +3003,7 @@ local function ensureObjectiveHintAndControlsUi()
 		hb.Parent = hudGui
 		hb.AnchorPoint = Vector2.new(0.5, 1)
 		hb.Position = UDim2.new(0.5, 0, 1, -16)
-		hb.Size = UDim2.fromOffset(0, 64)
+		hb.Size = UDim2.fromOffset(0, 72)
 		hb.AutomaticSize = Enum.AutomaticSize.XY
 		hb.BackgroundTransparency = 1
 		hb.ZIndex = 5
@@ -3038,10 +3057,10 @@ local function ensureObjectiveHintAndControlsUi()
 			state.Name = "PowerState"
 			state.AnchorPoint = Vector2.new(1, 0)
 			state.Position = UDim2.new(1, -4, 0, 2)
-			state.Size = UDim2.fromOffset(34, 18)
+			state.Size = UDim2.fromOffset(42, 20)
 			state.BackgroundTransparency = 1
 			state.Text = "OFF"
-			UiTheme.ApplyMono(state, 14, P.Bone)
+			UiTheme.ApplyMono(state, 17, P.Bone)
 			state.TextXAlignment = Enum.TextXAlignment.Right
 			outlineText(state)
 			state.ZIndex = fSlot.ZIndex + 3
@@ -3050,7 +3069,7 @@ local function ensureObjectiveHintAndControlsUi()
 			cells.Name = "BatteryCells"
 			cells.AnchorPoint = Vector2.new(0.5, 1)
 			cells.Position = UDim2.new(0.5, 0, 1, -5)
-			cells.Size = UDim2.fromOffset(BATTERY_CELLS * 9 - 2, 7)
+			cells.Size = UDim2.fromOffset(BATTERY_CELLS * 12 - 3, 11)
 			cells.BackgroundTransparency = 1
 			cells.ZIndex = fSlot.ZIndex + 3
 			cells.Parent = fSlot
@@ -3058,8 +3077,8 @@ local function ensureObjectiveHintAndControlsUi()
 			for i = 1, BATTERY_CELLS do
 				local cell = Instance.new("Frame")
 				cell.Name = "Cell_" .. i
-				cell.Position = UDim2.fromOffset((i - 1) * 9, 0)
-				cell.Size = UDim2.fromOffset(7, 7)
+				cell.Position = UDim2.fromOffset((i - 1) * 12, 0)
+				cell.Size = UDim2.fromOffset(9, 11)
 				cell.BorderSizePixel = 0
 				cell.BackgroundColor3 = P.Bone
 				cell.ZIndex = fSlot.ZIndex + 3

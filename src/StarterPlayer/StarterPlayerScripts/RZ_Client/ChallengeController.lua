@@ -157,6 +157,7 @@ local machine: {
 	freqPointer: Frame?,
 	phasePointer: Frame?,
 	bandLamps: Frame?,
+	fitNote: () -> (),
 	resultLamp: Lamp?,
 	feedbackOk: boolean,
 	feedbackUntil: number,
@@ -169,6 +170,7 @@ local machine: {
 } = {
 	matchPos = 0,
 	matchVel = 0,
+	fitNote = function() end,
 	feedbackOk = false,
 	feedbackUntil = 0,
 	snapFreq = 0,
@@ -430,10 +432,10 @@ local function layoutButtonLabelForBadge(entry: ButtonBadgeEntry, showBadge: boo
 		lbl.Position = UDim2.new(0, inset, 0, 0)
 		lbl.Size = UDim2.new(1, -(inset * 2), 1, 0)
 	else
-		local rightReserve = entry.badgeWidth + 18
+		local rightReserve = entry.badgeWidth + 14
 		lbl.TextXAlignment = Enum.TextXAlignment.Left
-		lbl.Position = UDim2.new(0, 12, 0, 0)
-		lbl.Size = UDim2.new(1, -(12 + rightReserve), 1, 0)
+		lbl.Position = UDim2.new(0, 8, 0, 0)
+		lbl.Size = UDim2.new(1, -(8 + rightReserve), 1, 0)
 	end
 end
 
@@ -881,7 +883,9 @@ local function showTutorialForKind(kind: ChallengeKind, forceShow: boolean)
 	end
 	if tutBodyLbl then
 		local body = if currentInputMode == "Touch" and info.touchBody then info.touchBody else info.body
+		tutBodyLbl.TextSize = 17
 		tutBodyLbl.Text = sanitizeUiText(body)
+		task.defer(machine.fitNote)
 	end
 	tutorialOpen = true
 	tutorialOverlay.Visible = true
@@ -976,7 +980,7 @@ local function stepMatchNeedle(goal: number, dt: number, color: Color3)
 	machine.matchVel += ((goal - machine.matchPos) * 196 - machine.matchVel * damping) * h
 	machine.matchPos = math.clamp(machine.matchPos + machine.matchVel * h, -0.03, 1.03)
 	p.Color3 = color
-	setDialNeedle(p, MATCH_DIAL, machine.matchPos, 58, MATCH_DIAL.r + 4)
+	setDialNeedle(p, MATCH_DIAL, machine.matchPos, 72, MATCH_DIAL.r + 4)
 end
 
 local function updateWaveforms(t: number, dt: number)
@@ -1032,12 +1036,12 @@ local function updateWaveforms(t: number, dt: number)
 
 	-- The arrow points at the keys to press (raise is on the right). It says what the + and - here always
 	-- said, only easier to see, so the puzzle is no easier. The lamp confirms a match.
-	local freqKey = if freqLocked then "FREQ OK" elseif freqDiff < 0 then "FREQ ▶" else "◀ FREQ"
+	local freqKey = if freqLocked then "MATCHED" elseif freqDiff < 0 then "RAISE ▶" else "◀ LOWER"
 	if freqKey ~= lastFreqChipKey then
 		lastFreqChipKey = freqKey
 		setAxisReadout(machine.freqLamp, machine.freqLbl, freqKey, freqLocked)
 	end
-	local phaseKey = if phaseLocked then "PHASE OK" elseif phaseSigned > 0 then "PHASE ▶" else "◀ PHASE"
+	local phaseKey = if phaseLocked then "MATCHED" elseif phaseSigned > 0 then "RAISE ▶" else "◀ LOWER"
 	if phaseKey ~= lastPhaseChipKey then
 		lastPhaseChipKey = phaseKey
 		setAxisReadout(machine.phaseLamp, machine.phaseLbl, phaseKey, phaseLocked)
@@ -1051,13 +1055,11 @@ local function updateWaveforms(t: number, dt: number)
 		machine.phasePointer.BackgroundColor3 = if phaseLocked then SIGNAL else BONE
 	end
 	if freqValLbl then
-		local driftTag = if tuneDriftFreqAmp > 0 then " DRIFT" else ""
-		freqValLbl.Text = string.format("FREQ %.1f / %.1f Hz%s", playerFreq, curTargetFreq, driftTag)
+		freqValLbl.Text = string.format("FREQ %.1f / %.1f Hz", playerFreq, curTargetFreq)
 		freqValLbl.TextColor3 = if freqLocked then SIGNAL else BONE
 	end
 	if phaseValLbl then
-		local pDriftTag = if tuneDriftPhaseAmp > 0 then " DRIFT" else ""
-		phaseValLbl.Text = string.format("PHASE %03d deg%s", math.floor(playerPhase + 0.5), pDriftTag)
+		phaseValLbl.Text = string.format("PHASE %03d deg", math.floor(playerPhase + 0.5))
 		phaseValLbl.TextColor3 = if phaseLocked then SIGNAL else BONE
 	end
 	if tuneLockBtn and lastTuneBothLocked ~= bothLocked then
@@ -1076,10 +1078,15 @@ local function updateWaveforms(t: number, dt: number)
 			tuneLockBtn.BackgroundTransparency = 0
 			if not isReducedMotion() then UiTheme.Pop(tuneLockBtn, 1.03, 0.14) end
 		else
-			-- Dim and worded as not ready, but still a live key: locking too early is the player's mistake to make
+			-- A flat, faintly outlined strip until the band can be locked. It still takes a press: locking too
+			-- early is the player's mistake to make.
 			setButtonText(tuneLockBtn, string.format("BAND %d/%d NOT MATCHED", tuneBandIndex, tuneBandsTotal))
-			UiTheme.ApplyButton(tuneLockBtn, nil, { strokeColor = STROKE, textColor = MUTED, strokeThickness = 1 })
+			UiTheme.ApplyButton(tuneLockBtn, nil, { strokeColor = STROKE, textColor = BONE:Lerp(MUTED, 0.55), strokeThickness = 1 })
+			tuneLockBtn:SetAttribute("RZ_BaseTrans", 1)
+			tuneLockBtn.BackgroundTransparency = 1
 		end
+		local lip = tuneLockBtn:FindFirstChild("KeySkirt")
+		if lip and lip:IsA("Frame") then lip.BackgroundTransparency = if bothLocked then 0.35 else 1 end
 	end
 end
 
@@ -1613,7 +1620,7 @@ local function buildChallengeGui(): ScreenGui
 		slot.Parent = screw
 	end
 
-	-- Header: title and echo / noise / lures readings on one line, then the three unit keys in one row
+	-- Header: title and echo / noise / lures readings on one line
 	local topRow = Instance.new("Frame")
 	topRow.Name = "TopHeaderRow"
 	topRow.Size = UDim2.new(1, 0, 0, 28)
@@ -1637,7 +1644,8 @@ local function buildChallengeGui(): ScreenGui
 
 	local sStrip = Instance.new("Frame")
 	sStrip.Name = "SafetyStrip"
-	sStrip.Position = UDim2.fromOffset(0, 34)
+	-- Below the panel's own keys: the work is read, adjust, commit, and these three are the way out of it
+	sStrip.Position = UDim2.new(0, 0, 1, -44)
 	sStrip.Size = UDim2.new(1, 0, 0, 44)
 	sStrip.BackgroundTransparency = 1
 	sStrip.ZIndex = 33
@@ -1648,7 +1656,7 @@ local function buildChallengeGui(): ScreenGui
 		"Btn_Help",
 		"HELP",
 		"secondary",
-		UDim2.new(1 / 3, -6, 0, 44),
+		UDim2.fromOffset(160, 44),
 		UDim2.fromOffset(0, 0),
 		14
 	)
@@ -1666,8 +1674,8 @@ local function buildChallengeGui(): ScreenGui
 		"Btn_Abort",
 		"ABORT",
 		"danger",
-		UDim2.new(1 / 3, -6, 0, 44),
-		UDim2.new(2 / 3, 6, 0, 0),
+		UDim2.fromOffset(232, 44),
+		UDim2.new(1, -232, 0, 0),
 		14
 	)
 	attachButtonKeyBadge(abortBtn, Enum.KeyCode.Escape, Enum.KeyCode.ButtonB, 46, true, false)
@@ -1696,8 +1704,8 @@ local function buildChallengeGui(): ScreenGui
 		"Btn_QuickLure",
 		"THROW LURE",
 		"secondary",
-		UDim2.new(1 / 3, -6, 0, 44),
-		UDim2.new(1 / 3, 3, 0, 0),
+		UDim2.fromOffset(232, 44),
+		UDim2.fromOffset(170, 0),
 		14
 	)
 	attachButtonKeyBadge(lureBtn, Enum.KeyCode.G, Enum.KeyCode.ButtonY, 34, true, false)
@@ -1708,7 +1716,7 @@ local function buildChallengeGui(): ScreenGui
 	-- Flat 3px Signal Window Timer Hairline (no rounded corners, no gradient)
 	local tBg = Instance.new("Frame")
 	tBg.Name = "TimerTrack"
-	tBg.Position = UDim2.fromOffset(0, 85)
+	tBg.Position = UDim2.fromOffset(0, 35)
 	tBg.Size = UDim2.new(1, 0, 0, 3)
 	tBg.BackgroundColor3 = BG
 	tBg.BorderSizePixel = 0
@@ -1730,7 +1738,7 @@ local function buildChallengeGui(): ScreenGui
 	-- ONE Goal / Result Line (preserves GoalHeaderBar / GoalText names, no duplicate StatusBanner)
 	local goalBar = Instance.new("Frame")
 	goalBar.Name = "GoalHeaderBar"
-	goalBar.Position = UDim2.fromOffset(0, 93)
+	goalBar.Position = UDim2.fromOffset(0, 43)
 	goalBar.Size = UDim2.new(1, 0, 0, 28)
 	goalBar.BackgroundTransparency = 1
 	goalBar.ZIndex = 33
@@ -1751,14 +1759,14 @@ local function buildChallengeGui(): ScreenGui
 	goalHeaderLbl = gLbl
 	machine.resultLamp = makeLamp(goalBar, "ResultLamp", 12, UDim2.fromOffset(1, 8), 35)
 
-	-- Inner body region: 644 x 308 (436 - 128)
-	local BODY_Y = 128
+	-- Inner body region: 644 x 308 (436, less 78 above and the 50 of the unit keys below)
+	local BODY_Y = 78
 
 	-- === BODY 1: ACT 1 FREQUENCY TUNING ===
 	local tb = Instance.new("Frame")
 	tb.Name = "Act1TuneBody"
 	tb.Position = UDim2.fromOffset(0, BODY_Y)
-	tb.Size = UDim2.new(1, 0, 1, -BODY_Y)
+	tb.Size = UDim2.new(1, 0, 1, -BODY_Y - 50)
 	tb.BackgroundTransparency = 1
 	tb.Visible = false
 	tb.ZIndex = 33
@@ -1767,7 +1775,7 @@ local function buildChallengeGui(): ScreenGui
 
 	local scope = Instance.new("Frame")
 	scope.Name = "Oscilloscope"
-	scope.Size = UDim2.new(1, -212, 0, 142)
+	scope.Size = UDim2.new(1, -150, 0, 152)
 	scope.ClipsDescendants = true
 	scope.ZIndex = 34
 	scope.Parent = tb
@@ -1837,25 +1845,27 @@ local function buildChallengeGui(): ScreenGui
 	bandLampsLay.Parent = bandLamps
 	machine.bandLamps = bandLamps
 
-	-- Match meter: a needle instrument like the noise gauge. The teal arc is where both axes are in
-	-- tolerance and the band can be locked.
+	-- Match meter: a needle instrument like the noise gauge, seated in its own plate beside the wave and as tall
+	-- as it. The teal arc is where both axes are in tolerance and the band can be locked.
 	local dial = Instance.new("Frame")
 	dial.Name = "MatchDial"
 	dial.AnchorPoint = Vector2.new(1, 0)
 	dial.Position = UDim2.fromScale(1, 0)
-	dial.Size = UDim2.fromOffset(200, 142)
+	dial.Size = UDim2.fromOffset(140, 152)
+	dial.BackgroundTransparency = 1
 	dial.ZIndex = 34
 	dial.Parent = tb
-	UiTheme.ApplyPanel(dial, {
-		bg = BG,
-		cornerRadius = 4,
-		strokeColor = STROKE,
-		strokeThickness = 2,
-		transparency = 0,
-	})
+	local seat = Instance.new("Frame")
+	seat.Name = "Seat"
+	seat.Size = UDim2.fromScale(1, 1)
+	seat.ZIndex = 34
+	seat.Parent = dial
+	UiTheme.ApplyPanel(seat, { bg = BG, cornerRadius = 4, strokeColor = STROKE, strokeThickness = 1, transparency = 0.45 })
 	local face = Instance.new("Frame")
 	face.Name = "Face"
-	face.Size = UDim2.fromOffset(200, 90)
+	face.AnchorPoint = Vector2.new(0.5, 0)
+	face.Position = UDim2.new(0.5, 0, 0, 32)
+	face.Size = UDim2.fromOffset(128, 58)
 	face.BackgroundTransparency = 1
 	face.ZIndex = 35
 	face.Parent = dial
@@ -1868,9 +1878,9 @@ local function buildChallengeGui(): ScreenGui
 
 	local matchLbl = Instance.new("TextLabel")
 	matchLbl.Name = "MatchValue"
-	matchLbl.AnchorPoint = Vector2.new(0.5, 1)
-	matchLbl.Position = UDim2.new(0.5, 0, 1, -28)
-	matchLbl.Size = UDim2.new(1, -20, 0, 22)
+	matchLbl.AnchorPoint = Vector2.new(0.5, 0)
+	matchLbl.Position = UDim2.new(0.5, 0, 0, 104)
+	matchLbl.Size = UDim2.new(1, 0, 0, 22)
 	matchLbl.BackgroundTransparency = 1
 	matchLbl.Text = "MATCH 0%"
 	matchLbl.ZIndex = 37
@@ -1878,58 +1888,57 @@ local function buildChallengeGui(): ScreenGui
 	matchLbl.Parent = dial
 	machine.matchLbl = matchLbl
 
-	for i, axis in ipairs({ "Freq", "Phase" }) do
-		local lamp = makeLamp(dial, axis .. "Lamp", 12, UDim2.new(if i == 1 then 0.06 else 0.52, 0, 1, -20), 36)
+	-- Each axis is one group: value and state on top, its scale, then its keys. FREQ is the left half, PHASE
+	-- the right half.
+	local function axisState(host: Frame, axis: string): (Lamp, TextLabel)
+		local lamp = makeLamp(host, axis .. "Lamp", 12, UDim2.new(1, -90, 0, 4), 36)
 		local lbl = Instance.new("TextLabel")
 		lbl.Name = axis .. "State"
-		lbl.Position = UDim2.new(if i == 1 then 0.06 else 0.52, 18, 1, -23)
-		lbl.Size = UDim2.fromOffset(74, 18)
+		lbl.Position = UDim2.new(1, -72, 0, 0)
+		lbl.Size = UDim2.fromOffset(72, 20)
 		lbl.BackgroundTransparency = 1
-		lbl.Text = string.upper(axis)
+		lbl.Text = ""
 		lbl.TextXAlignment = Enum.TextXAlignment.Left
 		lbl.ZIndex = 36
-		UiTheme.ApplyMono(lbl, 12, BONE)
-		lbl.Parent = dial
-		if i == 1 then
-			machine.freqLamp, machine.freqLbl = lamp, lbl
-		else
-			machine.phaseLamp, machine.phaseLbl = lamp, lbl
-		end
+		UiTheme.ApplyMono(lbl, 14, BONE)
+		lbl.Parent = host
+		return lamp, lbl
 	end
 
 	-- Frequency Controls Row (44px touch-safe buttons, A / D keycaps on -0.2 / +0.2)
 	local fRow = Instance.new("Frame")
 	fRow.Name = "FreqRow"
-	fRow.Position = UDim2.fromOffset(0, 152)
-	fRow.Size = UDim2.new(1, 0, 0, 44)
+	fRow.Position = UDim2.new(0, 0, 0, 162)
+	fRow.Size = UDim2.new(0.5, -10, 0, 84)
 	fRow.BackgroundTransparency = 1
 	fRow.ZIndex = 34
 	fRow.Parent = tb
 
 	local fReadout = Instance.new("Frame")
 	fReadout.Name = "Readout"
-	fReadout.Size = UDim2.new(0, 236, 1, 0)
+	fReadout.Size = UDim2.new(1, 0, 0, 36)
 	fReadout.BackgroundTransparency = 1
 	fReadout.ZIndex = 34
 	fReadout.Parent = fRow
 	machine.freqPointer = makeDetentScale(fReadout, 16)
 
 	local fLbl = Instance.new("TextLabel")
-	fLbl.Size = UDim2.new(1, -10, 0, 26)
+	fLbl.Size = UDim2.new(1, -96, 0, 20)
 	fLbl.BackgroundTransparency = 1
 	fLbl.Text = "FREQ 2.0 / 4.5 Hz"
 	fLbl.TextXAlignment = Enum.TextXAlignment.Left
 	fLbl.ZIndex = 35
-	UiTheme.ApplyMono(fLbl, 14, BONE)
-	applyShrinkTruncate(fLbl, 12, 14)
+	UiTheme.ApplyMono(fLbl, 16, BONE)
+	applyShrinkTruncate(fLbl, 12, 16)
 	fLbl.Parent = fReadout
+	machine.freqLamp, machine.freqLbl = axisState(fReadout, "Freq")
 	freqValLbl = fLbl
 
 	local fBtns = Instance.new("Frame")
 	fBtns.Name = "FreqButtons"
 	fBtns.AnchorPoint = Vector2.new(1, 0)
-	fBtns.Position = UDim2.new(1, 0, 0, 0)
-	fBtns.Size = UDim2.new(0, 404, 1, 0)
+	fBtns.Position = UDim2.new(1, 0, 0, 40)
+	fBtns.Size = UDim2.new(1, 0, 1, -40)
 	fBtns.BackgroundTransparency = 1
 	fBtns.ZIndex = 34
 	fBtns.Parent = fRow
@@ -1937,15 +1946,15 @@ local function buildChallengeGui(): ScreenGui
 	fBtnsLay.FillDirection = Enum.FillDirection.Horizontal
 	fBtnsLay.HorizontalAlignment = Enum.HorizontalAlignment.Right
 	fBtnsLay.VerticalAlignment = Enum.VerticalAlignment.Center
-	fBtnsLay.Padding = UDim.new(0, 8)
+	fBtnsLay.Padding = UDim.new(0, 5)
 	fBtnsLay.SortOrder = Enum.SortOrder.LayoutOrder
 	fBtnsLay.Parent = fBtns
 
 	local freqSpecs = {
-		{ name = "Btn_FreqDownBig", text = "-1.0", delta = -1.0, w = 82, kb = nil, gp = nil },
-		{ name = "Btn_FreqDown", text = "-0.2", delta = -0.2, w = 108, kb = Enum.KeyCode.A, gp = Enum.KeyCode.DPadLeft },
-		{ name = "Btn_FreqUp", text = "+0.2", delta = 0.2, w = 108, kb = Enum.KeyCode.D, gp = Enum.KeyCode.DPadRight },
-		{ name = "Btn_FreqUpBig", text = "+1.0", delta = 1.0, w = 82, kb = nil, gp = nil },
+		{ name = "Btn_FreqDownBig", text = "-1.0", delta = -1.0, w = 56, kb = nil, gp = nil },
+		{ name = "Btn_FreqDown", text = "-0.2", delta = -0.2, w = 92, kb = Enum.KeyCode.A, gp = Enum.KeyCode.DPadLeft },
+		{ name = "Btn_FreqUp", text = "+0.2", delta = 0.2, w = 92, kb = Enum.KeyCode.D, gp = Enum.KeyCode.DPadRight },
+		{ name = "Btn_FreqUpBig", text = "+1.0", delta = 1.0, w = 56, kb = nil, gp = nil },
 	}
 	for idx, sp in ipairs(freqSpecs) do
 		local btn = makeTerminalButton(fBtns, sp.name, sp.text, "secondary", UDim2.fromOffset(sp.w, 44), nil, 14)
@@ -1955,7 +1964,7 @@ local function buildChallengeGui(): ScreenGui
 			l.FontFace = UiTheme.FontFaces.Mono
 		end
 		if sp.kb then
-			attachButtonKeyBadge(btn, sp.kb, sp.gp, 32, false, false)
+			attachButtonKeyBadge(btn, sp.kb, sp.gp, 26, false, false)
 		end
 		btn.Activated:Connect(function() stepFreq(sp.delta) end)
 	end
@@ -1963,36 +1972,37 @@ local function buildChallengeGui(): ScreenGui
 	-- Phase Controls Row (44px touch-safe buttons, S / W keycaps on -10 / +10)
 	local pRow = Instance.new("Frame")
 	pRow.Name = "PhaseRow"
-	pRow.Position = UDim2.fromOffset(0, 202)
-	pRow.Size = UDim2.new(1, 0, 0, 44)
+	pRow.Position = UDim2.new(0.5, 10, 0, 162)
+	pRow.Size = UDim2.new(0.5, -10, 0, 84)
 	pRow.BackgroundTransparency = 1
 	pRow.ZIndex = 34
 	pRow.Parent = tb
 
 	local pReadout = Instance.new("Frame")
 	pReadout.Name = "Readout"
-	pReadout.Size = UDim2.new(0, 236, 1, 0)
+	pReadout.Size = UDim2.new(1, 0, 0, 36)
 	pReadout.BackgroundTransparency = 1
 	pReadout.ZIndex = 34
 	pReadout.Parent = pRow
 	machine.phasePointer = makeDetentScale(pReadout, 12)
 
 	local pLbl = Instance.new("TextLabel")
-	pLbl.Size = UDim2.new(1, -10, 0, 26)
+	pLbl.Size = UDim2.new(1, -96, 0, 20)
 	pLbl.BackgroundTransparency = 1
 	pLbl.Text = "PHASE 060 deg"
 	pLbl.TextXAlignment = Enum.TextXAlignment.Left
 	pLbl.ZIndex = 35
-	UiTheme.ApplyMono(pLbl, 14, BONE)
-	applyShrinkTruncate(pLbl, 12, 14)
+	UiTheme.ApplyMono(pLbl, 16, BONE)
+	applyShrinkTruncate(pLbl, 12, 16)
 	pLbl.Parent = pReadout
+	machine.phaseLamp, machine.phaseLbl = axisState(pReadout, "Phase")
 	phaseValLbl = pLbl
 
 	local pBtns = Instance.new("Frame")
 	pBtns.Name = "PhaseButtons"
 	pBtns.AnchorPoint = Vector2.new(1, 0)
-	pBtns.Position = UDim2.new(1, 0, 0, 0)
-	pBtns.Size = UDim2.new(0, 404, 1, 0)
+	pBtns.Position = UDim2.new(1, 0, 0, 40)
+	pBtns.Size = UDim2.new(1, 0, 1, -40)
 	pBtns.BackgroundTransparency = 1
 	pBtns.ZIndex = 34
 	pBtns.Parent = pRow
@@ -2000,15 +2010,15 @@ local function buildChallengeGui(): ScreenGui
 	pBtnsLay.FillDirection = Enum.FillDirection.Horizontal
 	pBtnsLay.HorizontalAlignment = Enum.HorizontalAlignment.Right
 	pBtnsLay.VerticalAlignment = Enum.VerticalAlignment.Center
-	pBtnsLay.Padding = UDim.new(0, 8)
+	pBtnsLay.Padding = UDim.new(0, 5)
 	pBtnsLay.SortOrder = Enum.SortOrder.LayoutOrder
 	pBtnsLay.Parent = pBtns
 
 	local phaseSpecs = {
-		{ name = "Btn_PhaseDownBig", text = "-45", delta = -45, w = 82, kb = nil, gp = nil },
-		{ name = "Btn_PhaseDown", text = "-10", delta = -10, w = 108, kb = Enum.KeyCode.S, gp = Enum.KeyCode.DPadDown },
-		{ name = "Btn_PhaseUp", text = "+10", delta = 10, w = 108, kb = Enum.KeyCode.W, gp = Enum.KeyCode.DPadUp },
-		{ name = "Btn_PhaseUpBig", text = "+45", delta = 45, w = 82, kb = nil, gp = nil },
+		{ name = "Btn_PhaseDownBig", text = "-45", delta = -45, w = 56, kb = nil, gp = nil },
+		{ name = "Btn_PhaseDown", text = "-10", delta = -10, w = 92, kb = Enum.KeyCode.S, gp = Enum.KeyCode.DPadDown },
+		{ name = "Btn_PhaseUp", text = "+10", delta = 10, w = 92, kb = Enum.KeyCode.W, gp = Enum.KeyCode.DPadUp },
+		{ name = "Btn_PhaseUpBig", text = "+45", delta = 45, w = 56, kb = nil, gp = nil },
 	}
 	for idx, sp in ipairs(phaseSpecs) do
 		local btn = makeTerminalButton(pBtns, sp.name, sp.text, "secondary", UDim2.fromOffset(sp.w, 44), nil, 14)
@@ -2018,12 +2028,12 @@ local function buildChallengeGui(): ScreenGui
 			l.FontFace = UiTheme.FontFaces.Mono
 		end
 		if sp.kb then
-			attachButtonKeyBadge(btn, sp.kb, sp.gp, 32, false, false)
+			attachButtonKeyBadge(btn, sp.kb, sp.gp, 26, false, false)
 		end
 		btn.Activated:Connect(function() stepPhase(sp.delta) end)
 	end
 
-	local lockBtn = makeTerminalButton(tb, "Btn_LockFrequency", "LOCK BAND", "secondary", UDim2.new(1, 0, 0, 48), UDim2.new(0, 0, 1, -48), 16)
+	local lockBtn = makeTerminalButton(tb, "Btn_LockFrequency", "LOCK BAND", "secondary", UDim2.new(1, 0, 0, 48), UDim2.new(0, 0, 1, -52), 16)
 	attachButtonKeyBadge(lockBtn, Enum.KeyCode.Space, Enum.KeyCode.ButtonA, 58, true, false)
 	lockBtn.Activated:Connect(submitActiveChallenge)
 	tuneLockBtn = lockBtn
@@ -2032,7 +2042,7 @@ local function buildChallengeGui(): ScreenGui
 	local fltB = Instance.new("Frame")
 	fltB.Name = "Act2FilterBody"
 	fltB.Position = UDim2.fromOffset(0, BODY_Y)
-	fltB.Size = UDim2.new(1, 0, 1, -BODY_Y)
+	fltB.Size = UDim2.new(1, 0, 1, -BODY_Y - 50)
 	fltB.BackgroundTransparency = 1
 	fltB.Visible = false
 	fltB.ZIndex = 33
@@ -2107,7 +2117,7 @@ local function buildChallengeGui(): ScreenGui
 	local patB = Instance.new("Frame")
 	patB.Name = "Act2PatternBody"
 	patB.Position = UDim2.fromOffset(0, BODY_Y)
-	patB.Size = UDim2.new(1, 0, 1, -BODY_Y)
+	patB.Size = UDim2.new(1, 0, 1, -BODY_Y - 50)
 	patB.BackgroundTransparency = 1
 	patB.Visible = false
 	patB.ZIndex = 33
@@ -2163,7 +2173,7 @@ local function buildChallengeGui(): ScreenGui
 	local rtB = Instance.new("Frame")
 	rtB.Name = "Act2RouteBody"
 	rtB.Position = UDim2.fromOffset(0, BODY_Y)
-	rtB.Size = UDim2.new(1, 0, 1, -BODY_Y)
+	rtB.Size = UDim2.new(1, 0, 1, -BODY_Y - 50)
 	rtB.BackgroundTransparency = 1
 	rtB.Visible = false
 	rtB.ZIndex = 33
@@ -2278,7 +2288,7 @@ local function buildChallengeGui(): ScreenGui
 	local hsB = Instance.new("Frame")
 	hsB.Name = "Act2HandshakeBody"
 	hsB.Position = UDim2.fromOffset(0, BODY_Y)
-	hsB.Size = UDim2.new(1, 0, 1, -BODY_Y)
+	hsB.Size = UDim2.new(1, 0, 1, -BODY_Y - 50)
 	hsB.BackgroundTransparency = 1
 	hsB.Visible = false
 	hsB.ZIndex = 33
@@ -2392,7 +2402,7 @@ local function buildChallengeGui(): ScreenGui
 	local phB = Instance.new("Frame")
 	phB.Name = "Act3PhaseBody"
 	phB.Position = UDim2.fromOffset(0, BODY_Y)
-	phB.Size = UDim2.new(1, 0, 1, -BODY_Y)
+	phB.Size = UDim2.new(1, 0, 1, -BODY_Y - 50)
 	phB.BackgroundTransparency = 1
 	phB.Visible = false
 	phB.ZIndex = 33
@@ -2550,21 +2560,21 @@ local function buildChallengeGui(): ScreenGui
 	local tBody = Instance.new("TextLabel")
 	tBody.Name = "TutorialBody"
 	tBody.Position = UDim2.fromOffset(0, 56)
-	tBody.Size = UDim2.new(1, 0, 1, -118)
+	tBody.Size = UDim2.new(1, 0, 0, 0)
+	tBody.AutomaticSize = Enum.AutomaticSize.Y
 	tBody.BackgroundTransparency = 1
 	tBody.Text = ""
 	tBody.TextWrapped = true
 	tBody.TextXAlignment = Enum.TextXAlignment.Left
 	tBody.TextYAlignment = Enum.TextYAlignment.Top
-	tBody.TextSize = 15
+	tBody.TextSize = 17
 	tBody.LineHeight = 1.3
 	tBody.ZIndex = 52
-	local tBodyConstraint = Instance.new("UITextSizeConstraint")
-	tBodyConstraint.MinTextSize = 13
-	tBodyConstraint.MaxTextSize = 16
-	tBodyConstraint.Parent = tBody
 	tBody.Parent = tutOv
 	tutBodyLbl = tBody
+	tBody:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+		machine.fitNote()
+	end)
 
 	-- Apply Paper Archive layer BEFORE adding the dismiss button so button/keycap styling stays intact
 	UiTheme.ApplyPaper(tutOv, {
@@ -2598,6 +2608,19 @@ local function buildChallengeGui(): ScreenGui
 	tutBtnLbl.ZIndex = 55
 	applyShrinkTruncate(tutBtnLbl, 12, 15)
 	tutBtnLbl.Parent = tutBtn
+
+	-- The sheet is cut to its text: 56 above it, 18 below, then the key and the margins
+	machine.fitNote = function()
+		local device = sg:FindFirstChild("RZ_DeviceScale")
+		local s = if device and device:IsA("UIScale") then math.max(device.Scale, 0.01) else 1
+		local limit = (sg.AbsoluteSize.Y - 12) / s
+		local h = 56 + tBody.AbsoluteSize.Y / s + 18 + tutBtn.Size.Y.Offset + 42
+		if h > limit + 1 and tBody.TextSize > 14 then
+			tBody.TextSize -= 1 -- comes back here through AbsoluteSize
+			return
+		end
+		tutOv.Size = UDim2.fromOffset(if cardCompact then 640 else 580, math.ceil(h))
+	end
 
 	attachButtonKeyBadge(tutBtn, Enum.KeyCode.Space, Enum.KeyCode.ButtonA, 58, true, true)
 	tutBtn.Activated:Connect(function()
@@ -2673,22 +2696,20 @@ local function growCardForTouch(card: Frame, keyH: number)
 	end
 	shift(card, 0, 3 * d)
 	local keyRow = card:FindFirstChild("SafetyStrip")
-	shift(keyRow, 0, d)
+	shift(keyRow, -d, d)
 	if keyRow then
 		for _, ch in ipairs(keyRow:GetChildren()) do growKey(ch, keyH) end
 	end
-	shift(card:FindFirstChild("TimerTrack"), d, 0)
-	shift(card:FindFirstChild("GoalHeaderBar"), d, 0)
 	for _, body in ipairs({ tuneBody, filterBody, patternBody, routeBody, handshakeBody, phaseBody }) do
-		shift(body, d, -d)
+		shift(body, 0, -d)
 		if body then
 			for _, ch in ipairs(body:GetChildren()) do growBodyKey(ch, keyH) end
 		end
 	end
 	if tuneBody then
-		for i, names in ipairs({ { "FreqRow", "FreqButtons" }, { "PhaseRow", "PhaseButtons" } }) do
+		for _, names in ipairs({ { "FreqRow", "FreqButtons" }, { "PhaseRow", "PhaseButtons" } }) do
 			local row = tuneBody:FindFirstChild(names[1])
-			shift(row, (i - 1) * d, d)
+			shift(row, 0, d)
 			local keys = if row then row:FindFirstChild(names[2]) else nil
 			if keys then
 				for _, ch in ipairs(keys:GetChildren()) do growKey(ch, keyH) end
@@ -2723,12 +2744,13 @@ local function applyCardLayout()
 	end
 	restoreDesign()
 	-- The phone column has room for larger readings than the wide card
-	for _, lbl in ipairs({ echoWarnLbl or false, goalHeaderLbl or false, freqValLbl or false, phaseValLbl or false }) do
+	for _, lbl in ipairs({ echoWarnLbl or false, goalHeaderLbl or false }) do
 		if lbl then applyShrinkTruncate(lbl, 12, if want then 17 else 14) end
 	end
-	for _, lbl in ipairs({ machine.freqLbl or false, machine.phaseLbl or false }) do
-		if lbl then lbl.TextSize = if want then 16 else 12 end
+	for _, lbl in ipairs({ freqValLbl or false, phaseValLbl or false }) do
+		if lbl then applyShrinkTruncate(lbl, 12, if want then 18 else 16) end
 	end
+	task.defer(machine.fitNote)
 	local pad = card:FindFirstChildOfClass("UIPadding")
 	if pad and not designPad then
 		designPad = { top = pad.PaddingTop, bottom = pad.PaddingBottom, left = pad.PaddingLeft, right = pad.PaddingRight }
@@ -2742,6 +2764,12 @@ local function applyCardLayout()
 		if screw and screw:IsA("GuiObject") then screw.Visible = not want end -- no margin for them on a phone
 	end
 	if not want then
+		local dial = if tuneBody then tuneBody:FindFirstChild("MatchDial") else nil
+		if dial and dial:IsA("GuiObject") then
+			dial.Visible = true
+			local seat = dial:FindFirstChild("Seat")
+			if seat and seat:IsA("Frame") then seat.Visible = true end
+		end
 		if touch then growCardForTouch(card, keyH) end
 		return
 	end
@@ -2750,7 +2778,7 @@ local function applyCardLayout()
 	local bodyX = COMPACT_HEADER_W + COMPACT_GAP
 	-- On touch the keys carry no key hints, so all three fit one row; with hints THROW LURE takes a second
 	local keysH = if touch then keyH else 2 * keyH + 6
-	local headH = 98 + keysH
+	local innerH = cardH - 16
 	place(card, nil, UDim2.new(0.96, 0, 0, cardH))
 	if pad then
 		pad.PaddingTop, pad.PaddingBottom = UDim.new(0, 8), UDim.new(0, 8)
@@ -2766,7 +2794,7 @@ local function applyCardLayout()
 		if status and status:IsA("TextLabel") then status.TextXAlignment = Enum.TextXAlignment.Left end
 	end
 	local strip = card:FindFirstChild("SafetyStrip")
-	place(strip, UDim2.fromOffset(0, 98), UDim2.fromOffset(COMPACT_HEADER_W, keysH))
+	place(strip, UDim2.new(0, 0, 1, -keysH), UDim2.fromOffset(COMPACT_HEADER_W, keysH))
 	if strip then
 		local help, lure, abort = strip:FindFirstChild("Btn_Help"), strip:FindFirstChild("Btn_QuickLure"), strip:FindFirstChild("Btn_Abort")
 		if touch then
@@ -2779,9 +2807,9 @@ local function applyCardLayout()
 			place(lure, UDim2.fromOffset(0, keyH + 6), UDim2.new(1, 0, 0, keyH))
 		end
 	end
-	place(card:FindFirstChild("TimerTrack"), UDim2.fromOffset(0, headH + 8), UDim2.fromOffset(COMPACT_HEADER_W, 3))
+	place(card:FindFirstChild("TimerTrack"), UDim2.fromOffset(0, 98), UDim2.fromOffset(COMPACT_HEADER_W, 3))
 	local goalBar = card:FindFirstChild("GoalHeaderBar")
-	place(goalBar, UDim2.fromOffset(0, headH + 17), UDim2.new(0, COMPACT_HEADER_W, 1, -(headH + 17)))
+	place(goalBar, UDim2.fromOffset(0, 108), UDim2.new(0, COMPACT_HEADER_W, 1, -(108 + keysH + 8)))
 	place(if goalBar then goalBar:FindFirstChild("ResultLamp") else nil, UDim2.fromOffset(1, 3))
 	local goal = if goalBar then goalBar:FindFirstChild("GoalText") else nil
 	if goal and goal:IsA("TextLabel") then
@@ -2799,20 +2827,46 @@ local function applyCardLayout()
 		end
 	end
 
-	-- Act 1: the scope and match dial shrink until the PHASE row ends above the bottom-anchored lock button
+	-- Act 1: the wave takes the whole body above the two axis groups, and the match dial fills the column
+	-- between the goal and the unit keys. A screen too narrow for four thumb keys per half stacks the groups.
 	local tb = tuneBody
 	if tb then
-		local scopeH = math.clamp(cardH - 16 - 3 * keyH - 20, 100, 142)
-		place(tb:FindFirstChild("Oscilloscope"), nil, UDim2.new(1, -208, 0, scopeH))
-		place(tb:FindFirstChild("MatchDial"), nil, UDim2.fromOffset(200, scopeH))
+		local bodyW = sg.AbsoluteSize.X / s * 0.96 - 24 - bodyX
+		local halves = bodyW >= 2 * (4 * keyH + 15) + 12
+		local groupH = 40 + keyH
+		local scopeH = math.max(innerH - keyH - 10 - (if halves then groupH else 2 * groupH + 6) - 8, 80)
+		place(tb:FindFirstChild("Oscilloscope"), nil, UDim2.new(1, 0, 0, scopeH))
+		place(tb:FindFirstChild("Btn_LockFrequency"), UDim2.new(0, 0, 1, -keyH))
 		for i, rowName in ipairs({ "FreqRow", "PhaseRow" }) do
 			local row = tb:FindFirstChild(rowName)
-			place(row, UDim2.fromOffset(0, scopeH + 6 + (i - 1) * (keyH + 6)), UDim2.new(1, 0, 0, keyH))
+			if halves then
+				place(row, UDim2.new((i - 1) * 0.5, (i - 1) * 6, 0, scopeH + 8), UDim2.new(0.5, -6, 0, groupH))
+			else
+				place(row, UDim2.fromOffset(0, scopeH + 8 + (i - 1) * (groupH + 6)), UDim2.new(1, 0, 0, groupH))
+			end
 			local keys = if row then row:FindFirstChild(if i == 1 then "FreqButtons" else "PhaseButtons") else nil
 			if keys then
-				for _, ch in ipairs(keys:GetChildren()) do growKey(ch, keyH) end
+				local rowW = if halves then bodyW / 2 - 6 else bodyW
+				for _, ch in ipairs(keys:GetChildren()) do
+					growKey(ch, keyH)
+					if ch:IsA("GuiButton") then
+						local coarse = string.sub(ch.Name, -3) == "Big"
+						local small = math.max(keyH, (rowW - 15) * 0.21)
+						place(ch, nil, UDim2.fromOffset(math.floor(if coarse then small else (rowW - 15) / 2 - small), keyH))
+					end
+				end
 			end
-			place(if row then row:FindFirstChild("Readout") else nil, nil, UDim2.new(1, -408, 1, 0))
+		end
+		local dial = tb:FindFirstChild("MatchDial")
+		local dialTop, dialH = 172, 98 -- the value sits under the needle's lowest swing
+		if dial and dial:IsA("GuiObject") then
+			local room = innerH - keysH - 8 - dialTop
+			dial.Visible = room >= dialH
+			local seat = dial:FindFirstChild("Seat")
+			if seat and seat:IsA("Frame") then seat.Visible = false end -- the column is its frame here
+			place(dial, UDim2.fromOffset(-bodyX, dialTop + math.max(0, (room - dialH) / 2)), UDim2.fromOffset(COMPACT_HEADER_W, dialH), Vector2.zero)
+			place(dial:FindFirstChild("Face"), UDim2.new(0.5, 0, 0, 0), UDim2.fromOffset(176, 79))
+			place(dial:FindFirstChild("MatchValue"), UDim2.new(0.5, 0, 0, 76))
 		end
 	end
 	-- Act 2 filter: the channel cards stay stacked at full width (side by side truncates the telemetry
@@ -2822,8 +2876,7 @@ local function applyCardLayout()
 		place(fb:FindFirstChild("ChannelCard_1"), UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0.5, -4))
 		place(fb:FindFirstChild("ChannelCard_2"), UDim2.new(0, 0, 0.5, 4), UDim2.new(1, 0, 0.5, -4))
 	end
-	-- Paper tutorial: wider and as tall as the card, so its body wraps into fewer lines
-	place(tutorialOverlay, nil, UDim2.fromOffset(640, cardH))
+	-- Paper tutorial: wider here, so its body wraps into fewer lines (machine.fitNote sets the size)
 	if tutorialOverlay then growKey(tutorialOverlay:FindFirstChild("Btn_DismissTutorial"), keyH) end
 end
 

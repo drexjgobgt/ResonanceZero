@@ -57,10 +57,17 @@ local dangerLevel, dangerSince = 0, 0
 local GAUGE_W, GAUGE_H = 216, 100
 local GAUGE_PIVOT_Y, GAUGE_R, GAUGE_SPAN = 158, 126, math.rad(42)
 local INK = P.Ink:Lerp(P.Bg, 0.5)
--- The dial's backlight: awake while there is something to hear, lower when idle. The low value is the darkest
--- paper that still holds 4.5:1 under the ink.
-local PAPER_LIT, PAPER_IDLE = P.Paper:Lerp(P.Bg, 0.1), P.Paper:Lerp(P.Bg, 0.18)
+-- The dial's backlight is a relay: off while the player cannot be heard (dark paper, light print), on from the
+-- level the Echo hears (lit paper, dark ink), and brighter as the noise climbs. It never rests in between,
+-- because mid-grey paper holds 4.5:1 under neither print.
+local PAPER_DARK, PAPER_DARK_TOP = P.Paper:Lerp(P.Bg, 0.88), P.Paper:Lerp(P.Bg, 0.8)
+local PAPER_LIT, PAPER_FULL = P.Paper:Lerp(P.Bg, 0.24), P.Paper:Lerp(P.Bg, 0.02)
+local PRINT_DARK = P.Bone:Lerp(P.Bg, 0.18)
 local gauge = {
+	lit = nil :: boolean?,
+	quietSince = 0,
+	-- Everything printed on the paper, with its colour on dark and on lit paper
+	print = {} :: { { obj: any, prop: string, dark: Color3, lit: Color3 } },
 	face = nil :: Frame?,
 	needle = nil :: Path2D?,
 	shadow = nil :: Path2D?, -- the needle's shadow on the paper
@@ -69,8 +76,18 @@ local gauge = {
 }
 local needleTarget, needlePos, needleVel, needleTremble = 0, 0, 0, 0
 local needleDrawn = -1
-local gaugeRest = 1 -- 1 = backlight up, 0 = idle
-local lastLoudAt = 0
+
+local function printed(obj: any, prop: string, lit: Color3, dark: Color3?)
+	table.insert(gauge.print, { obj = obj, prop = prop, lit = lit, dark = dark or PRINT_DARK })
+end
+
+local function setBacklight(on: boolean)
+	if gauge.lit == on then return end
+	gauge.lit = on
+	for _, p in ipairs(gauge.print) do
+		p.obj[p.prop] = if on then p.lit else p.dark
+	end
+end
 
 local function gaugePoint(frac: number, r: number): UDim2
 	local a = -GAUGE_SPAN + 2 * GAUGE_SPAN * frac
@@ -98,7 +115,7 @@ local function buildGauge(np: GuiObject)
 	face.Name = "NoiseGauge"
 	face.Position = UDim2.fromOffset(10, 10)
 	face.Size = UDim2.fromOffset(GAUGE_W, GAUGE_H)
-	face.BackgroundColor3 = PAPER_LIT
+	face.BackgroundColor3 = PAPER_DARK
 	face.BorderSizePixel = 0
 	face.ZIndex = 5
 	face.Parent = np
@@ -126,8 +143,10 @@ local function buildGauge(np: GuiObject)
 	rounded(stain)
 
 	local redFrom = Config.EchoHighNoiseChaseThreshold / Config.NoiseMax
-	gaugePath(face, "Arc", 0, redFrom - 0.015, GAUGE_R, 2, INK)
-	gaugePath(face, "RedZone", redFrom, 1, GAUGE_R, 11, P.Stamp)
+	table.clear(gauge.print)
+	gauge.lit = nil
+	printed(gaugePath(face, "Arc", 0, redFrom - 0.015, GAUGE_R, 2, INK), "Color3", INK)
+	printed(gaugePath(face, "RedZone", redFrom, 1, GAUGE_R, 11, P.Stamp), "Color3", P.Stamp, P.Stamp:Lerp(P.Bg, 0.45))
 	-- Hatched like a hazard label, so the zone is a pattern as well as a colour
 	for i = 0, 4 do
 		local f = redFrom + (1 - redFrom) * (i + 0.5) / 5
@@ -137,7 +156,7 @@ local function buildGauge(np: GuiObject)
 		bar.Position = gaugePoint(f, GAUGE_R)
 		bar.Size = UDim2.fromOffset(3, 13)
 		bar.Rotation = math.deg(-GAUGE_SPAN + 2 * GAUGE_SPAN * f) + 35
-		bar.BackgroundColor3 = P.Paper
+		printed(bar, "BackgroundColor3", P.Paper, P.Paper:Lerp(P.Bg, 0.62))
 		bar.BorderSizePixel = 0
 		bar.ZIndex = 7
 		bar.Parent = face
@@ -150,7 +169,7 @@ local function buildGauge(np: GuiObject)
 		tick.Position = gaugePoint(i / 10, GAUGE_R - (if major then 11 else 10))
 		tick.Size = UDim2.fromOffset(if major then 3 else 2, if major then 12 else 7)
 		tick.Rotation = math.deg(-GAUGE_SPAN + 2 * GAUGE_SPAN * i / 10)
-		tick.BackgroundColor3 = INK
+		printed(tick, "BackgroundColor3", INK)
 		tick.BorderSizePixel = 0
 		tick.ZIndex = 6
 		tick.Parent = face
@@ -166,13 +185,15 @@ local function buildGauge(np: GuiObject)
 	end
 	gauge.shadow = pointer("NeedleShadow", 3, P.Paper:Lerp(P.Bg, 0.5), 8)
 	gauge.needle = pointer("Needle", 3, P.Bg, 9)
+	printed(gauge.shadow, "Color3", P.Paper:Lerp(P.Bg, 0.5), P.Bg)
+	printed(gauge.needle, "Color3", P.Bg, P.Bone)
 	for i, x in ipairs({ 13, GAUGE_W - 13 }) do
 		local screw = Instance.new("Frame")
 		screw.Name = "Screw_" .. i
 		screw.AnchorPoint = Vector2.new(0.5, 0.5)
 		screw.Position = UDim2.fromOffset(x, GAUGE_H - 12)
 		screw.Size = UDim2.fromOffset(9, 9)
-		screw.BackgroundColor3 = P.Muted
+		printed(screw, "BackgroundColor3", P.Muted, P.Muted:Lerp(P.Bg, 0.45))
 		screw.BorderSizePixel = 0
 		screw.ZIndex = 7
 		screw.Parent = face
@@ -180,7 +201,7 @@ local function buildGauge(np: GuiObject)
 		c.CornerRadius = UDim.new(1, 0)
 		c.Parent = screw
 		local rim = Instance.new("UIStroke")
-		rim.Color = INK
+		printed(rim, "Color", INK, P.Bg)
 		rim.Parent = screw
 		local slot = Instance.new("Frame")
 		slot.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -250,6 +271,18 @@ local function buildGauge(np: GuiObject)
 	UiTheme.ApplyHeader(hudNoiseLabel :: TextLabel, 18, INK)
 	hudNoiseValue = label("Value", 1, UDim2.fromOffset(0, 21), Enum.TextXAlignment.Right)
 	UiTheme.ApplyMono(hudNoiseValue :: TextLabel, 15, INK)
+	printed(hudNoiseValue, "TextColor3", INK)
+	setBacklight(false)
+end
+
+-- HudController draws the whole meter smaller on a phone, so its two readings are set larger to stay legible
+local function sizeReadings(isTouch: boolean)
+	for lbl, size in pairs({ [hudNoiseLabel or false] = if isTouch then 27 else 18, [hudNoiseValue or false] = if isTouch then 25 else 16 }) do
+		if lbl then
+			lbl.TextSize = size
+			lbl.Size = UDim2.fromOffset(0, size + 3)
+		end
+	end
 end
 
 -- Damped spring: the needle has weight, so a sprint reads as a swing and not a bar resize.
@@ -535,6 +568,7 @@ function NoiseMeterController.TriggerPing()
 			})
 			tw:Play()
 			tw.Completed:Connect(function()
+				task.wait() -- a scare hides this card while a frame is drawn, and tweens complete in that window
 				if pingPulseFrame and stroke.Transparency >= 0.98 then
 					pingPulseFrame.Visible = false
 				end
@@ -648,6 +682,7 @@ function NoiseMeterController.Init()
 
 	UiTheme.OnPreferredInputChanged(function(mode: UiTheme.InputMode)
 		currentInputMode = mode
+		sizeReadings(mode == "Touch")
 	end, true)
 
 	if menuGui then
@@ -771,26 +806,35 @@ function NoiseMeterController.Init()
 
 				local valueStr = string.format(if mimicAnomaly and not loudNow then "%d%%?" else "%d%%", noisePct)
 
-				-- Nothing to report for 4 s: the instrument drops back to a dim idle
-				if highNoise or mimicAnomaly or norm > 0.12 then
-					lastLoudAt = now
+				-- Backlight: on at once when the Echo could hear, off after 1.5 s of quiet, so footsteps around the
+				-- edge do not make it flicker
+				local alarm = dangerLevel == 2 or highNoise
+				if alarm or noise >= Config.EchoHearThreshold then
+					gauge.quietSince = now
+					setBacklight(true)
+				elseif now - gauge.quietSince > 1.5 then
+					setBacklight(false)
 				end
-				local restGoal = if now - lastLoudAt < 4 then 1 else 0
-				gaugeRest += (restGoal - gaugeRest) * 0.25
 				needleTarget = displayNorm
 				needleTremble = if dangerSpike then 0.10 elseif mimicAnomaly then 0.06 else 0
 
 				if gauge.face then
-					gauge.face.BackgroundColor3 = PAPER_IDLE:Lerp(PAPER_LIT, gaugeRest)
+					local hear, chase = Config.EchoHearThreshold, Config.EchoHighNoiseChaseThreshold
+					local goal = if gauge.lit
+						then PAPER_LIT:Lerp(PAPER_FULL, if alarm then 1 else math.clamp((noise - hear) / (chase - hear), 0, 1))
+						else PAPER_DARK:Lerp(PAPER_DARK_TOP, math.clamp(noise / hear, 0, 1))
+					gauge.face.BackgroundColor3 = goal
 				end
 				-- Danger without colour: the triangle goes from faint print to solid ink to a blinking red sign
 				-- with a white mark. With Reduce Flashing it stays on. 2.5 changes a second is under the 3 Hz limit.
-				local alarm = dangerLevel == 2 or highNoise
+				-- Solid ink is for the player's own noise only, so a quiet meter looks the same everywhere.
+				local ink = if gauge.lit then INK else PRINT_DARK
+				local warned = gauge.lit and dangerLevel >= 1 and noise >= Config.EchoHighNoiseChaseThreshold * 0.6
 				local blinkOff = alarm and not reduced and math.floor(now * 2.5) % 2 == 1
 				if gauge.warnSign and gauge.warnMark then
-					gauge.warnSign.TextColor3 = if alarm then P.Stamp else INK
-					gauge.warnSign.TextTransparency = if blinkOff then 0.6 elseif alarm or dangerLevel == 1 then 0 else 0.78
-					gauge.warnMark.TextColor3 = if blinkOff then INK elseif alarm then Color3.new(1, 1, 1) else P.Paper
+					gauge.warnSign.TextColor3 = if alarm then P.Stamp else ink
+					gauge.warnSign.TextTransparency = if blinkOff then 0.6 elseif alarm or warned then 0 else 0.78
+					gauge.warnMark.TextColor3 = if blinkOff then INK elseif alarm then Color3.new(1, 1, 1) elseif gauge.lit then P.Paper else PAPER_DARK
 				end
 				if hudNoiseValue then
 					hudNoiseValue.Text = valueStr
@@ -831,7 +875,7 @@ function NoiseMeterController.Init()
 					-- A warning is a solid plate with light text; a normal reading is plain ink on the dial
 					hudNoiseLabel.Text = text
 					hudNoiseLabel.BackgroundTransparency = if isAlarm then 0 else 1
-					hudNoiseLabel.TextColor3 = if isAlarm then P.Bone else INK
+					hudNoiseLabel.TextColor3 = if isAlarm then P.Bone else ink
 					hudNoiseLabel.TextTransparency = if mimicAnomaly and not isAlarm and driftFlicker then 0.35 else 0
 				end
 
@@ -869,7 +913,8 @@ function NoiseMeterController.Init()
 							hudTunerBearing.TextColor3 = P.Bone
 						else
 							-- A long station name takes the room of the key hint; the TUNER key beside the meter shows it as well
-							hudTunerBearing.Text = string.format("%s  %.1f Hz%s", objLabel, objHz, if #objLabel > 10 then "" else pingHint)
+							local long = #objLabel > 10
+							hudTunerBearing.Text = string.format(if long and currentInputMode == "Touch" then "%s %.1f%s" else "%s  %.1f Hz%s", objLabel, objHz, if long then "" else pingHint)
 							hudTunerBearing.TextColor3 = P.Signal
 						end
 					else
@@ -880,26 +925,23 @@ function NoiseMeterController.Init()
 
 				if hudTunerStatus then
 					hudTunerStatus.TextTransparency = 0
+					-- The frequency is read on the meter's own line; the key only says what it is, or what is wrong
 					if hudGlitchActive then
-						hudTunerStatus.Text = "0.0!"
+						hudTunerStatus.Text = "ERR"
 						hudTunerStatus.TextColor3 = P.DangerText
 					elseif resonatorDistortion > 0.25 then
 						hudTunerStatus.Text = "ERR"
 						hudTunerStatus.TextColor3 = P.DangerText
 					elseif echoDanger then
-						local spikeHz = 12.0 + math.clamp((Config.EchoDangerRadius - echoDistance) / Config.EchoDangerRadius, 0, 1) * 12.0
-						hudTunerStatus.Text = string.format("%.1f!", spikeHz)
+						hudTunerStatus.Text = "ECHO"
 						hudTunerStatus.TextColor3 = P.DangerText
 					elseif mimicAnomaly then
-						hudTunerStatus.Text = "-0.0"
+						hudTunerStatus.Text = "DRIFT"
 						hudTunerStatus.TextColor3 = P.Signal
 						hudTunerStatus.TextTransparency = if driftFlicker then 0.35 else 0
-					elseif objPos then
-						hudTunerStatus.Text = string.format("%.1f", objHz)
-						hudTunerStatus.TextColor3 = if pingActive then P.Bone else P.Signal
 					else
-						hudTunerStatus.Text = "0.0Hz"
-						hudTunerStatus.TextColor3 = P.Bone
+						hudTunerStatus.Text = "TUNER"
+						hudTunerStatus.TextColor3 = if pingActive then P.Signal else P.Bone
 					end
 				end
 

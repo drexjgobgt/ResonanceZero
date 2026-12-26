@@ -76,7 +76,6 @@ local hudsHidden = false
 local hiddenPlayerGuis: { ScreenGui } = {}
 local savedChaseVigVisible: boolean? = nil
 local savedFearVigVisible: boolean? = nil
-local savedTunerPingVisible: boolean? = nil
 local savedFxDisplayOrder: number? = nil
 local savedCoreGuiStates: { { guiType: Enum.CoreGuiType, enabled: boolean } } = {}
 
@@ -383,8 +382,7 @@ local function hideHudsForScare()
 		end
 		local tunerPing = activeFx:FindFirstChild("TunerPingPulse")
 		if tunerPing and tunerPing:IsA("GuiObject") then
-			savedTunerPingVisible = tunerPing.Visible
-			tunerPing.Visible = false
+			tunerPing.Visible = false -- a ping is over before any scare is, so it is not switched back on
 		end
 	end
 
@@ -448,13 +446,6 @@ local function restoreHiddenHuds()
 				fearVig.Visible = savedFearVigVisible
 			end
 			savedFearVigVisible = nil
-		end
-		if savedTunerPingVisible ~= nil then
-			local tunerPing = fxGui:FindFirstChild("TunerPingPulse")
-			if tunerPing and tunerPing:IsA("GuiObject") then
-				tunerPing.Visible = savedTunerPingVisible
-			end
-			savedTunerPingVisible = nil
 		end
 	end
 
@@ -1706,10 +1697,11 @@ type CreatureTrack = {
 -- claws (0 out, 1 closing), red (0 the track's key colour, 1 impact red)
 local WARM_KEY = Color3.fromRGB(255, 236, 214)
 local COLD_KEY = Color3.fromRGB(196, 220, 236)
-local IMPACT_RED = Color3.fromRGB(255, 34, 22)
+local IMPACT_RED = Color3.fromRGB(255, 160, 138) -- half neutral: the wet light turns the gums red, teeth stay bone
 
 local CREATURE_TRACKS: { [string]: CreatureTrack } = {
-	-- Lit by 70 ms, a held look, one long lunge, neck snap in a blink of dark, claws, recoil, bite past the frame
+	-- A held look, a lunge, neck snap in a blink of dark, claws, recoil, a reach with the jaw past its hinge,
+	-- then the mouth goes over the lens and shuts
 	Capture = {
 		length = 1.030,
 		fromStart = true,
@@ -1731,12 +1723,15 @@ local CREATURE_TRACKS: { [string]: CreatureTrack } = {
 			{ 0.600, "linear", 0.00, 0.24, 0.76, -12, 19, -35, 1.20, 72, 5.00, 1.00, 1.40, 1.05, 0.00 },
 			{ 0.660, "out", 0.02, 0.10, 1.06, 5, 4, -12, 0.40, 70, 5.00, 1.00, 0.80, 0.80, 0.00 },
 			{ 0.775, "push", -0.08, 0.29, 0.60, -22, -25, 13, 1.20, 75, 5.00, 0.70, 1.70, 1.05, 0.00 },
-			{ 0.940, "linear", -0.09, 0.31, 0.51, -24, -26, 15, 1.27, 78, 5.00, 0.70, 1.90, 1.12, 0.00 },
-			{ 0.945, "cut", -0.08, 0.31, 0.50, -16, -27, 13, 1.25, 78, 2.60, 0.70, 1.20, 1.12, 1.00 },
-			{ 0.990, "in", -0.05, 0.33, 0.49, 4, -27, 10, 0.02, 78, 2.60, 0.70, 0.50, 1.18, 1.00 },
-			{ 1.025, "linear", -0.05, 0.33, 0.43, 5, -27, 11, 0.00, 78, 2.60, 0.70, 0.50, 1.22, 1.00 },
-			{ 1.030, "cut", -0.05, 0.33, 0.43, 5, -27, 11, 0.00, 78, 1.60, 0.30, 0.20, 1.22, 1.00 },
-			{ 1.250, "smooth", -0.05, 0.33, 0.43, 5, -27, 11, 0.00, 78, 0.00, 0.00, 0.00, 1.22, 1.00 },
+			{ 0.855, "smooth", -0.10, 0.29, 0.68, -20, -27, 11, 1.08, 75, 5.00, 0.70, 1.70, 0.96, 0.00 },
+			{ 0.915, "push", -0.07, 0.27, 0.39, -21, -25, 18, 1.42, 82, 4.60, 0.70, 2.00, 1.14, 0.00 },
+			{ 0.940, "linear", -0.07, 0.27, 0.37, -22, -25, 19, 1.46, 82, 4.60, 0.70, 2.10, 1.16, 0.00 },
+			{ 0.945, "cut", 0.00, 0.27, 0.34, -10, -12, 8, 1.08, 62, 4.20, 0.70, 1.60, 1.12, 0.50 },
+			{ 0.975, "linear", 0.00, 0.28, 0.33, -9, -12, 8, 0.98, 61, 4.20, 0.70, 1.60, 1.12, 0.50 },
+			{ 1.000, "in", 0.00, 0.34, 0.32, -3, -12, 7, 0.24, 60, 4.20, 0.70, 1.40, 1.12, 0.50 },
+			{ 1.025, "linear", 0.00, 0.34, 0.32, -2, -12, 7, 0.20, 58, 4.20, 0.70, 1.40, 1.12, 0.50 },
+			{ 1.030, "cut", 0.00, 0.34, 0.32, -2, -12, 7, 0.20, 58, 1.20, 0.20, 0.30, 1.12, 0.50 },
+			{ 1.190, "smooth", 0.00, 0.34, 0.32, -2, -12, 7, 0.20, 58, 0.00, 0.00, 0.00, 1.12, 0.50 },
 		},
 	},
 	-- Stands there upright with its mouth shut, like a person, then the head tips over and the face comes apart
@@ -1755,12 +1750,15 @@ local CREATURE_TRACKS: { [string]: CreatureTrack } = {
 			{ 0.460, "out", 0.00, 0.20, 0.97, -10, 18, -32, 1.12, 68, 5.00, 1.00, 1.20, 0.50, 0.00 },
 			{ 0.640, "linear", 0.00, 0.23, 0.84, -12, 18, -28, 1.20, 70, 5.00, 1.00, 1.40, 1.00, 0.00 },
 			{ 0.765, "push", -0.08, 0.29, 0.60, -22, -25, 13, 1.20, 75, 5.00, 0.70, 1.70, 1.05, 0.00 },
-			{ 0.920, "linear", -0.09, 0.31, 0.51, -24, -26, 15, 1.27, 78, 5.00, 0.70, 1.90, 1.12, 0.00 },
-			{ 0.925, "cut", -0.08, 0.31, 0.50, -16, -27, 13, 1.25, 78, 2.60, 0.70, 1.20, 1.12, 1.00 },
-			{ 0.970, "in", -0.05, 0.33, 0.49, 4, -27, 10, 0.02, 78, 2.60, 0.70, 0.50, 1.18, 1.00 },
-			{ 1.005, "linear", -0.05, 0.33, 0.43, 5, -27, 11, 0.00, 78, 2.60, 0.70, 0.50, 1.22, 1.00 },
-			{ 1.010, "cut", -0.05, 0.33, 0.43, 5, -27, 11, 0.00, 78, 1.60, 0.30, 0.20, 1.22, 1.00 },
-			{ 1.230, "smooth", -0.05, 0.33, 0.43, 5, -27, 11, 0.00, 78, 0.00, 0.00, 0.00, 1.22, 1.00 },
+			{ 0.835, "smooth", -0.10, 0.29, 0.68, -20, -27, 11, 1.08, 75, 5.00, 0.70, 1.70, 0.96, 0.00 },
+			{ 0.895, "push", -0.07, 0.27, 0.39, -21, -25, 18, 1.42, 82, 4.60, 0.70, 2.00, 1.14, 0.00 },
+			{ 0.920, "linear", -0.07, 0.27, 0.37, -22, -25, 19, 1.46, 82, 4.60, 0.70, 2.10, 1.16, 0.00 },
+			{ 0.925, "cut", 0.00, 0.27, 0.34, -10, -12, 8, 1.08, 62, 4.20, 0.70, 1.60, 1.12, 0.50 },
+			{ 0.955, "linear", 0.00, 0.28, 0.33, -9, -12, 8, 0.98, 61, 4.20, 0.70, 1.60, 1.12, 0.50 },
+			{ 0.980, "in", 0.00, 0.34, 0.32, -3, -12, 7, 0.24, 60, 4.20, 0.70, 1.40, 1.12, 0.50 },
+			{ 1.005, "linear", 0.00, 0.34, 0.32, -2, -12, 7, 0.20, 58, 4.20, 0.70, 1.40, 1.12, 0.50 },
+			{ 1.010, "cut", 0.00, 0.34, 0.32, -2, -12, 7, 0.20, 58, 1.20, 0.20, 0.30, 1.12, 0.50 },
+			{ 1.170, "smooth", 0.00, 0.34, 0.32, -2, -12, 7, 0.20, 58, 0.00, 0.00, 0.00, 1.12, 0.50 },
 		},
 	},
 	-- The build beat already did the waiting: straight into the open mouth
@@ -1776,12 +1774,15 @@ local CREATURE_TRACKS: { [string]: CreatureTrack } = {
 			{ 0.100, "out", 0.00, 0.21, 0.86, -11, 19, -34, 1.10, 72, 5.00, 1.00, 1.20, 0.90, 0.00 },
 			{ 0.240, "linear", 0.00, 0.23, 0.78, -12, 19, -31, 1.20, 72, 5.00, 1.00, 1.40, 1.05, 0.00 },
 			{ 0.350, "push", -0.08, 0.29, 0.60, -22, -25, 13, 1.20, 75, 5.00, 0.70, 1.70, 1.05, 0.00 },
-			{ 0.510, "linear", -0.09, 0.31, 0.51, -24, -26, 15, 1.27, 78, 5.00, 0.70, 1.90, 1.12, 0.00 },
-			{ 0.515, "cut", -0.08, 0.31, 0.50, -16, -27, 13, 1.25, 78, 2.60, 0.70, 1.20, 1.12, 1.00 },
-			{ 0.560, "in", -0.05, 0.33, 0.49, 4, -27, 10, 0.02, 78, 2.60, 0.70, 0.50, 1.18, 1.00 },
-			{ 0.595, "linear", -0.05, 0.33, 0.43, 5, -27, 11, 0.00, 78, 2.60, 0.70, 0.50, 1.22, 1.00 },
-			{ 0.600, "cut", -0.05, 0.33, 0.43, 5, -27, 11, 0.00, 78, 1.60, 0.30, 0.20, 1.22, 1.00 },
-			{ 0.820, "smooth", -0.05, 0.33, 0.43, 5, -27, 11, 0.00, 78, 0.00, 0.00, 0.00, 1.22, 1.00 },
+			{ 0.425, "smooth", -0.10, 0.29, 0.68, -20, -27, 11, 1.08, 75, 5.00, 0.70, 1.70, 0.96, 0.00 },
+			{ 0.485, "push", -0.07, 0.27, 0.39, -21, -25, 18, 1.42, 82, 4.60, 0.70, 2.00, 1.14, 0.00 },
+			{ 0.510, "linear", -0.07, 0.27, 0.37, -22, -25, 19, 1.46, 82, 4.60, 0.70, 2.10, 1.16, 0.00 },
+			{ 0.515, "cut", 0.00, 0.27, 0.34, -10, -12, 8, 1.08, 62, 4.20, 0.70, 1.60, 1.12, 0.50 },
+			{ 0.545, "linear", 0.00, 0.28, 0.33, -9, -12, 8, 0.98, 61, 4.20, 0.70, 1.60, 1.12, 0.50 },
+			{ 0.570, "in", 0.00, 0.34, 0.32, -3, -12, 7, 0.24, 60, 4.20, 0.70, 1.40, 1.12, 0.50 },
+			{ 0.595, "linear", 0.00, 0.34, 0.32, -2, -12, 7, 0.20, 58, 4.20, 0.70, 1.40, 1.12, 0.50 },
+			{ 0.600, "cut", 0.00, 0.34, 0.32, -2, -12, 7, 0.20, 58, 1.20, 0.20, 0.30, 1.12, 0.50 },
+			{ 0.760, "smooth", 0.00, 0.34, 0.32, -2, -12, 7, 0.20, 58, 0.00, 0.00, 0.00, 1.12, 0.50 },
 		},
 	},
 	-- Cosmetic and small scares: it only leans in from the edge, looks, and is gone
@@ -1824,6 +1825,7 @@ local CREATURE_PARTS = {
 	"echo_clawsR",
 }
 local STAGE_CF = CFrame.new(3000, 1200, 3000) -- far outside the map; a black box shuts out sky and moonlight
+local FILL_SHARE = 0.4 -- of the key light
 local FACE_CENTER = Vector3.new(0, 3.72, -1.2) -- rig space, front = -Z
 
 local function clawRotation(pitch: number, yaw: number, roll: number): CFrame
@@ -1849,6 +1851,7 @@ type CreatureRig = {
 	rim: SpotLight,
 	wetHost: BasePart,
 	wet: PointLight,
+	fill: PointLight,
 	place: PointLight,
 	keyColor: Color3,
 	dust: ParticleEmitter,
@@ -1942,7 +1945,7 @@ function CreatureStage.Build(): CreatureRig?
 	local keyHost = makeBox("KeyLight", Vector3.one * 0.05, Vector3.zero, 1)
 	local key = Instance.new("SpotLight")
 	key.Face = Enum.NormalId.Front
-	key.Angle = 140 -- wide enough for both hands
+	key.Angle = 110 -- the face; the hands only catch its edge
 	key.Range = 4
 	key.Shadows = true
 	key.Brightness = 0
@@ -1963,6 +1966,14 @@ function CreatureStage.Build(): CreatureRig?
 	wet.Brightness = 0
 	wet.Color = Color3.fromRGB(255, 66, 44) -- red wet gums and throat
 	wet.Parent = wetHost
+
+	-- Weak, from the outside and in the key's own colour: the hand on the dark side is the same skin as the other one
+	local fillHost = makeBox("FillLight", Vector3.one * 0.05, Vector3.new(-1.45, 0.05, 0.1), 1)
+	local fill = Instance.new("PointLight")
+	fill.Range = 1.7
+	fill.Shadows = false
+	fill.Brightness = 0
+	fill.Parent = fillHost
 
 	-- Where you are: the end of a corridor behind it, ribs and pipes by one weak wall lamp, dust and wet breath
 	local function makeConcrete(size: Vector3, offset: Vector3)
@@ -2036,6 +2047,7 @@ function CreatureStage.Build(): CreatureRig?
 		rim = rim,
 		wetHost = wetHost,
 		wet = wet,
+		fill = fill,
 		place = placeLight,
 		keyColor = WARM_KEY,
 		dust = dust,
@@ -2057,6 +2069,7 @@ function CreatureStage.SetLit(rig: CreatureRig, lit: boolean)
 	rig.key.Enabled = lit
 	rig.rim.Enabled = lit
 	rig.wet.Enabled = lit
+	rig.fill.Enabled = lit
 	rig.place.Enabled = lit
 end
 
@@ -2098,7 +2111,9 @@ function CreatureStage.Borrow(cam: Camera)
 		end
 	end
 	Lighting.ExposureCompensation = 0.06
-	-- Act title, life lost pulse and vignettes share this ScreenGui; their owners may keep animating them unseen
+	-- Act title, life lost pulse and vignettes share this ScreenGui. They hide only while the frame is drawn. An owner
+	-- must not write Visible in that window (tweens complete there), or Return switches its finished card back on.
+	-- Moving them off screen instead does not work: a new Position is laid out one frame later
 	if fxGui then
 		for _, child in ipairs(fxGui:GetChildren()) do
 			if
@@ -2215,7 +2230,9 @@ function CreatureStage.Render(rig: CreatureRig, cam: Camera, t: number, tremor: 
 	rig.rimHost.CFrame = CFrame.lookAt(STAGE_CF * Vector3.new(1.35, 1.15, -(dist + 1.15)), STAGE_CF * face.Position)
 	rig.rim.Brightness = pose[10]
 	rig.wetHost.CFrame = headCF * CFrame.new(0, 3.3, -1.0)
-	rig.wet.Brightness = pose[11]
+	rig.wet.Brightness = pose[11] * 0.55 -- a glow on the folds, never a white spot
+	rig.fill.Color = rig.key.Color
+	rig.fill.Brightness = pose[9] * FILL_SHARE -- never lights the blink of dark or the fade
 
 	cam.CFrame = STAGE_CF
 	cam.Focus = STAGE_CF * face
@@ -2997,12 +3014,12 @@ local function playEncounterSequence(spec: EncounterSpec)
 		if aftermathSurface then
 			aftermathSurface.Visible = true
 			aftermathSurface.BackgroundColor3 = INK_BLACK
-			aftermathSurface.BackgroundTransparency = if onStage then 0.35 elseif reduced then 0.34 else 0.24
+			aftermathSurface.BackgroundTransparency = if onStage then 0.30 elseif reduced then 0.34 else 0.24
 			playTrackedTween(
 				activeOverlayTweens,
 				aftermathSurface,
 				TweenInfo.new((if reduced then 0.22 else 0.16) * ts, Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
-				{ BackgroundTransparency = if onStage then 0.20 else 0.04 }
+				{ BackgroundTransparency = if onStage then 0 else 0.04 } -- on the stage nothing is left behind the card
 			)
 		end
 
@@ -3371,6 +3388,7 @@ local function playLockerPeek(payload: any)
 					})
 				tw:Play()
 				tw.Completed:Once(function()
+					task.wait() -- see CreatureStage.Borrow
 					if lockerPeekToken == tok and vents.BackgroundTransparency >= 0.96 then
 						vents.Visible = false
 						if lockerEyesFrame then
