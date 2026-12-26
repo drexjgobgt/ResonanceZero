@@ -20,6 +20,27 @@ local new = G.RZ_PH_Echo_v4:Clone(); new.Name = "RZ_PH_Echo"; new.Parent = T
 ```
 Roll back by moving `RZ_PH_Echo_v3_backup` back under its old name; the code needs no change.
 
+### Round r3 (code plus one tint, no upload)
+- The controller scales the visual by 1.10 about the floor (attribute `VisualScale` on `RZ_Visual`, 1 to 1.12). Hitbox and ranges are unchanged.
+- Template change: `SurfaceAppearance.Color` of both claw parts is (238, 216, 200). Ready copy: `RZ_Gauntlet.RZ_PH_Echo_v4_r3`.
+- The ear-fold and throat ember is built by the controller; its light is the old `EchoAura`, moved into the head.
+- Streaming: the body can stream out and come back with its imported welds switched on again, which stiffens the r2 body. r3 waits for
+  `PartCount` MeshParts, re-rigs when parts return, and the model is `Persistent` so it should not stream out part by part at all.
+- The Act 2 cue (cyan ear slits) swells between 12 and 30 studs, because at 30 studs the real slits are about two pixels wide.
+
+Template edit for r3, safe to run twice (Edit mode, then save the place):
+```lua
+local e = game.ServerStorage.RZ_Templates.RZ_PH_Echo
+e.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
+e.RZ_Visual:SetAttribute("PartCount", 16)
+for _, d in e.RZ_Visual:GetDescendants() do
+	if d:IsA("SurfaceAppearance") and d.Parent.Name:lower():find("claws") then d.Color = Color3.fromRGB(238, 216, 200) end
+end
+```
+Revert: the same loop with `Color3.fromRGB(160, 142, 134)`, `ModelStreamingMode.Default`, and `SetAttribute("PartCount", nil)`.
+
+- Foot sliding must be measured at the end of the render step, not on Heartbeat: physics moves the root in between.
+
 The sections below are the original plan from r1, kept for the numbers.
 
 ## 1. Import (lead, after the owner approves the upload)
