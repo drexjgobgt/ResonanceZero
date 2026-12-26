@@ -156,6 +156,8 @@ local hudStroke: UIStroke? = nil
 local hudDot: Frame? = nil
 local hudInfoLabel: TextLabel? = nil
 local hudCountLabel: TextLabel? = nil
+local hudPipsRow: Frame? = nil
+local hudHelpLabel: TextLabel? = nil
 local hudCountdownLabel: TextLabel? = nil
 local hudLeaveBtn: TextButton? = nil
 local hudLeaveContent: Frame? = nil
@@ -201,6 +203,12 @@ local partyJoinKeycap: Frame? = nil
 local partyJoinKeycapLabel: TextLabel? = nil
 local partyJoinTextLabel: TextLabel? = nil
 local partyJoinTouchIcon: ImageLabel? = nil
+
+-- Lobby guide refs (inside RZ_QueueGui): one line that says where the lifts are until the player reaches one
+local guidePanel: Frame? = nil
+local guideTitle: TextLabel? = nil
+local guideSub: TextLabel? = nil
+local faceHallToken = 0
 
 -- Full-screen teleport fade refs (unscaled, IgnoreGuiInset = true)
 local fadeGui: ScreenGui? = nil
@@ -310,7 +318,7 @@ local function formatStatusAndColors(state: string, countdown: number): (string,
 	elseif state == "Teleporting" then
 		return "DESCENDING...", UiTheme.Palette.DangerText, UiTheme.Palette.Danger
 	else
-		return "AWAITING HOST", UiTheme.Palette.Muted, UiTheme.Palette.Stroke
+		return "WALK UP TO HOST", UiTheme.Palette.Bone, UiTheme.Palette.Stroke
 	end
 end
 
@@ -336,7 +344,7 @@ local function formatHudCountdown(state: string, countdown: number, count: numbe
 			local col = if countdown <= 5 then UiTheme.Palette.DangerText else UiTheme.Palette.Signal
 			return string.format("00:%02d", countdown), col
 		end
-		return "HOST STARTS", UiTheme.Palette.Signal
+		return "BOARDING", UiTheme.Palette.Signal
 	elseif state == "Launching" then
 		local txt = if countdown > 0 then string.format("00:%02d", countdown) else "SEALING"
 		return txt, UiTheme.Palette.DangerText
@@ -345,6 +353,18 @@ local function formatHudCountdown(state: string, countdown: number, count: numbe
 	else
 		return if count <= 0 then "QUEUE EMPTY" else "STANDBY", UiTheme.Palette.Muted
 	end
+end
+
+-- One plain sentence under the queue row: what happens next, and who has to act
+local function getQueueHelpText(state: string, countdown: number, isHost: boolean): string
+	if state == "Launching" then
+		return "Doors are sealing. Last chance to leave."
+	elseif state == "Filling" and countdown > 0 then
+		return "The lift drops when the timer hits zero."
+	elseif isHost then
+		return "You are the host. Press START, alone or with a crew."
+	end
+	return "Waiting for the host to start the descent."
 end
 
 local function getModeTagVisuals(mode: string, difficulty: string): (string, Color3, Color3, Color3, boolean)
@@ -1129,6 +1149,10 @@ local function syncLobbyLiftsVisualState()
 	local hasLifts = (next(roomsByIndex) ~= nil)
 	local queuedIdx = math.floor(tonumber(localPlayer:GetAttribute("RZ_QueueRoom")) or 0)
 	local collapsed = liftsUserCollapsed or (queuedIdx > 0)
+	if queuedIdx > 0 and lobbyLiftsPanelRef then
+		-- Once aboard, the list of other lifts has nothing to offer
+		lobbyLiftsPanelRef.Visible = false
+	end
 
 	if lobbyToggleLiftsBtn then
 		lobbyToggleLiftsBtn.Text = if collapsed then "SHOW" else "HIDE"
@@ -1842,7 +1866,7 @@ local function layoutQueueHud()
 	local lg = if pg then pg:FindFirstChild("LobbyGui") else nil
 	local lifts = if lg then lg:FindFirstChild("DescentLiftsPanel") else nil
 	if lifts and lifts:IsA("GuiObject") then
-		lifts.Visible = not (touch and panel.Visible)
+		lifts.Visible = not panel.Visible
 	end
 end
 
@@ -2055,6 +2079,7 @@ end
 
 -- === Forward declaration for mutual HUD refresh ===
 local refreshAllQueueUi: () -> ()
+local refreshLobbyGuide: () -> ()
 
 local function closeCodeEntryPanel()
 	if not codeEntryVisible then return end
@@ -2184,7 +2209,7 @@ local function ensureQueueHud(playerGui: PlayerGui)
 
 	local sizeCon = Instance.new("UISizeConstraint")
 	sizeCon.MinSize = Vector2.new(310, 58)
-	sizeCon.MaxSize = Vector2.new(720, 148)
+	sizeCon.MaxSize = Vector2.new(720, 190)
 	sizeCon.Parent = panel
 
 	local stack = Instance.new("Frame")
@@ -2271,6 +2296,32 @@ local function ensureQueueHud(playerGui: PlayerGui)
 	countLbl.ZIndex = 14
 	countLbl.Parent = row
 	hudCountLabel = countLbl
+
+	-- Crew as filled squares: readable without parsing "2/6"
+	local pipsRow = Instance.new("Frame")
+	pipsRow.Name = "CrewPips"
+	pipsRow.LayoutOrder = 3
+	pipsRow.Size = UDim2.new(0, 0, 0, 16)
+	pipsRow.AutomaticSize = Enum.AutomaticSize.X
+	pipsRow.BackgroundTransparency = 1
+	pipsRow.ZIndex = 13
+	pipsRow.Parent = row
+	local pipsLayout = Instance.new("UIListLayout")
+	pipsLayout.FillDirection = Enum.FillDirection.Horizontal
+	pipsLayout.Padding = UDim.new(0, 4)
+	pipsLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	pipsLayout.Parent = pipsRow
+	for i = 1, 8 do
+		local pip = Instance.new("Frame")
+		pip.Name = "Pip" .. i
+		pip.LayoutOrder = i
+		pip.Size = UDim2.fromOffset(10, 16)
+		pip.BorderSizePixel = 0
+		pip.Visible = false
+		pip.ZIndex = 14
+		pip.Parent = pipsRow
+	end
+	hudPipsRow = pipsRow
 
 	-- Mono Countdown Box (Signal normally -> DangerText ONLY in the last 5 seconds / Launching / Teleporting)
 	local cdBox = Instance.new("Frame")
@@ -2424,6 +2475,53 @@ local function ensureQueueHud(playerGui: PlayerGui)
 	leaveBtn.Activated:Connect(function()
 		requestLeaveQueue()
 	end)
+
+	local help = Instance.new("TextLabel")
+	help.Name = "HelpLine"
+	help.LayoutOrder = 3
+	help.Size = UDim2.new(0, 0, 0, 22)
+	help.AutomaticSize = Enum.AutomaticSize.X
+	help.BackgroundTransparency = 1
+	help.TextXAlignment = Enum.TextXAlignment.Left
+	help.Text = ""
+	help.ZIndex = 13
+	help.Parent = stack
+	UiTheme.ApplyBody(help, 16, UiTheme.Palette.Bone)
+	hudHelpLabel = help
+
+	-- Lobby guide (bottom centre, above the CONTROLS toggle)
+	local guide = Instance.new("Frame")
+	guide.Name = "LobbyGuide"
+	guide.AnchorPoint = Vector2.new(0.5, 1)
+	guide.Position = UDim2.new(0.5, 0, 1, -72)
+	guide.Size = UDim2.fromOffset(330, 66)
+	guide.Visible = false
+	guide.ZIndex = 9
+	guide.Parent = sg
+	UiTheme.ApplyPanel(guide, { bg = UiTheme.Palette.Bg, transparency = 0.14, cornerRadius = 2, strokeColor = UiTheme.Palette.Bone, strokeTransparency = 0.45 })
+	guidePanel = guide
+	local gTitle = Instance.new("TextLabel")
+	gTitle.Name = "Title"
+	gTitle.Position = UDim2.fromOffset(0, 7)
+	gTitle.Size = UDim2.new(1, 0, 0, 28)
+	gTitle.BackgroundTransparency = 1
+	gTitle.FontFace = UiTheme.FontFaces.HeaderHeavy
+	gTitle.TextSize = 24
+	gTitle.TextColor3 = UiTheme.Palette.Bone
+	gTitle.Text = "BOARD A LIFT"
+	gTitle.ZIndex = 10
+	gTitle.Parent = guide
+	guideTitle = gTitle
+	local gSub = Instance.new("TextLabel")
+	gSub.Name = "Sub"
+	gSub.Position = UDim2.fromOffset(0, 36)
+	gSub.Size = UDim2.new(1, 0, 0, 20)
+	gSub.BackgroundTransparency = 1
+	gSub.Text = ""
+	gSub.ZIndex = 10
+	gSub.Parent = guide
+	UiTheme.ApplyBody(gSub, 16, UiTheme.Palette.Bone)
+	guideSub = gSub
 
 	-- Row 2: Private Code in Mono with Keycap-Styled Characters + Host Difficulty Toggle (collapsible on demand)
 	local privRow = Instance.new("Frame")
@@ -2867,6 +2965,104 @@ local function ensureQueueHud(playerGui: PlayerGui)
 end
 
 -- === Refresh Local Queue HUD, Private Controls, Code Entry & Party Invite ===
+-- Picks the lift worth walking to (one with a crew waiting, else the nearest free one) and says where it is.
+-- Hidden once the player is close enough for the lift console to take over.
+local GUIDE_NEAR_DIST = 22
+refreshLobbyGuide = function()
+	local panel = guidePanel
+	if not (panel and queueGui) then return end
+	local hrpPos = getLocalHrpPosition()
+	local cam = workspace.CurrentCamera
+	local busy = (tonumber(localPlayer:GetAttribute("RZ_QueueRoom")) or 0) > 0
+		or (tonumber(localPlayer:GetAttribute("RZ_PartyInvite")) or 0) > 0
+		or codeEntryVisible or lobbyTipsExpanded
+		or localPlayer:GetAttribute("RZ_LiftConsoleOpen") == true
+	local best: RoomEntry? = nil
+	local bestDist = math.huge
+	local bestCrew = false
+	local nearest = math.huge
+	if hrpPos and cam and not busy and isLobbyActiveForLocalPlayer() then
+		for _, entry in pairs(roomsByIndex) do
+			local pos = getRoomReferencePosition(entry)
+			if pos then
+				local _, state, count, maxPlayers = getRoomAttributes(entry.model)
+				local dist = (pos - hrpPos).Magnitude
+				nearest = math.min(nearest, dist)
+				local crew = state == "Filling" and count > 0 and count < maxPlayers
+				if crew or state == "Idle" then
+					if (crew and not bestCrew) or (crew == bestCrew and dist < bestDist) then
+						best, bestDist, bestCrew = entry, dist, crew
+					end
+				end
+			end
+		end
+	end
+	local target = if best then getRoomReferencePosition(best) else nil
+	if not (best and target and cam) or nearest < GUIDE_NEAR_DIST then
+		panel.Visible = false
+		return
+	end
+
+	local rel = (cam :: Camera).CFrame:PointToObjectSpace(target :: Vector3)
+	local ang = math.deg(math.atan2(rel.X, -rel.Z))
+	local where = if math.abs(ang) <= 45 then "ahead"
+		elseif math.abs(ang) >= 135 then "behind you"
+		elseif ang > 0 then "on your right"
+		else "on your left"
+	local name, _, count, maxPlayers = getRoomAttributes((best :: RoomEntry).model)
+	if guideTitle then
+		guideTitle.Text = if bestCrew then "JOIN " .. string.upper(name) else "BOARD A LIFT"
+	end
+	if guideSub then
+		guideSub.Text = if bestCrew
+			then string.format("Crew waiting, %d of %d aboard. It is %s.", count, maxPlayers, where)
+			else string.format("The lift hall is %s.", where)
+	end
+	-- Phones: sit in the gap between the thumbstick and the sprint and crouch buttons
+	local scaleObj = queueGui:FindFirstChild("RZ_DeviceScale")
+	local s = if scaleObj and scaleObj:IsA("UIScale") then math.max(scaleObj.Scale, 0.01) else 1
+	panel.Position = if UiTheme.GetPreferredInput() == "Touch"
+		then UDim2.new(0.625, -TOUCH_ACTION_BUTTONS_W / s / 2, 1, -72)
+		else UDim2.new(0.5, 0, 1, -72)
+	panel.Visible = true
+end
+
+-- The spawn faces the sealed service lift. Turn the view once, on arrival, to the hall the player needs.
+local function faceLiftHallOnArrival()
+	faceHallToken += 1
+	local tok = faceHallToken
+	task.spawn(function()
+		local held, turns = 0, 0
+		for _ = 1, 40 do
+			task.wait(0.1)
+			if tok ~= faceHallToken or not isLobbyActiveForLocalPlayer() then return end
+			local cam = workspace.CurrentCamera
+			local pos = getLocalHrpPosition()
+			local hall = hallCentroid
+			if cam and pos and hall and cam.CameraType == Enum.CameraType.Custom then
+				local flat = Vector3.new(hall.X - pos.X, 0, hall.Z - pos.Z)
+				if flat.Magnitude <= 12 then return end
+				local dir = flat.Unit
+				local look = cam.CFrame.LookVector * Vector3.new(1, 0, 1)
+				-- The camera module can overwrite the first turn while the character settles: check that it stuck
+				if look.Magnitude > 0.01 and look.Unit:Dot(dir) > 0.8 then
+					held += 1
+					if held >= 4 then return end
+				else
+					held = 0
+					turns += 1
+					if turns > 3 then return end -- the player is steering: leave the view alone
+					-- The touch camera drops a CFrame written while it runs; it adopts one when it takes over from Scriptable
+					cam.CameraType = Enum.CameraType.Scriptable
+					cam.CFrame = CFrame.lookAt(pos - dir * 11 + Vector3.new(0, 4.5, 0), pos + dir * 10 + Vector3.new(0, 2, 0))
+					RunService.Heartbeat:Wait()
+					if cam.CameraType == Enum.CameraType.Scriptable then cam.CameraType = Enum.CameraType.Custom end
+				end
+			end
+		end
+	end)
+end
+
 refreshAllQueueUi = function()
 	if not queueGui then return end
 
@@ -2958,6 +3154,20 @@ refreshAllQueueUi = function()
 		if hudCountLabel then
 			hudCountLabel.Text = string.format("%d/%d", count, maxPlayers)
 			hudCountLabel.TextColor3 = if count > 0 then UiTheme.Palette.Bone else UiTheme.Palette.Muted
+		end
+		if hudPipsRow then
+			for i = 1, 8 do
+				local pip = hudPipsRow:FindFirstChild("Pip" .. i)
+				if pip and pip:IsA("Frame") then
+					pip.Visible = i <= maxPlayers
+					pip.BackgroundColor3 = if i <= count then UiTheme.Palette.Bone else UiTheme.Palette.Stroke
+				end
+			end
+		end
+		if hudHelpLabel then
+			local hosting = hostUserId ~= 0 and hostUserId == localPlayer.UserId
+			hudHelpLabel.Text = getQueueHelpText(state, countdown, hosting)
+			hudHelpLabel.TextColor3 = if critical then UiTheme.Palette.DangerText else UiTheme.Palette.Bone
 		end
 		if hudCountdownLabel then
 			hudCountdownLabel.Text = cdText
@@ -3072,7 +3282,7 @@ refreshAllQueueUi = function()
 		partyPanel.Visible = showPartyPrompt
 		if showPartyPrompt then
 			local yPos = if (hudPanel and hudPanel.Visible)
-				then (if (hudPrivateRow and hudPrivateRow.Visible) then 144 else 90)
+				then (if (hudPrivateRow and hudPrivateRow.Visible) then 174 else 120)
 				else 12
 			partyPanel.Position = UDim2.new(0.5, 0, 0, yPos)
 			if partyPromptLabel then
@@ -3081,7 +3291,9 @@ refreshAllQueueUi = function()
 		end
 	end
 
+	refreshLobbyGuide()
 	queueGui.Enabled = (hudPanel ~= nil and hudPanel.Visible) or showCodeBox or showPartyPrompt
+		or (guidePanel ~= nil and guidePanel.Visible)
 	syncOverviewAndStatusBoard()
 	refreshLobbyBottomHint()
 end
@@ -3387,6 +3599,14 @@ local function startLobbyLoop()
 			end
 		end
 
+		refreshLobbyGuide()
+		if queueGui and guidePanel then
+			queueGui.Enabled = guidePanel.Visible
+				or (hudPanel ~= nil and hudPanel.Visible)
+				or (codePanel ~= nil and codePanel.Visible)
+				or (partyPanel ~= nil and partyPanel.Visible)
+		end
+
 		-- Per-room cab light blink & positional launching alarm
 		for _, entry in pairs(roomsByIndex) do
 			local _, state = getRoomAttributes(entry.model)
@@ -3502,7 +3722,8 @@ local function wireLobbyGuiRuntimePolish(playerGui: PlayerGui)
 			end
 			if not liftsCollapseDefaulted then
 				liftsCollapseDefaulted = true
-				liftsUserCollapsed = UiTheme.GetPreferredInput() == "Touch"
+				-- Six rows of the same words hide the room; the guide line covers the common case and SHOW opens the list
+				liftsUserCollapsed = true
 			end
 			syncLobbyLiftsVisualState()
 		end
@@ -3665,7 +3886,12 @@ function QueueController.Init()
 
 	-- React to local player & match state attributes
 	localPlayer:GetAttributeChangedSignal("RZ_QueueRoom"):Connect(refreshAllQueueUi)
-	localPlayer:GetAttributeChangedSignal("InMenu"):Connect(refreshAllQueueUi)
+	localPlayer:GetAttributeChangedSignal("InMenu"):Connect(function()
+		refreshAllQueueUi()
+		if localPlayer:GetAttribute("InMenu") == false then
+			faceLiftHallOnArrival()
+		end
+	end)
 	localPlayer:GetAttributeChangedSignal("InMatch"):Connect(refreshAllQueueUi)
 	localPlayer:GetAttributeChangedSignal("RZ_PartyInvite"):Connect(refreshAllQueueUi)
 	localPlayer:GetAttributeChangedSignal("RZ_QueueDenied"):Connect(function()

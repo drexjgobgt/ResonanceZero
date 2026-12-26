@@ -6,7 +6,9 @@
 local ContextActionService = game:GetService("ContextActionService")
 local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
+local ProximityPromptService = game:GetService("ProximityPromptService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 
@@ -74,12 +76,13 @@ local descentLiftRows: { [number]: LiftOverviewRowRef } = {}
 local hudGui: ScreenGui? = nil
 local endGui: ScreenGui? = nil
 local applyPhoneHudLayout: (boolean) -> ()
+local refreshPromptUi: () -> ()
 local fxGui: ScreenGui? = nil
 
 -- Unified single-queue caption / tip / toast UI (bottom-center above hotbar)
 local subtitleGui: ScreenGui? = nil
 local subtitleCard: Frame? = nil
-local subtitleStroke: UIStroke? = nil
+local SUBTITLE_BG = 0.2 -- caption backing: dark enough for 4.5:1 over a lit wall, no border
 local subtitleSpeaker: TextLabel? = nil
 local subtitleBody: TextLabel? = nil
 local toastQueue: { ToastEntry } = {}
@@ -92,7 +95,9 @@ local objectiveHintToken = 0
 local objectiveHintActive = false
 local lastObjectiveTextKey = ""
 local lastObjectiveHintKey = ""
-local objProgressFill: Frame? = nil
+local objCountRow: Frame? = nil
+local objSideLabel: TextLabel? = nil
+local objDetailRow: Frame? = nil
 local actTimerInlineLabel: TextLabel? = nil
 local controlsKeyHintCap: Frame? = nil
 local controlsKeyHintDismissed = false
@@ -133,13 +138,14 @@ local hotbarFrame: Frame? = nil
 local slotFlashlightSetSelected: ((boolean) -> ())? = nil
 local slotLureSetSelected: ((boolean) -> ())? = nil
 local slotKeySetSelected: ((boolean) -> ())? = nil
+local slotKey: TextButton? = nil
 local slotKeyIcon: ImageLabel? = nil
+local BATTERY_CELLS = 5
+local batteryCells: { Frame } = {}
 local slotKeyStatus: TextLabel? = nil
-local slotKeyEmptyBox: Frame? = nil
 local slotFlashlightBadgeLbl: TextLabel? = nil
 local slotTunerBadgeLbl: TextLabel? = nil
 local slotLureBadgeLbl: TextLabel? = nil
-local slotKeyBadgeLbl: TextLabel? = nil
 
 -- Touch action buttons container (shown when PreferredInput == "Touch")
 local touchButtonsPanel: Frame? = nil
@@ -148,18 +154,14 @@ local touchCrouchWrap: Frame? = nil
 -- Player Lives (Hearts) HUD & animation state
 type HeartSlotRef = {
 	slot: Frame,
-	inner: Frame,
-	popScale: UIScale,
-	outline: ImageLabel,
-	leftHalf: Frame,
-	leftGlyph: ImageLabel,
-	rightHalf: Frame,
-	rightGlyph: ImageLabel,
-	crack: Frame,
+	edge: Path2D, -- dark line under the trace, so it reads over a lit wall
+	trace: Path2D,
+	amp: number, -- 1 = a full beat, 0 = flat
 	animating: boolean,
 }
+local livesGlyph: ImageLabel? = nil
+local beatColor = P.Bone
 local livesPanel: Frame? = nil
-local livesStroke: UIStroke? = nil
 local livesCountLabel: TextLabel? = nil
 local heartsRow: Frame? = nil
 local heartSlots: { HeartSlotRef } = {}
@@ -194,6 +196,12 @@ local function sanitizeUiText(raw: string): string
 	-- Enforce DESIGN.md R-02: never display em dash (U+2014) in UI copy
 	local s = string.gsub(raw, "%s*\u{2014}%s*", ". ")
 	return s
+end
+
+-- HUD text sits straight on the 3D view, so its dark outline is what keeps it readable
+local function outlineText(label: TextLabel)
+	label.TextStrokeColor3 = Color3.new(0, 0, 0)
+	label.TextStrokeTransparency = 0.3
 end
 
 local function isReducedMotion(): boolean
@@ -237,6 +245,11 @@ local function refreshConditionalHudVisibility()
 	local now = os.clock()
 
 	if hudGui then
+		-- OverlayFxGui (50) darkens the screen edges in a chase, exactly when the gauge and lives matter most.
+		-- In play the HUD sits just above it; jumpscares raise the overlay to 120 and still cover everything.
+		local cut = hudGui.Parent and hudGui.Parent:FindFirstChild("RZ_CutsceneGui")
+		local inCutscene = cut ~= nil and cut:IsA("ScreenGui") and cut.Enabled
+		hudGui.DisplayOrder = if isGameplay and not modalBlockingHud and not inCutscene then 51 else 10
 		local showPersonal = (currentHudMode == "Descending" or currentHudMode == "Gameplay")
 			and (not isSpec)
 			and (not modalBlockingHud)
@@ -277,6 +290,14 @@ local function refreshConditionalHudVisibility()
 		if objectiveHintLabel then
 			objectiveHintLabel.Visible = isGameplay and (not isSpec) and objectiveHintActive and (not modalBlockingHud)
 		end
+		if objDetailRow then
+			-- Clock and tapes recede with the hint; [H] brings them back. Without a keyboard there is no H,
+			-- so they stay. The Act 3 escape clock always stays.
+			objDetailRow.Visible = objectiveHintActive
+				or controlsKeyHeld
+				or currentInputMode ~= "KeyboardAndMouse"
+				or act3EscapeTimer > 0
+		end
 
 		if controlsKeyHintCap then
 			local showKeyHint = isGameplay
@@ -304,10 +325,11 @@ local function refreshConditionalHudVisibility()
 			pumpToastQueue()
 		end
 	end
+	refreshPromptUi()
 end
 
 local function watchModalGui(inst: Instance)
-	if not isModalScreenGui(inst) then return end
+	if not (isModalScreenGui(inst) or inst.Name == "RZ_CutsceneGui") then return end
 	local sg = inst :: ScreenGui
 	if watchedModalGuis[sg] then return end
 	watchedModalGuis[sg] = sg:GetPropertyChangedSignal("Enabled"):Connect(refreshConditionalHudVisibility)
@@ -316,6 +338,8 @@ end
 
 function HudController.SetReduceFlashing(val: boolean)
 	reduceFlashing = val
+	-- UiTheme, CursorController and ChallengeController read the setting from this attribute
+	localPlayer:SetAttribute("ReduceFlashing", val)
 end
 
 function HudController.SetCallbacks(
@@ -435,13 +459,13 @@ local function ensureSubtitleUi()
 	card.Visible = false
 	card.ZIndex = 46
 	card.Parent = sg
-	-- Facility terminal hairline box + text (zero colored left stripe per DESIGN.md)
-	UiTheme.ApplyPanel(card, {
-		cornerRadius = 2,
-		strokeColor = P.Stroke,
-		strokeThickness = 1,
-		transparency = 0.12,
-	})
+	-- Backing only, no outline: captions sit over the scene and must not look like another panel.
+	card.BackgroundColor3 = P.Bg
+	card.BackgroundTransparency = SUBTITLE_BG
+	card.BorderSizePixel = 0
+	local cardCorner = Instance.new("UICorner")
+	cardCorner.CornerRadius = UDim.new(0, 2)
+	cardCorner.Parent = card
 	subtitleCard = card
 
 	local sizeCon = Instance.new("UISizeConstraint")
@@ -449,8 +473,6 @@ local function ensureSubtitleUi()
 	sizeCon.MinSize = Vector2.new(280, 44)
 	sizeCon.MaxSize = Vector2.new(540, 136)
 	sizeCon.Parent = card
-
-	subtitleStroke = card:FindFirstChild("RZ_ThemeStroke") :: UIStroke? or card:FindFirstChildOfClass("UIStroke")
 
 	local content = Instance.new("Frame")
 	content.Name = "Content"
@@ -547,10 +569,6 @@ pumpToastQueue = function()
 	updateSubtitlePosition()
 	local reduced = isReducedMotion()
 
-	local strokeColor = if entry.tone == "danger"
-		then P.Danger
-		elseif entry.tone == "info" then P.Signal
-		else P.Stroke
 	local speakerColor = if entry.tone == "danger"
 		then P.DangerText
 		elseif entry.tone == "info" then P.Signal
@@ -558,29 +576,21 @@ pumpToastQueue = function()
 
 	subtitleSpeaker.Text = entry.speaker
 	subtitleSpeaker.TextColor3 = speakerColor
-	if subtitleStroke then
-		subtitleStroke.Color = strokeColor
-	end
 
 	subtitleCard.Visible = not computeModalBlocking()
 	if reduced then
-		subtitleCard.BackgroundTransparency = 0.12
+		subtitleCard.BackgroundTransparency = SUBTITLE_BG
 		subtitleSpeaker.TextTransparency = 0
 		subtitleBody.TextTransparency = 0
-		if subtitleStroke then subtitleStroke.Transparency = 0 end
 	else
 		subtitleCard.BackgroundTransparency = 1
 		subtitleSpeaker.TextTransparency = 1
 		subtitleBody.TextTransparency = 1
-		if subtitleStroke then subtitleStroke.Transparency = 1 end
 
 		local fadeInTi = TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-		TweenService:Create(subtitleCard, fadeInTi, { BackgroundTransparency = 0.12 }):Play()
+		TweenService:Create(subtitleCard, fadeInTi, { BackgroundTransparency = SUBTITLE_BG }):Play()
 		TweenService:Create(subtitleSpeaker, fadeInTi, { TextTransparency = 0 }):Play()
 		TweenService:Create(subtitleBody, fadeInTi, { TextTransparency = 0 }):Play()
-		if subtitleStroke then
-			TweenService:Create(subtitleStroke, fadeInTi, { Transparency = 0 }):Play()
-		end
 	end
 
 	if entry.typewriter and not reduced then
@@ -616,9 +626,6 @@ pumpToastQueue = function()
 		end
 		if subtitleBody then
 			TweenService:Create(subtitleBody, fadeOutTi, { TextTransparency = 1 }):Play()
-		end
-		if subtitleStroke then
-			TweenService:Create(subtitleStroke, fadeOutTi, { Transparency = 1 }):Play()
 		end
 		task.delay(0.24, function()
 			if toastToken ~= tok or not subtitleCard then return end
@@ -962,7 +969,7 @@ function HudController.UpdateStamina(norm: number)
 	if not hudGui then return end
 	local clamped = math.clamp(norm, 0, 1)
 	local low = clamped < 0.25
-	local fillCol = if low then P.Danger else P.Signal
+	local fillCol = if low then P.DangerText else P.Bone
 	local textCol = if low then P.DangerText else P.Signal
 
 	if staminaFillFrame then
@@ -1038,20 +1045,15 @@ function HudController.UpdateFlashlight(isOn: boolean, battery: number)
 		hb = if bl then bl:FindFirstChild("Hotbar") else nil
 	end
 	local slot = if hb then hb:FindFirstChild("Slot_Flashlight") else nil
-	local st = if slot then slot:FindFirstChild("Status") :: TextLabel? else nil
 	local ic = if slot then slot:FindFirstChild("Icon") :: ImageLabel? else nil
 	local low = battery < Config.FlashlightFlickerThreshold
-	local textColor = if low
-		then P.DangerText
-		elseif isOn then P.Signal
-		else P.Muted
 	if slotFlashlightSetSelected then
 		slotFlashlightSetSelected(isOn)
 	end
-	if st then
-		local pct = math.floor(battery + 0.5)
-		st.Text = if isOn then string.format("%d%%", pct) else "OFF"
-		st.TextColor3 = textColor
+	local lit = math.clamp(math.ceil(battery / 100 * BATTERY_CELLS), 0, BATTERY_CELLS)
+	for i, cell in ipairs(batteryCells) do
+		cell.BackgroundColor3 = if i > lit then P.Bg elseif low then P.DangerText else P.Bone
+		cell.BackgroundTransparency = if i > lit then 0.35 elseif isOn or low then 0 else 0.35
 	end
 	if ic then
 		ic.Image = getEquippedFlashlightIcon()
@@ -1092,14 +1094,14 @@ local function refreshLureStockUi()
 end
 
 local function refreshKeyItemSlotUi()
-	if not (slotKeyIcon and slotKeyStatus and slotKeyEmptyBox) then return end
+	if not (slotKeyIcon and slotKeyStatus and slotKey) then return end
 	local carryingKey = localPlayer:GetAttribute("CarryingOverrideKey") == true
 	local carryingFuse = tostring(localPlayer:GetAttribute("CarryingFuse") or "") ~= ""
+	slotKey.Visible = carryingKey or carryingFuse
 	if carryingKey then
 		slotKeyIcon.Image = UiTheme.Icons.keycard
 		slotKeyIcon.ImageColor3 = P.Signal
 		slotKeyIcon.Visible = true
-		slotKeyEmptyBox.Visible = false
 		slotKeyStatus.Text = "KEY"
 		slotKeyStatus.TextColor3 = P.Signal
 		if slotKeySetSelected then slotKeySetSelected(true) end
@@ -1107,13 +1109,11 @@ local function refreshKeyItemSlotUi()
 		slotKeyIcon.Image = UiTheme.Icons.keycard
 		slotKeyIcon.ImageColor3 = P.Signal
 		slotKeyIcon.Visible = true
-		slotKeyEmptyBox.Visible = false
 		slotKeyStatus.Text = "FUSE"
 		slotKeyStatus.TextColor3 = P.Signal
 		if slotKeySetSelected then slotKeySetSelected(true) end
 	else
 		slotKeyIcon.Visible = false
-		slotKeyEmptyBox.Visible = true
 		slotKeyStatus.Text = ""
 		if slotKeySetSelected then slotKeySetSelected(false) end
 	end
@@ -1156,136 +1156,42 @@ local function isHardcoreMode(): boolean
 	return tostring(Shared:GetAttribute("Difficulty") or "Standard") == "Hardcore"
 end
 
+-- One life on the monitor trace: x and height of each point, -1 up to 1 down
+local BEAT_SHAPE = { { 0, 0 }, { 0.26, 0 }, { 0.34, -0.26 }, { 0.42, 0 }, { 0.48, 0.2 }, { 0.56, -0.9 }, { 0.65, 0.72 }, { 0.72, 0 }, { 1, 0 } }
+
+local function drawBeat(ref: HeartSlotRef, amp: number, color: Color3?)
+	ref.amp = amp
+	local pts = {}
+	for _, p in ipairs(BEAT_SHAPE) do
+		table.insert(pts, Path2DControlPoint.new(UDim2.fromScale(p[1], 0.5 + p[2] * 0.5 * amp)))
+	end
+	ref.edge:SetControlPoints(pts)
+	ref.trace:SetControlPoints(pts)
+	ref.trace.Color3 = color or (if amp > 0 then beatColor else P.Danger)
+end
+
 local function buildHeartSlot(parent: Instance, idx: number): HeartSlotRef
 	local slot = Instance.new("Frame")
 	slot.Name = "Heart_" .. tostring(idx)
-	slot.Size = UDim2.fromOffset(24, 24)
+	slot.Size = UDim2.fromOffset(40, 28)
 	slot.BackgroundTransparency = 1
-	slot.BorderSizePixel = 0
-	slot.ClipsDescendants = false
 	slot.LayoutOrder = idx
 	slot.ZIndex = 5
 	slot.Parent = parent
-
-	local ar = Instance.new("UIAspectRatioConstraint")
-	ar.AspectRatio = 1
-	ar.Parent = slot
-
-	local inner = Instance.new("Frame")
-	inner.Name = "SlotInner"
-	inner.AnchorPoint = Vector2.new(0.5, 0.5)
-	inner.Position = UDim2.fromScale(0.5, 0.5)
-	inner.Size = UDim2.fromScale(1, 1)
-	inner.BackgroundTransparency = 1
-	inner.ZIndex = 5
-	inner.Parent = slot
-
-	local popScale = Instance.new("UIScale")
-	popScale.Name = "PopScale"
-	popScale.Scale = 1
-	popScale.Parent = inner
-
-	-- Lost / empty heart outline tinted Palette.Danger
-	local outline = Instance.new("ImageLabel")
-	outline.Name = "OutlineGlyph"
-	outline.Size = UDim2.fromScale(1, 1)
-	outline.BackgroundTransparency = 1
-	outline.Image = UiTheme.Icons.heartEmpty
-	outline.ImageColor3 = P.Danger
-	outline.ImageTransparency = 0.15
-	outline.ScaleType = Enum.ScaleType.Fit
-	outline.Active = false
-	outline.Interactable = false
-	outline.ZIndex = 5
-	outline.Parent = inner
-
-	-- Filled heart split into two halves for the loss fracture animation (tinted Palette.Bone)
-	local leftHalf = Instance.new("Frame")
-	leftHalf.Name = "LeftHalf"
-	leftHalf.AnchorPoint = Vector2.new(1, 0.5)
-	leftHalf.Position = UDim2.fromScale(0.5, 0.5)
-	leftHalf.Size = UDim2.fromScale(0.5, 1)
-	leftHalf.BackgroundTransparency = 1
-	leftHalf.ClipsDescendants = true
-	leftHalf.ZIndex = 6
-	leftHalf.Parent = inner
-
-	local leftGlyph = Instance.new("ImageLabel")
-	leftGlyph.Name = "Glyph"
-	leftGlyph.Position = UDim2.fromScale(0, 0)
-	leftGlyph.Size = UDim2.fromScale(2, 1)
-	leftGlyph.BackgroundTransparency = 1
-	leftGlyph.Image = UiTheme.Icons.heartFull
-	leftGlyph.ImageColor3 = P.Bone
-	leftGlyph.ImageTransparency = 0
-	leftGlyph.ScaleType = Enum.ScaleType.Fit
-	leftGlyph.Active = false
-	leftGlyph.Interactable = false
-	leftGlyph.ZIndex = 6
-	leftGlyph.Parent = leftHalf
-
-	local rightHalf = Instance.new("Frame")
-	rightHalf.Name = "RightHalf"
-	rightHalf.AnchorPoint = Vector2.new(0, 0.5)
-	rightHalf.Position = UDim2.fromScale(0.5, 0.5)
-	rightHalf.Size = UDim2.fromScale(0.5, 1)
-	rightHalf.BackgroundTransparency = 1
-	rightHalf.ClipsDescendants = true
-	rightHalf.ZIndex = 6
-	rightHalf.Parent = inner
-
-	local rightGlyph = Instance.new("ImageLabel")
-	rightGlyph.Name = "Glyph"
-	rightGlyph.Position = UDim2.fromScale(-1, 0)
-	rightGlyph.Size = UDim2.fromScale(2, 1)
-	rightGlyph.BackgroundTransparency = 1
-	rightGlyph.Image = UiTheme.Icons.heartFull
-	rightGlyph.ImageColor3 = P.Bone
-	rightGlyph.ImageTransparency = 0
-	rightGlyph.ScaleType = Enum.ScaleType.Fit
-	rightGlyph.Active = false
-	rightGlyph.Interactable = false
-	rightGlyph.ZIndex = 6
-	rightGlyph.Parent = rightHalf
-
-	local crack = Instance.new("Frame")
-	crack.Name = "CrackOverlay"
-	crack.AnchorPoint = Vector2.new(0.5, 0.5)
-	crack.Position = UDim2.fromScale(0.5, 0.5)
-	crack.Size = UDim2.fromScale(0.95, 0.95)
-	crack.BackgroundTransparency = 1
-	crack.Visible = false
-	crack.ZIndex = 7
-	crack.Parent = inner
-
-	local segSpecs = {
-		{ pos = UDim2.fromScale(0.48, 0.25), rot = 18 },
-		{ pos = UDim2.fromScale(0.52, 0.50), rot = -22 },
-		{ pos = UDim2.fromScale(0.47, 0.74), rot = 16 },
-	}
-	for sIdx, spec in ipairs(segSpecs) do
-		local seg = Instance.new("Frame")
-		seg.Name = "CrackSeg_" .. tostring(sIdx)
-		seg.AnchorPoint = Vector2.new(0.5, 0.5)
-		seg.Position = spec.pos
-		seg.Size = UDim2.new(0, 2, 0.34, 0)
-		seg.Rotation = spec.rot
-		seg.BorderSizePixel = 0
-		seg.BackgroundColor3 = P.Bone
-		seg.ZIndex = 7
-		seg.Parent = crack
+	local function line(name: string, thickness: number, color: Color3, z: number): Path2D
+		local p = Instance.new("Path2D")
+		p.Name = name
+		p.Thickness = thickness
+		p.Color3 = color
+		p.ZIndex = z
+		p.Parent = slot
+		return p
 	end
-
 	return {
 		slot = slot,
-		inner = inner,
-		popScale = popScale,
-		outline = outline,
-		leftHalf = leftHalf,
-		leftGlyph = leftGlyph,
-		rightHalf = rightHalf,
-		rightGlyph = rightGlyph,
-		crack = crack,
+		edge = line("Edge", 5, P.Bg, 5),
+		trace = line("Trace", 2, P.Bone, 6),
+		amp = 1,
 		animating = false,
 	}
 end
@@ -1323,42 +1229,23 @@ local function refreshLivesPanelStyle()
 	if curLives == nil then curLives = maxLives end
 	curLives = math.clamp(math.floor(curLives), 0, maxLives)
 
+	-- The beats are the count, so words appear only when they add something
+	local words, color = "", P.Bone
 	if invuln then
-		if livesStroke then
-			livesStroke.Color = P.Signal
-			livesStroke.Transparency = 0
-		end
-		if livesCountLabel then
-			livesCountLabel.Text = string.format("SHLD %d/%d", curLives, maxLives)
-			livesCountLabel.TextColor3 = P.Signal
-		end
-	elseif hc then
-		if livesStroke then
-			livesStroke.Color = P.Danger
-			livesStroke.Transparency = 0
-		end
-		if livesCountLabel then
-			livesCountLabel.Text = string.format("HC %d/%d", curLives, maxLives)
-			livesCountLabel.TextColor3 = P.DangerText
-		end
+		words, color = "SHIELD", P.Signal
 	elseif curLives <= 1 then
-		if livesStroke then
-			livesStroke.Color = P.Danger
-			livesStroke.Transparency = 0
-		end
-		if livesCountLabel then
-			livesCountLabel.Text = string.format("%d/%d", curLives, maxLives)
-			livesCountLabel.TextColor3 = P.DangerText
-		end
-	else
-		if livesStroke then
-			livesStroke.Color = P.Stroke
-			livesStroke.Transparency = 0
-		end
-		if livesCountLabel then
-			livesCountLabel.Text = string.format("%d/%d", curLives, maxLives)
-			livesCountLabel.TextColor3 = P.Bone
-		end
+		words, color = "LAST LIFE", P.DangerText
+	elseif hc then
+		words, color = "HARDCORE", P.DangerText
+	end
+	beatColor = color
+	if livesCountLabel then
+		livesCountLabel.Text = words
+		livesCountLabel.TextColor3 = color
+	end
+	if livesGlyph then livesGlyph.ImageColor3 = color end
+	for _, ref in ipairs(heartSlots) do
+		if not ref.animating and ref.amp > 0 then drawBeat(ref, ref.amp) end
 	end
 end
 
@@ -1374,24 +1261,7 @@ local function syncHeartsToAttributes()
 	refreshLivesPanelStyle()
 
 	for idx, ref in ipairs(heartSlots) do
-		if ref.animating then continue end
-		local filled = idx <= curLives
-		ref.inner.Position = UDim2.fromScale(0.5, 0.5)
-		ref.inner.Rotation = 0
-		ref.popScale.Scale = 1
-		ref.crack.Visible = false
-		ref.leftHalf.Position = UDim2.fromScale(0.5, 0.5)
-		ref.leftHalf.Rotation = 0
-		ref.rightHalf.Position = UDim2.fromScale(0.5, 0.5)
-		ref.rightHalf.Rotation = 0
-		ref.leftHalf.Visible = filled
-		ref.rightHalf.Visible = filled
-		ref.leftGlyph.ImageColor3 = P.Bone
-		ref.rightGlyph.ImageColor3 = P.Bone
-		ref.leftGlyph.ImageTransparency = if filled then 0 else 1
-		ref.rightGlyph.ImageTransparency = if filled then 0 else 1
-		ref.outline.ImageColor3 = P.Danger
-		ref.outline.ImageTransparency = if filled then 1 else 0.15
+		if not ref.animating then drawBeat(ref, if idx <= curLives then 1 else 0) end
 	end
 end
 
@@ -1400,56 +1270,49 @@ local function ensureLivesUi()
 		local existingPanel = hudGui:FindFirstChild("LivesPanel")
 		if existingPanel then existingPanel:Destroy() end
 
-		-- Compact top-left lives readout below Roblox top bar (zero left stripe)
+		-- Top-left lives: one monitor trace with a beat per life. No panel; the trace has its own dark edge.
 		local panel = Instance.new("Frame")
 		panel.Name = "LivesPanel"
-		panel.AnchorPoint = Vector2.new(0, 0)
-		panel.Position = UDim2.new(0, 18, 0, 12)
-		panel.Size = UDim2.fromOffset(0, 42)
+		panel.Position = UDim2.fromOffset(22, 14)
+		panel.Size = UDim2.fromOffset(0, 28)
 		panel.AutomaticSize = Enum.AutomaticSize.X
+		panel.BackgroundTransparency = 1
 		panel.Visible = false
 		panel.ZIndex = 4
 		panel.Parent = hudGui
-		UiTheme.ApplyPanel(panel, {
-			cornerRadius = 2,
-			strokeColor = P.Stroke,
-			strokeThickness = 1,
-			transparency = 0.12,
-		})
 		livesPanel = panel
-		livesStroke = panel:FindFirstChild("RZ_ThemeStroke") :: UIStroke? or panel:FindFirstChildOfClass("UIStroke")
-
-		local pad = Instance.new("UIPadding")
-		pad.PaddingLeft = UDim.new(0, 10)
-		pad.PaddingRight = UDim.new(0, 12)
-		pad.PaddingTop = UDim.new(0, 6)
-		pad.PaddingBottom = UDim.new(0, 6)
-		pad.Parent = panel
 
 		local hList = Instance.new("UIListLayout")
 		hList.FillDirection = Enum.FillDirection.Horizontal
-		hList.HorizontalAlignment = Enum.HorizontalAlignment.Left
 		hList.VerticalAlignment = Enum.VerticalAlignment.Center
-		hList.Padding = UDim.new(0, 10)
+		hList.Padding = UDim.new(0, 8)
 		hList.SortOrder = Enum.SortOrder.LayoutOrder
 		hList.Parent = panel
+
+		local glyph = Instance.new("ImageLabel")
+		glyph.Name = "HeartGlyph"
+		glyph.LayoutOrder = 0
+		glyph.Size = UDim2.fromOffset(20, 20)
+		glyph.BackgroundTransparency = 1
+		glyph.Image = UiTheme.Icons.heartFull
+		glyph.ImageColor3 = P.Bone
+		glyph.ScaleType = Enum.ScaleType.Fit
+		glyph.ZIndex = 5
+		glyph.Parent = panel
+		livesGlyph = glyph
 
 		local row = Instance.new("Frame")
 		row.Name = "HeartsRow"
 		row.LayoutOrder = 1
-		row.Size = UDim2.fromOffset(0, 26)
+		row.Size = UDim2.fromOffset(0, 28)
 		row.AutomaticSize = Enum.AutomaticSize.X
 		row.BackgroundTransparency = 1
-		row.ClipsDescendants = false
 		row.ZIndex = 5
 		row.Parent = panel
 		heartsRow = row
 
 		local layout = Instance.new("UIListLayout")
 		layout.FillDirection = Enum.FillDirection.Horizontal
-		layout.HorizontalAlignment = Enum.HorizontalAlignment.Left
-		layout.VerticalAlignment = Enum.VerticalAlignment.Center
-		layout.Padding = UDim.new(0, 6)
 		layout.SortOrder = Enum.SortOrder.LayoutOrder
 		layout.Parent = row
 
@@ -1459,10 +1322,9 @@ local function ensureLivesUi()
 		countLbl.Size = UDim2.fromOffset(0, 22)
 		countLbl.AutomaticSize = Enum.AutomaticSize.X
 		countLbl.BackgroundTransparency = 1
-		countLbl.Text = "3/3"
+		countLbl.Text = ""
 		UiTheme.ApplyMono(countLbl, 13, P.Bone)
-		countLbl.TextXAlignment = Enum.TextXAlignment.Right
-		countLbl.TextYAlignment = Enum.TextYAlignment.Center
+		outlineText(countLbl)
 		countLbl.ZIndex = 6
 		countLbl.Parent = panel
 		livesCountLabel = countLbl
@@ -1686,78 +1548,20 @@ local function animateHeartLost(lostIdx: number)
 	local ref = heartSlots[lostIdx]
 	if not ref then return end
 	ref.animating = true
-	local reduced = isReducedMotion()
-
-	ref.leftHalf.Visible = true
-	ref.rightHalf.Visible = true
-	ref.leftHalf.Position = UDim2.fromScale(0.5, 0.5)
-	ref.leftHalf.Rotation = 0
-	ref.rightHalf.Position = UDim2.fromScale(0.5, 0.5)
-	ref.rightHalf.Rotation = 0
-	ref.leftGlyph.ImageTransparency = 0
-	ref.rightGlyph.ImageTransparency = 0
-	ref.outline.ImageColor3 = P.Danger
-	ref.outline.ImageTransparency = 0.15
-
-	if reduced then
-		ref.crack.Visible = false
-		TweenService:Create(ref.leftGlyph, TweenInfo.new(0.42, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
-			ImageTransparency = 1,
-		}):Play()
-		TweenService:Create(ref.rightGlyph, TweenInfo.new(0.42, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
-			ImageTransparency = 1,
-		}):Play()
-		task.delay(0.45, function()
-			ref.animating = false
-			syncHeartsToAttributes()
-		end)
+	if isReducedMotion() then
+		ref.animating = false
+		syncHeartsToAttributes()
 		return
 	end
-
+	-- Three weakening beats, then the line goes flat
 	task.spawn(function()
-		-- Phase 1: Pulse + tint Danger
-		ref.leftGlyph.ImageColor3 = P.Danger
-		ref.rightGlyph.ImageColor3 = P.Danger
-		TweenService:Create(ref.popScale, TweenInfo.new(0.14, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
-			Scale = 1.4,
-		}):Play()
-		task.wait(0.14)
-
-		-- Phase 2: Crack fracture down the middle
-		ref.crack.Visible = true
-		local shakeEnd = os.clock() + 0.36
-		local flip = 1
-		while os.clock() < shakeEnd do
-			flip = -flip
-			ref.inner.Position = UDim2.new(0.5, flip * 3, 0.5, (math.random() * 2 - 1) * 2)
-			ref.inner.Rotation = flip * 8
-			task.wait(0.04)
+		local t0 = os.clock()
+		while true do
+			local t = (os.clock() - t0) / 1.1
+			if t >= 1 or not ref.slot.Parent then break end
+			drawBeat(ref, (1 - t) * (0.35 + 0.65 * math.abs(math.cos(t * math.pi * 3))), P.DangerText)
+			RunService.RenderStepped:Wait()
 		end
-		ref.inner.Position = UDim2.fromScale(0.5, 0.5)
-		ref.inner.Rotation = 0
-
-		-- Phase 3: Split two halves apart + fade into empty Danger outline
-		local splitTi = TweenInfo.new(0.48, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-		TweenService:Create(ref.leftHalf, splitTi, {
-			Position = UDim2.new(0.5, -12, 0.5, 6),
-			Rotation = -24,
-		}):Play()
-		TweenService:Create(ref.rightHalf, splitTi, {
-			Position = UDim2.new(0.5, 12, 0.5, 6),
-			Rotation = 24,
-		}):Play()
-		TweenService:Create(ref.leftGlyph, splitTi, { ImageTransparency = 1 }):Play()
-		TweenService:Create(ref.rightGlyph, splitTi, { ImageTransparency = 1 }):Play()
-		TweenService:Create(ref.popScale, TweenInfo.new(0.32, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
-			Scale = 1.0,
-		}):Play()
-		task.delay(0.18, function()
-			if ref.crack and ref.crack.Parent then
-				ref.crack.Visible = false
-			end
-		end)
-
-		task.wait(0.52)
 		ref.animating = false
 		syncHeartsToAttributes()
 	end)
@@ -1777,10 +1581,6 @@ local function handleLifeLostEvent(payload: any)
 	local lostRef = if lostIdx >= 1 and lostIdx <= #heartSlots then heartSlots[lostIdx] else nil
 	if lostRef then
 		lostRef.animating = true
-		lostRef.leftHalf.Visible = true
-		lostRef.rightHalf.Visible = true
-		lostRef.leftGlyph.ImageTransparency = 0
-		lostRef.rightGlyph.ImageTransparency = 0
 	end
 
 	task.delay(1.45, function()
@@ -1815,7 +1615,7 @@ local function showObjectiveStepHint(hintText: string, accentSignal: boolean?)
 		return
 	end
 	objectiveHintLabel.Text = clean
-	objectiveHintLabel.TextColor3 = if accentSignal then P.Signal else P.Muted
+	objectiveHintLabel.TextColor3 = if accentSignal then P.Signal else P.Bone
 	objectiveHintActive = true
 	objectiveHintToken += 1
 	local tok = objectiveHintToken
@@ -1979,8 +1779,48 @@ local function updateActTimerDisplay()
 		local mins = math.floor(elapsed / 60)
 		local secs = elapsed % 60
 		actTimerInlineLabel.Text = string.format("%s  %02d:%02d", actStr, mins, secs)
-		actTimerInlineLabel.TextColor3 = P.Signal
+		actTimerInlineLabel.TextColor3 = P.Bone
 	end
+end
+
+-- Server text is "Calibrate 5 Dampeners (2/5) | Fuses (1/3)". The task is set large, its count becomes
+-- one lamp per unit, and the second task sits beside the lamps in small type.
+local function renderObjective(objT: TextLabel, raw: string)
+	local parts = string.split(raw, " | ")
+	local main = parts[1] or ""
+	local task_, done, total = string.match(main, "^(.-)%s*%((%d+)/(%d+)%)%s*$")
+	objT.Text = task_ or main
+
+	local side = table.concat(parts, "  ", 2)
+	side = string.gsub(side, "%((%d+/%d+)%)", "%1")
+	if objSideLabel then
+		objSideLabel.Text = string.upper(side)
+		objSideLabel.Visible = side ~= ""
+	end
+
+	if not objCountRow then return end
+	local lit = tonumber(done) or 0
+	local count = math.min(tonumber(total) or 0, 8)
+	for _, ch in ipairs(objCountRow:GetChildren()) do
+		if ch.Name == "Lamp" then ch:Destroy() end
+	end
+	for i = 1, count do
+		local on = i <= lit
+		local lamp = Instance.new("Frame")
+		lamp.Name = "Lamp"
+		lamp.LayoutOrder = i
+		lamp.Size = UDim2.fromOffset(14, 8)
+		lamp.BorderSizePixel = 0
+		lamp.BackgroundColor3 = if on then P.Signal else P.Bg
+		lamp.BackgroundTransparency = if on then 0 else 0.4
+		lamp.ZIndex = 6
+		lamp.Parent = objCountRow
+		local rim = Instance.new("UIStroke")
+		rim.Color = if on then P.Signal else P.Muted
+		rim.Thickness = 1
+		rim.Parent = lamp
+	end
+	objCountRow.Visible = count > 0 or side ~= ""
 end
 
 -- === Flat Terminal Touch Buttons ===
@@ -2077,16 +1917,16 @@ local function syncCasTouchButtons()
 	end
 end
 
--- === Hotbar Slot Styling (Flat Facility Terminal v3) ===
+-- === Hotbar Slot Styling (icon, key letter and status; no box) ===
 
 local function upgradeExistingSlotInPlace(slot: TextButton, indexText: string, iconId: string): ((boolean) -> (), TextLabel?)
-	-- Upgrades an existing static slot (e.g. Slot_Tuner) in-place to v3 flat terminal visuals
-	-- without destroying the slot or its Icon/Status children (keeping NoiseMeterController refs intact).
+	-- Restyles an existing static slot (e.g. Slot_Tuner) in place without destroying the slot or its
+	-- Icon/Status children (keeping NoiseMeterController refs intact).
 	slot.Text = ""
 	slot.AutoButtonColor = false
 	slot.Size = UDim2.fromOffset(64, 64)
 	slot.BackgroundColor3 = P.Panel
-	slot.BackgroundTransparency = 0.12
+	slot.BackgroundTransparency = 1
 	slot.BorderSizePixel = 0
 
 	for _, legacyName in ipairs({ "Title", "KeyHint", "RZ_ThemeGrunge", "RZ_ThemeScratches", "RZ_ThemeGradient", "UIAspectRatioConstraint" }) do
@@ -2114,7 +1954,7 @@ local function upgradeExistingSlotInPlace(slot: TextButton, indexText: string, i
 	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	stroke.Color = P.Stroke
 	stroke.Thickness = 1
-	stroke.Transparency = 0
+	stroke.Transparency = 1 -- NoiseMeterController lights the tuner's outline while it has news
 
 	local badge = slot:FindFirstChild("IndexBadge") :: Frame?
 	if not badge then
@@ -2122,22 +1962,15 @@ local function upgradeExistingSlotInPlace(slot: TextButton, indexText: string, i
 		badge.Name = "IndexBadge"
 		badge.Parent = slot
 	end
-	badge.Position = UDim2.fromOffset(4, 4)
+	badge.Position = UDim2.fromOffset(2, 0)
 	badge.Size = UDim2.fromOffset(18, 18)
-	badge.BackgroundColor3 = P.Bg
-	badge.BackgroundTransparency = 0
+	badge.BackgroundTransparency = 1
 	badge.BorderSizePixel = 0
 	badge.Active = false
 	badge.Interactable = false
 	badge.ZIndex = slot.ZIndex + 3
-	local badgeCorner = badge:FindFirstChildOfClass("UICorner") or Instance.new("UICorner")
-	badgeCorner.CornerRadius = UDim.new(0, 2)
-	badgeCorner.Parent = badge
-	local badgeStroke = badge:FindFirstChildOfClass("UIStroke") or Instance.new("UIStroke")
-	badgeStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	badgeStroke.Color = P.Stroke
-	badgeStroke.Thickness = 1
-	badgeStroke.Parent = badge
+	local badgeStroke = badge:FindFirstChildOfClass("UIStroke")
+	if badgeStroke then badgeStroke:Destroy() end
 
 	local badgeLbl = badge:FindFirstChild("IndexLabel") :: TextLabel?
 	if not badgeLbl then
@@ -2148,7 +1981,8 @@ local function upgradeExistingSlotInPlace(slot: TextButton, indexText: string, i
 	badgeLbl.BackgroundTransparency = 1
 	badgeLbl.Size = UDim2.fromScale(1, 1)
 	badgeLbl.Text = indexText
-	UiTheme.ApplyMono(badgeLbl, 12, P.Muted)
+	UiTheme.ApplyMono(badgeLbl, 13, P.Bone)
+	outlineText(badgeLbl)
 	badgeLbl.Active = false
 	badgeLbl.Interactable = false
 	badgeLbl.ZIndex = badge.ZIndex + 1
@@ -2180,7 +2014,8 @@ local function upgradeExistingSlotInPlace(slot: TextButton, indexText: string, i
 	status.AnchorPoint = Vector2.new(0.5, 1)
 	status.Position = UDim2.new(0.5, 0, 1, -3)
 	status.Size = UDim2.new(1, -6, 0, 14)
-	UiTheme.ApplyMono(status, 11, P.Muted)
+	UiTheme.ApplyMono(status, 12, P.Bone)
+	outlineText(status)
 	status.TextXAlignment = Enum.TextXAlignment.Center
 	status.TextYAlignment = Enum.TextYAlignment.Center
 	status.TextTruncate = Enum.TextTruncate.AtEnd
@@ -2199,24 +2034,9 @@ local function upgradeExistingSlotInPlace(slot: TextButton, indexText: string, i
 
 	UiTheme.ApplySelectionStyle(slot)
 
+	-- In use: the key letter lights up. The icon colour is set by whoever owns that tool's state.
 	local function setSelected(selected: boolean)
-		if selected then
-			slot.BackgroundColor3 = P.PanelHi
-			slot.BackgroundTransparency = 0.04
-			stroke.Color = P.Signal
-			stroke.Thickness = 1
-			badgeStroke.Color = P.Signal
-			badgeLbl.TextColor3 = P.Signal
-			activeBar.Visible = false
-		else
-			slot.BackgroundColor3 = P.Panel
-			slot.BackgroundTransparency = 0.12
-			stroke.Color = P.Stroke
-			stroke.Thickness = 1
-			badgeStroke.Color = P.Stroke
-			badgeLbl.TextColor3 = P.Muted
-			activeBar.Visible = false
-		end
+		badgeLbl.TextColor3 = if selected then P.Signal else P.Bone
 	end
 
 	return setSelected, badgeLbl
@@ -2299,10 +2119,8 @@ local function rebuildControlHintsForInput(mode: UiTheme.InputMode)
 end
 
 -- === Phone HUD ===
--- On touch the HUD gets out of the way of the view: the objective becomes plain right-aligned text in
--- the top-right corner (no panel), and the noise meter shrinks and sits under the hearts, which frees
--- the bottom-left corner for the thumbstick. Every touched property is saved first and restored on
--- keyboard or gamepad.
+-- On touch the noise meter moves up under the lives trace, which frees the bottom-left corner for the
+-- thumbstick. Every touched property is saved first and restored on keyboard or gamepad.
 local phoneDesign: { [Instance]: { [string]: any } } = setmetatable({}, { __mode = "k" }) :: any
 
 local function phoneSet(obj: Instance?, props: { [string]: any }, on: boolean)
@@ -2325,67 +2143,18 @@ applyPhoneHudLayout = function(isTouch: boolean)
 
 	local bl = hudGui:FindFirstChild("BottomLeftHud") :: Frame?
 	if bl then
-		-- 12 (LivesPanel top) + 42 (its height) + 8 gap
+		-- 14 (LivesPanel top) + 28 (its height) + 8 gap
 		phoneSet(bl, {
 			AnchorPoint = Vector2.new(0, 0),
-			Position = UDim2.new(0, 18, 0, 62),
-			Size = UDim2.fromOffset(200, 0),
-		}, isTouch)
-		local blPad = bl:FindFirstChildOfClass("UIPadding")
-		phoneSet(blPad, {
-			PaddingTop = UDim.new(0, 6),
-			PaddingBottom = UDim.new(0, 6),
-			PaddingLeft = UDim.new(0, 10),
-			PaddingRight = UDim.new(0, 10),
+			Position = UDim2.new(0, 10, 0, 50),
 		}, isTouch)
 		phoneSet(bl:FindFirstChildOfClass("UIListLayout"), { Padding = UDim.new(0, 3) }, isTouch)
 	end
 
 	local obj = hudGui:FindFirstChild("ObjectivePanel") :: Frame?
 	if obj then
-		phoneSet(obj, {
-			AnchorPoint = Vector2.new(1, 0),
-			Position = UDim2.new(1, -14, 0, 8),
-			Size = UDim2.new(0.42, 0, 0, 0), -- wide enough for "Calibrate 5 Dampeners (0/5) | Fuses (0/3)" on one line
-			BackgroundTransparency = 1,
-		}, isTouch)
-		local stroke = obj:FindFirstChild("RZ_ThemeStroke") or obj:FindFirstChildOfClass("UIStroke")
-		phoneSet(stroke, { Enabled = false }, isTouch)
-		for _, d in ipairs(obj:GetDescendants()) do
-			if d.Name == "GrungeBg" or d.Name == "RZ_ThemeScratches" or d.Name == "RZ_ThemeScanlines" then
-				phoneSet(d, { Visible = false }, isTouch)
-			end
-		end
-		local content = obj:FindFirstChild("ObjContent")
-		if content then
-			phoneSet(content:FindFirstChildOfClass("UIPadding"), {
-				PaddingTop = UDim.new(0, 0),
-				PaddingBottom = UDim.new(0, 0),
-				PaddingLeft = UDim.new(0, 0),
-				PaddingRight = UDim.new(0, 0),
-			}, isTouch)
-			phoneSet(content:FindFirstChildOfClass("UIListLayout"), {
-				HorizontalAlignment = Enum.HorizontalAlignment.Right,
-				Padding = UDim.new(0, 2),
-			}, isTouch)
-			phoneSet(content:FindFirstChild("ProgressTrack"), { Visible = false }, isTouch)
-			-- Without the panel the text sits on the 3D scene, so it gets a dark outline to keep its contrast
-			for _, n in ipairs({ "ObjectiveText", "StepHint" }) do
-				phoneSet(content:FindFirstChild(n), {
-					TextXAlignment = Enum.TextXAlignment.Right,
-					TextStrokeTransparency = 0.25,
-					TextStrokeColor3 = Color3.new(0, 0, 0),
-				}, isTouch)
-			end
-			local topRow = content:FindFirstChild("TopRow")
-			if topRow then
-				for _, d in ipairs(topRow:GetDescendants()) do
-					if d:IsA("TextLabel") then
-						phoneSet(d, { TextStrokeTransparency = 0.25, TextStrokeColor3 = Color3.new(0, 0, 0) }, isTouch)
-					end
-				end
-			end
-		end
+		phoneSet(obj, { Position = UDim2.new(1, -14, 0, 8) }, isTouch)
+		phoneSet(obj:FindFirstChild("ObjectiveText", true), { TextSize = 20 }, isTouch)
 	end
 end
 
@@ -2403,23 +2172,24 @@ local function applyInputModeLayout(mode: UiTheme.InputMode)
 		for _, ch in ipairs(hotbarFrame:GetChildren()) do
 			if ch:IsA("TextButton") then
 				ch.Size = UDim2.fromOffset(slotPx, slotPx)
+				-- A finger needs to see where the button is; a key press does not
+				ch.BackgroundTransparency = if isTouch then 0.45 else 1
 			end
 		end
 	end
 	if slotFlashlightBadgeLbl then
-		slotFlashlightBadgeLbl.Text = if isTouch then "1" elseif mode == "Gamepad" then "Y" else UiTheme.GetKeyLabel(Enum.KeyCode.F)
+		slotFlashlightBadgeLbl.Text = if isTouch then "" elseif mode == "Gamepad" then "Y" else UiTheme.GetKeyLabel(Enum.KeyCode.F)
 	end
 	if slotTunerBadgeLbl then
-		slotTunerBadgeLbl.Text = if isTouch then "2" elseif mode == "Gamepad" then "X" else UiTheme.GetKeyLabel(Enum.KeyCode.T)
+		slotTunerBadgeLbl.Text = if isTouch then "" elseif mode == "Gamepad" then "X" else UiTheme.GetKeyLabel(Enum.KeyCode.T)
 	end
 	if slotLureBadgeLbl then
-		slotLureBadgeLbl.Text = if isTouch then "3" elseif mode == "Gamepad" then "G" else UiTheme.GetKeyLabel(Enum.KeyCode.G)
-	end
-	if slotKeyBadgeLbl then
-		slotKeyBadgeLbl.Text = "4"
+		slotLureBadgeLbl.Text = if isTouch then "" elseif mode == "Gamepad" then "G" else UiTheme.GetKeyLabel(Enum.KeyCode.G)
 	end
 
 	applyPhoneHudLayout(isTouch)
+	refreshConditionalHudVisibility()
+	refreshPromptUi()
 
 	-- End card: on touch UiScaleController caps it below the top bar (RZ_FitSafeArea), which leaves the
 	-- stats box too short for its 4 lines. Trimming the paper margin gives that height back.
@@ -2466,11 +2236,11 @@ local function ensureObjectiveHintAndControlsUi()
 		oldTip.Visible = false
 	end
 
-	-- ===== 1. Top-Center One-Line Objective Card (folded ACT I  04:12, conditional 8s hint) =====
+	-- ===== 1. Top-right objective: outlined text, no panel, so the centre of the view stays clear =====
 	local objPanel = hudGui:FindFirstChild("ObjectivePanel") :: Frame?
 	if objPanel then
-		objPanel.AnchorPoint = Vector2.new(0.5, 0)
-		objPanel.Position = UDim2.new(0.5, 0, 0, 12)
+		objPanel.AnchorPoint = Vector2.new(1, 0)
+		objPanel.Position = UDim2.new(1, -22, 0, 14)
 		objPanel.Size = UDim2.new(0.36, 0, 0, 0)
 		objPanel.AutomaticSize = Enum.AutomaticSize.Y
 		objPanel.ClipsDescendants = false
@@ -2487,15 +2257,13 @@ local function ensureObjectiveHintAndControlsUi()
 			con.Name = "ObjectiveConstraint"
 			con.Parent = objPanel
 		end
-		con.MinSize = Vector2.new(300, 52)
-		con.MaxSize = Vector2.new(480, 180)
+		con.MinSize = Vector2.new(260, 0)
+		con.MaxSize = Vector2.new(400, 260)
 
-		UiTheme.ApplyPanel(objPanel, {
-			cornerRadius = 2,
-			strokeColor = P.Stroke,
-			strokeThickness = 1,
-			transparency = 0.12,
-		})
+		objPanel.BackgroundTransparency = 1
+		for _, ch in ipairs(objPanel:GetChildren()) do
+			if ch:IsA("UIStroke") then ch:Destroy() end
+		end
 
 		local actH = objPanel:FindFirstChild("ActHeader", true) :: TextLabel?
 		if actH then
@@ -2514,59 +2282,44 @@ local function ensureObjectiveHintAndControlsUi()
 		objContent.ZIndex = 5
 		objContent.Parent = objPanel
 
-		local pad = Instance.new("UIPadding")
-		pad.PaddingLeft = UDim.new(0, 14)
-		pad.PaddingRight = UDim.new(0, 14)
-		pad.PaddingTop = UDim.new(0, 9)
-		pad.PaddingBottom = UDim.new(0, 9)
-		pad.Parent = objContent
-
 		local vList = Instance.new("UIListLayout")
 		vList.FillDirection = Enum.FillDirection.Vertical
-		vList.HorizontalAlignment = Enum.HorizontalAlignment.Left
+		vList.HorizontalAlignment = Enum.HorizontalAlignment.Right
 		vList.Padding = UDim.new(0, 5)
 		vList.SortOrder = Enum.SortOrder.LayoutOrder
 		vList.Parent = objContent
 
-		-- TopRow: folded "ACT I  04:12" on the left; one-time [H] keycap + "TAPES 0/3" on the right
-		local topRow = Instance.new("Frame")
-		topRow.Name = "TopRow"
-		topRow.LayoutOrder = 1
-		topRow.Size = UDim2.new(1, 0, 0, 20)
-		topRow.BackgroundTransparency = 1
-		topRow.ZIndex = 6
-		topRow.Parent = objContent
-
-		local actTimerLbl = Instance.new("TextLabel")
-		actTimerLbl.Name = "ActTimerLabel"
-		actTimerLbl.Position = UDim2.fromOffset(0, 0)
-		actTimerLbl.Size = UDim2.new(0.52, 0, 1, 0)
-		actTimerLbl.BackgroundTransparency = 1
-		actTimerLbl.Text = "ACT I  00:00"
-		UiTheme.ApplyMono(actTimerLbl, 12, P.Signal)
-		actTimerLbl.TextXAlignment = Enum.TextXAlignment.Left
-		actTimerLbl.TextYAlignment = Enum.TextYAlignment.Center
-		actTimerLbl.TextTruncate = Enum.TextTruncate.AtEnd
-		actTimerLbl.ZIndex = 6
-		actTimerLbl.Parent = topRow
-		actTimerInlineLabel = actTimerLbl
-
+		-- Reference row under the task: [H] keycap, act clock, tape count. Shown with the hint, then recedes.
 		local topRight = Instance.new("Frame")
-		topRight.Name = "TopRight"
-		topRight.AnchorPoint = Vector2.new(1, 0.5)
-		topRight.Position = UDim2.new(1, 0, 0.5, 0)
-		topRight.Size = UDim2.new(0.48, 0, 1, 0)
+		topRight.Name = "TopRow"
+		topRight.LayoutOrder = 3
+		topRight.Size = UDim2.new(1, 0, 0, 20)
 		topRight.BackgroundTransparency = 1
 		topRight.ZIndex = 6
-		topRight.Parent = topRow
+		topRight.Parent = objContent
+		objDetailRow = topRight
 
 		local trLayout = Instance.new("UIListLayout")
 		trLayout.FillDirection = Enum.FillDirection.Horizontal
 		trLayout.HorizontalAlignment = Enum.HorizontalAlignment.Right
 		trLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-		trLayout.Padding = UDim.new(0, 8)
+		trLayout.Padding = UDim.new(0, 14)
 		trLayout.SortOrder = Enum.SortOrder.LayoutOrder
 		trLayout.Parent = topRight
+
+		local actTimerLbl = Instance.new("TextLabel")
+		actTimerLbl.Name = "ActTimerLabel"
+		actTimerLbl.LayoutOrder = 3
+		actTimerLbl.Size = UDim2.fromOffset(0, 18)
+		actTimerLbl.AutomaticSize = Enum.AutomaticSize.X
+		actTimerLbl.BackgroundTransparency = 1
+		actTimerLbl.Text = "ACT I  00:00"
+		UiTheme.ApplyMono(actTimerLbl, 13, P.Bone)
+		outlineText(actTimerLbl)
+		actTimerLbl.TextYAlignment = Enum.TextYAlignment.Center
+		actTimerLbl.ZIndex = 6
+		actTimerLbl.Parent = topRight
+		actTimerInlineLabel = actTimerLbl
 
 		-- One-time tiny keycap hint [H] for toggling controls
 		local hCap = UiTheme.MakeKeycap(topRight, UiTheme.GetKeyLabel(Enum.KeyCode.H))
@@ -2597,59 +2350,61 @@ local function ensureObjectiveHintAndControlsUi()
 		meta.AutomaticSize = Enum.AutomaticSize.X
 		meta.BackgroundTransparency = 1
 		meta.Text = "TAPES 0/3"
-		UiTheme.ApplyMono(meta, 12, P.Muted)
+		UiTheme.ApplyMono(meta, 13, P.Bone)
+		outlineText(meta)
 		meta.TextXAlignment = Enum.TextXAlignment.Right
 		meta.TextYAlignment = Enum.TextYAlignment.Center
 		meta.ZIndex = 6
 		meta.Parent = topRight
 
-		-- One-line objective (mono, max 2 lines, shrinks 14->12 then truncates)
+		-- The task itself is the only large text on the HUD; everything else here is support for it
 		local objT = Instance.new("TextLabel")
 		objT.Name = "ObjectiveText"
-		objT.LayoutOrder = 2
+		objT.LayoutOrder = 1
 		objT.Size = UDim2.new(1, 0, 0, 0)
 		objT.AutomaticSize = Enum.AutomaticSize.Y
 		objT.BackgroundTransparency = 1
-		objT.Text = "Stabilize acoustic dampeners (0/5)"
-		UiTheme.ApplyMono(objT, 14, P.Bone)
+		objT.Text = ""
+		UiTheme.ApplyHeader(objT, 22, P.Bone)
 		objT.TextWrapped = true
-		objT.TextTruncate = Enum.TextTruncate.AtEnd
-		objT.TextXAlignment = Enum.TextXAlignment.Left
+		objT.TextXAlignment = Enum.TextXAlignment.Right
 		objT.TextYAlignment = Enum.TextYAlignment.Top
+		outlineText(objT)
 		objT.ZIndex = 6
 		objT.Parent = objContent
-		local objTxtCon = Instance.new("UITextSizeConstraint")
-		objTxtCon.MinTextSize = 12
-		objTxtCon.MaxTextSize = 14
-		objTxtCon.Parent = objT
-		local objBoxCon = Instance.new("UISizeConstraint")
-		objBoxCon.MaxSize = Vector2.new(9999, 36)
-		objBoxCon.Parent = objT
 
-		-- Flat hairline progress bar (no gradients, sharp corners)
-		local pTrack = Instance.new("Frame")
-		pTrack.Name = "ProgressTrack"
-		pTrack.LayoutOrder = 3
-		pTrack.Size = UDim2.new(1, 0, 0, 4)
-		pTrack.BackgroundColor3 = P.Bg
-		pTrack.BorderSizePixel = 0
-		pTrack.ClipsDescendants = true
-		pTrack.ZIndex = 6
-		pTrack.Parent = objContent
-		local ptStroke = Instance.new("UIStroke")
-		ptStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-		ptStroke.Color = P.Stroke
-		ptStroke.Thickness = 1
-		ptStroke.Parent = pTrack
+		-- Count lamps (one per dampener, relay, breaker) with the secondary task beside them
+		local countRow = Instance.new("Frame")
+		countRow.Name = "CountRow"
+		countRow.LayoutOrder = 2
+		countRow.Size = UDim2.new(1, 0, 0, 18)
+		countRow.BackgroundTransparency = 1
+		countRow.ZIndex = 6
+		countRow.Parent = objContent
+		local countList = Instance.new("UIListLayout")
+		countList.FillDirection = Enum.FillDirection.Horizontal
+		countList.HorizontalAlignment = Enum.HorizontalAlignment.Right
+		countList.VerticalAlignment = Enum.VerticalAlignment.Center
+		countList.Padding = UDim.new(0, 4)
+		countList.SortOrder = Enum.SortOrder.LayoutOrder
+		countList.Parent = countRow
+		objCountRow = countRow
 
-		local pFill = Instance.new("Frame")
-		pFill.Name = "ProgressFill"
-		pFill.Size = UDim2.fromScale(0, 1)
-		pFill.BackgroundColor3 = P.Signal
-		pFill.BorderSizePixel = 0
-		pFill.ZIndex = 7
-		pFill.Parent = pTrack
-		objProgressFill = pFill
+		local side = Instance.new("TextLabel")
+		side.Name = "SideTask"
+		side.LayoutOrder = 0
+		side.Size = UDim2.fromOffset(0, 18)
+		side.AutomaticSize = Enum.AutomaticSize.X
+		side.BackgroundTransparency = 1
+		side.Text = ""
+		UiTheme.ApplyMono(side, 13, P.Bone)
+		outlineText(side)
+		side.ZIndex = 6
+		side.Parent = countRow
+		local sidePad = Instance.new("UIPadding")
+		sidePad.PaddingRight = UDim.new(0, 10)
+		sidePad.Parent = side
+		objSideLabel = side
 
 		-- Conditional objective HINT paragraph (shown 8s on objective change, then collapses)
 		local existingHint = Instance.new("TextLabel")
@@ -2659,18 +2414,14 @@ local function ensureObjectiveHintAndControlsUi()
 		existingHint.AutomaticSize = Enum.AutomaticSize.Y
 		existingHint.BackgroundTransparency = 1
 		existingHint.Text = ""
-		UiTheme.ApplyBody(existingHint, 13, P.Muted)
+		UiTheme.ApplyBody(existingHint, 15, P.Bone)
 		existingHint.TextWrapped = true
-		existingHint.TextTruncate = Enum.TextTruncate.AtEnd
-		existingHint.TextXAlignment = Enum.TextXAlignment.Left
+		existingHint.TextXAlignment = Enum.TextXAlignment.Right
 		existingHint.TextYAlignment = Enum.TextYAlignment.Top
+		outlineText(existingHint)
 		existingHint.Visible = false
 		existingHint.ZIndex = 6
 		existingHint.Parent = objContent
-		local hintCon = Instance.new("UITextSizeConstraint")
-		hintCon.MinTextSize = 12
-		hintCon.MaxTextSize = 14
-		hintCon.Parent = existingHint
 		objectiveHintLabel = existingHint
 
 		-- Embedded ROUTING CODE / PHASE SEQUENCE strip (conditional, hidden at rest)
@@ -2690,7 +2441,7 @@ local function ensureObjectiveHintAndControlsUi()
 
 		local stripLayout = Instance.new("UIListLayout")
 		stripLayout.FillDirection = Enum.FillDirection.Vertical
-		stripLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
+		stripLayout.HorizontalAlignment = Enum.HorizontalAlignment.Right
 		stripLayout.Padding = UDim.new(0, 4)
 		stripLayout.SortOrder = Enum.SortOrder.LayoutOrder
 		stripLayout.Parent = strip
@@ -2701,8 +2452,9 @@ local function ensureObjectiveHintAndControlsUi()
 		stripHdr.Size = UDim2.new(1, 0, 0, 14)
 		stripHdr.BackgroundTransparency = 1
 		stripHdr.Text = "ROUTING CODE"
-		UiTheme.ApplyMono(stripHdr, 12, P.Muted)
-		stripHdr.TextXAlignment = Enum.TextXAlignment.Left
+		UiTheme.ApplyMono(stripHdr, 13, P.Bone)
+		outlineText(stripHdr)
+		stripHdr.TextXAlignment = Enum.TextXAlignment.Right
 		stripHdr.TextYAlignment = Enum.TextYAlignment.Center
 		stripHdr.TextTruncate = Enum.TextTruncate.AtEnd
 		stripHdr.ZIndex = 6
@@ -2721,7 +2473,7 @@ local function ensureObjectiveHintAndControlsUi()
 
 		local chipsLayout = Instance.new("UIListLayout")
 		chipsLayout.FillDirection = Enum.FillDirection.Horizontal
-		chipsLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
+		chipsLayout.HorizontalAlignment = Enum.HorizontalAlignment.Right
 		chipsLayout.VerticalAlignment = Enum.VerticalAlignment.Center
 		chipsLayout.Wraps = true
 		chipsLayout.Padding = UDim.new(0, 4)
@@ -2757,19 +2509,12 @@ local function ensureObjectiveHintAndControlsUi()
 		bl.Size = UDim2.fromOffset(264, 0)
 		bl.AutomaticSize = Enum.AutomaticSize.Y
 		bl.ZIndex = 4
-		UiTheme.ApplyPanel(bl, {
-			cornerRadius = 2,
-			strokeColor = P.Stroke,
-			strokeThickness = 1,
-			transparency = 0.12,
-		})
-
-		local blPad = bl:FindFirstChildOfClass("UIPadding") or Instance.new("UIPadding")
-		blPad.PaddingLeft = UDim.new(0, 12)
-		blPad.PaddingRight = UDim.new(0, 12)
-		blPad.PaddingTop = UDim.new(0, 10)
-		blPad.PaddingBottom = UDim.new(0, 10)
-		blPad.Parent = bl
+		bl.BackgroundTransparency = 1
+		for _, ch in ipairs(bl:GetChildren()) do
+			if ch:IsA("UIStroke") or ch:IsA("UIPadding") or ch.Name == "GrungeBg" or ch.Name == "RZ_ThemeScratches" or ch.Name == "RZ_ThemeScanlines" then
+				ch:Destroy()
+			end
+		end
 
 		local blList = bl:FindFirstChildOfClass("UIListLayout") or Instance.new("UIListLayout")
 		blList.FillDirection = Enum.FillDirection.Vertical
@@ -2782,7 +2527,9 @@ local function ensureObjectiveHintAndControlsUi()
 		if np then
 			np.LayoutOrder = 1
 			np.BackgroundTransparency = 1
-			np.Size = UDim2.new(1, 0, 0, 36)
+			-- The gauge face (208 x 84) plus its reading line; the needle hub sits on the edge, so nothing may clip it
+			np.Size = UDim2.fromOffset(208, 106)
+			np.ClipsDescendants = false
 			for _, ch in ipairs(np:GetChildren()) do
 				if ch:IsA("UIStroke") or ch:IsA("UIPadding") or ch.Name == "GrungeBg" or ch.Name == "RZ_ThemeScratches" or ch.Name == "RZ_ThemeScanlines" then
 					ch:Destroy()
@@ -2819,21 +2566,43 @@ local function ensureObjectiveHintAndControlsUi()
 			staminaHostFrame = stamHost
 			stamHost.LayoutOrder = 2
 			stamHost.BackgroundTransparency = 1
-			stamHost.Size = UDim2.new(1, 0, 0, 36)
+			stamHost.Size = UDim2.fromOffset(208, 20)
 			stamHost.Visible = false -- Hidden at rest until stamina < 100%
 			for _, ch in ipairs(stamHost:GetChildren()) do
 				ch:Destroy()
 			end
-			local stamMeter = UiTheme.MakeMeter(stamHost, "StaminaMeter", "STAMINA", P.Signal)
-			stamMeter.Size = UDim2.new(1, 0, 0, 36)
-			stamMeter.ZIndex = 5
-			local trk = stamMeter:FindFirstChild("Track") :: Frame?
+			-- One word and one thin line: the length is the reading, so there is no percentage
+			local title = Instance.new("TextLabel")
+			title.Name = "Label"
+			title.BackgroundTransparency = 1
+			title.Position = UDim2.fromOffset(12, 0)
+			title.Size = UDim2.new(1, -24, 0, 14)
+			title.Text = "STAMINA"
+			UiTheme.ApplyMono(title, 12, P.Bone)
+			title.TextXAlignment = Enum.TextXAlignment.Left
+			outlineText(title)
+			title.ZIndex = 5
+			title.Parent = stamHost
+			staminaTitleLabel = title
+			staminaValueLabel = nil
+			local trk = Instance.new("Frame")
+			trk.Name = "Track"
+			trk.AnchorPoint = Vector2.new(0, 1)
+			trk.Position = UDim2.new(0, 12, 1, 0)
+			trk.Size = UDim2.new(1, -24, 0, 4)
+			trk.BackgroundColor3 = P.Bg
+			trk.BorderSizePixel = 0
+			trk.ZIndex = 5
+			trk.Parent = stamHost
 			staminaTrackFrame = trk
-			staminaFillFrame = if trk then trk:FindFirstChild("Fill") :: Frame? else nil
-			staminaValueLabel = stamMeter:FindFirstChild("Value") :: TextLabel?
-			staminaTitleLabel = stamMeter:FindFirstChild("Label") :: TextLabel?
-			if staminaFillFrame then staminaFillFrame.Size = UDim2.fromScale(1, 1) end
-			if staminaValueLabel then staminaValueLabel.Text = "100%" end
+			local fill = Instance.new("Frame")
+			fill.Name = "Fill"
+			fill.Size = UDim2.fromScale(1, 1)
+			fill.BackgroundColor3 = P.Bone
+			fill.BorderSizePixel = 0
+			fill.ZIndex = 6
+			fill.Parent = trk
+			staminaFillFrame = fill
 		end
 	end
 
@@ -2876,55 +2645,43 @@ local function ensureObjectiveHintAndControlsUi()
 
 		local existingKeySlot = hb:FindFirstChild("Slot_KeyItem")
 		if existingKeySlot then existingKeySlot:Destroy() end
-		local kSlot, kSetSel = UiTheme.MakeSlot(hb, "Slot_KeyItem", "4", "")
+		-- Only on screen while something is carried: an empty slot tells the player nothing
+		local kSlot = UiTheme.MakeSlot(hb, "Slot_KeyItem", "", "")
 		kSlot.LayoutOrder = 4
-		kSlot.Size = UDim2.fromOffset(64, 64)
 		kSlot.ZIndex = 5
-		slotKeySetSelected = kSetSel
-		local kBadge = kSlot:FindFirstChild("IndexBadge")
-		slotKeyBadgeLbl = if kBadge then kBadge:FindFirstChild("IndexLabel") :: TextLabel? else nil
+		kSlot.Visible = false
+		slotKeySetSelected = upgradeExistingSlotInPlace(kSlot, "", "")
+		slotKey = kSlot
 		slotKeyIcon = kSlot:FindFirstChild("Icon") :: ImageLabel?
-		if slotKeyIcon then
-			slotKeyIcon.Position = UDim2.new(0.5, 0, 0.48, 0)
-			slotKeyIcon.Size = UDim2.fromScale(0.50, 0.50)
+		slotKeyStatus = kSlot:FindFirstChild("Status") :: TextLabel?
+
+		-- Battery cells under the flashlight, read as a count instead of a percentage
+		if fSlot then
+			local st = fSlot:FindFirstChild("Status")
+			if st and st:IsA("TextLabel") then st.Visible = false end
+			local oldCells = fSlot:FindFirstChild("BatteryCells")
+			if oldCells then oldCells:Destroy() end
+			local cells = Instance.new("Frame")
+			cells.Name = "BatteryCells"
+			cells.AnchorPoint = Vector2.new(0.5, 1)
+			cells.Position = UDim2.new(0.5, 0, 1, -5)
+			cells.Size = UDim2.fromOffset(BATTERY_CELLS * 9 - 2, 7)
+			cells.BackgroundTransparency = 1
+			cells.ZIndex = fSlot.ZIndex + 3
+			cells.Parent = fSlot
+			table.clear(batteryCells)
+			for i = 1, BATTERY_CELLS do
+				local cell = Instance.new("Frame")
+				cell.Name = "Cell_" .. i
+				cell.Position = UDim2.fromOffset((i - 1) * 9, 0)
+				cell.Size = UDim2.fromOffset(7, 7)
+				cell.BorderSizePixel = 0
+				cell.BackgroundColor3 = P.Bone
+				cell.ZIndex = fSlot.ZIndex + 3
+				cell.Parent = cells
+				table.insert(batteryCells, cell)
+			end
 		end
-
-		local emptyBox = Instance.new("Frame")
-		emptyBox.Name = "EmptyIndicator"
-		emptyBox.AnchorPoint = Vector2.new(0.5, 0.5)
-		emptyBox.Position = UDim2.new(0.5, 0, 0.52, 0)
-		emptyBox.Size = UDim2.fromOffset(22, 22)
-		emptyBox.BackgroundColor3 = P.Bg
-		emptyBox.BackgroundTransparency = 0.25
-		emptyBox.BorderSizePixel = 0
-		emptyBox.Active = false
-		emptyBox.Interactable = false
-		emptyBox.ZIndex = kSlot.ZIndex + 1
-		emptyBox.Parent = kSlot
-		local ebCorner = Instance.new("UICorner")
-		ebCorner.CornerRadius = UDim.new(0, 2)
-		ebCorner.Parent = emptyBox
-		local ebStroke = Instance.new("UIStroke")
-		ebStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-		ebStroke.Color = P.Stroke
-		ebStroke.Thickness = 1
-		ebStroke.Transparency = 0.35
-		ebStroke.Parent = emptyBox
-		slotKeyEmptyBox = emptyBox
-
-		local kStatus = Instance.new("TextLabel")
-		kStatus.Name = "Status"
-		kStatus.BackgroundTransparency = 1
-		kStatus.AnchorPoint = Vector2.new(0.5, 1)
-		kStatus.Position = UDim2.new(0.5, 0, 1, -3)
-		kStatus.Size = UDim2.new(1, -6, 0, 14)
-		kStatus.Text = ""
-		UiTheme.ApplyMono(kStatus, 11, P.Muted)
-		kStatus.Active = false
-		kStatus.Interactable = false
-		kStatus.ZIndex = kSlot.ZIndex + 3
-		kStatus.Parent = kSlot
-		slotKeyStatus = kStatus
 	end
 
 	-- ===== 4. Restyle Exit Locker Button (flat terminal primary) =====
@@ -2944,6 +2701,7 @@ local function ensureObjectiveHintAndControlsUi()
 	if hintsPanel then
 		hintsPanel.AnchorPoint = Vector2.new(1, 1)
 		hintsPanel.Position = UDim2.new(1, -18, 1, -16)
+		hintsPanel.BackgroundTransparency = 1
 		hintsPanel.Size = UDim2.fromOffset(186, 0)
 		hintsPanel.AutomaticSize = Enum.AutomaticSize.Y
 		hintsPanel.Visible = false
@@ -2951,13 +2709,6 @@ local function ensureObjectiveHintAndControlsUi()
 		for _, ch in ipairs(hintsPanel:GetChildren()) do
 			ch:Destroy()
 		end
-		UiTheme.ApplyPanel(hintsPanel, {
-			cornerRadius = 2,
-			strokeColor = P.Stroke,
-			strokeThickness = 1,
-			transparency = 0.12,
-		})
-
 		local hContent = Instance.new("Frame")
 		hContent.Name = "HintsContent"
 		hContent.Size = UDim2.new(1, 0, 0, 0)
@@ -3379,6 +3130,353 @@ function HudController.UpdateLobbyBottomHint(hintText: string, accentColor: Colo
 	end
 end
 
+-- === Interaction Prompt ===
+-- One screen-space prompt for every ProximityPrompt: a key that sinks when pressed, the verb, the
+-- object, and a row of ticks that light up while the key is held. It replaces the default bubble, which
+-- floats on the machine and covers it. Only the drawing changes; keys, hold times and range stay the
+-- values on the ProximityPrompt.
+local PROMPT_TICKS = 12
+local KEY_TRAVEL = 4 -- how far the key sits proud of its base, in design px
+
+local promptGui: ScreenGui? = nil
+local promptBtn: TextButton? = nil
+local promptCap: Frame? = nil
+local promptKeyLabel: TextLabel? = nil
+local promptKeyImage: ImageLabel? = nil
+local promptAction: TextLabel? = nil
+local promptObject: TextLabel? = nil
+local promptTickRow: Frame? = nil
+local promptTicks: { Frame } = {}
+local shownPrompts: { ProximityPrompt } = {}
+local promptHoldStart = 0
+local promptHoldPrompt: ProximityPrompt? = nil
+local promptLitTicks = 0
+local promptScale: UIScale? = nil
+
+local function lightPromptTicks(n: number)
+	if n == promptLitTicks then return end
+	promptLitTicks = n
+	for i, tick in ipairs(promptTicks) do
+		tick.BackgroundColor3 = if i <= n then P.Signal else P.Muted
+		tick.BackgroundTransparency = if i <= n then 0 else 0.45
+	end
+end
+
+local function setPromptKeyDown(down: boolean)
+	if promptCap then
+		promptCap.Position = UDim2.fromOffset(0, if down then KEY_TRAVEL else 0)
+		promptCap.BackgroundColor3 = if down then P.PanelHi else P.Bone
+	end
+	if promptKeyLabel then promptKeyLabel.TextColor3 = if down then P.Bone else P.Bg end
+	if promptKeyImage then promptKeyImage.ImageColor3 = if down then P.Bone else P.Bg end
+end
+
+refreshPromptUi = function()
+	if not (promptGui and promptBtn and promptAction and promptObject and promptKeyLabel and promptKeyImage and promptTickRow and promptCap) then
+		return
+	end
+	local prompt = shownPrompts[#shownPrompts]
+	promptGui.Enabled = prompt ~= nil and not computeModalBlocking() and currentHudMode ~= "Cutscene"
+	if not prompt then return end
+
+	local isTouch = currentInputMode == "Touch"
+	local holds = prompt.HoldDuration > 0
+	promptAction.Text = sanitizeUiText(prompt.ActionText)
+	promptObject.Text = sanitizeUiText(prompt.ObjectText)
+	promptObject.Visible = prompt.ObjectText ~= ""
+	promptTickRow.Visible = holds
+
+	local glyph = if currentInputMode == "Gamepad" then UserInputService:GetImageForKeyCode(prompt.GamepadKeyCode) else ""
+	promptKeyImage.Image = glyph
+	promptKeyImage.Visible = glyph ~= ""
+	promptKeyLabel.Visible = glyph == ""
+	promptKeyLabel.Text = if isTouch
+		then (if holds then "HOLD" else "TAP")
+		elseif currentInputMode == "Gamepad" then string.gsub(prompt.GamepadKeyCode.Name, "^Button", "")
+		else UiTheme.GetKeyLabel(prompt.KeyboardKeyCode)
+	promptKeyLabel.TextSize = if #promptKeyLabel.Text > 2 then 14 else 20
+	;(promptCap.Parent :: Frame).Size = UDim2.fromOffset(if #promptKeyLabel.Text > 2 then 60 else 42, 42 + KEY_TRAVEL)
+
+	-- Touch: right of centre, in reach of the right thumb and clear of the caption above the hotbar.
+	-- Elsewhere: just under the dot, where the eye already is.
+	promptBtn.AnchorPoint = if isTouch then Vector2.new(0, 0.5) else Vector2.new(0.5, 0)
+	promptBtn.Position = if isTouch then UDim2.new(0.5, 40, 0.42, 0) else UDim2.new(0.5, 0, 0.5, 46)
+	promptBtn.Interactable = prompt.ClickablePrompt
+end
+
+local function buildPromptUi(playerGui: Instance)
+	local old = playerGui:FindFirstChild("RZ_PromptGui")
+	if old then old:Destroy() end
+
+	local sg = Instance.new("ScreenGui")
+	sg.Name = "RZ_PromptGui"
+	sg.DisplayOrder = 8
+	sg.ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets
+	sg.ResetOnSpawn = false
+	sg.Enabled = false
+	sg.Parent = playerGui
+	promptGui = sg
+
+	-- The whole prompt is the tap target
+	local btn = Instance.new("TextButton")
+	btn.Name = "Prompt"
+	btn.Text = ""
+	btn.AutoButtonColor = false
+	btn.Selectable = false -- the gamepad button acts directly; it must not steal menu focus
+	btn.BackgroundTransparency = 1
+	btn.AutomaticSize = Enum.AutomaticSize.X
+	btn.Size = UDim2.fromOffset(0, 60)
+	btn.Parent = sg
+	promptBtn = btn
+
+	local scale = Instance.new("UIScale")
+	scale.Name = "PromptScale"
+	scale.Parent = btn
+	promptScale = scale
+
+	local row = Instance.new("UIListLayout")
+	row.FillDirection = Enum.FillDirection.Horizontal
+	row.VerticalAlignment = Enum.VerticalAlignment.Center
+	row.SortOrder = Enum.SortOrder.LayoutOrder
+	row.Padding = UDim.new(0, 14)
+	row.Parent = btn
+
+	local base = Instance.new("Frame")
+	base.Name = "KeyBase"
+	base.LayoutOrder = 1
+	base.BackgroundTransparency = 1
+	base.Parent = btn
+	local well = Instance.new("Frame")
+	well.Name = "Well"
+	well.Position = UDim2.fromOffset(0, KEY_TRAVEL)
+	well.Size = UDim2.new(1, 0, 1, -KEY_TRAVEL)
+	well.BackgroundColor3 = P.Bg
+	well.BorderSizePixel = 0
+	well.Parent = base
+	local wellCorner = Instance.new("UICorner")
+	wellCorner.CornerRadius = UDim.new(0, 5)
+	wellCorner.Parent = well
+	local wellStroke = Instance.new("UIStroke")
+	wellStroke.Color = P.Bg
+	wellStroke.Thickness = 2
+	wellStroke.Parent = well
+
+	local cap = Instance.new("Frame")
+	cap.Name = "KeyCap"
+	cap.Size = UDim2.new(1, 0, 1, -KEY_TRAVEL)
+	cap.BorderSizePixel = 0
+	cap.ZIndex = 2
+	cap.Parent = base
+	local capCorner = Instance.new("UICorner")
+	capCorner.CornerRadius = UDim.new(0, 5)
+	capCorner.Parent = cap
+	promptCap = cap
+
+	local keyLbl = Instance.new("TextLabel")
+	keyLbl.Name = "Key"
+	keyLbl.BackgroundTransparency = 1
+	keyLbl.Size = UDim2.fromScale(1, 1)
+	UiTheme.ApplyHeader(keyLbl, 20, P.Bg)
+	keyLbl.TextXAlignment = Enum.TextXAlignment.Center
+	keyLbl.TextYAlignment = Enum.TextYAlignment.Center
+	keyLbl.ZIndex = 3
+	keyLbl.Parent = cap
+	promptKeyLabel = keyLbl
+
+	local keyImg = Instance.new("ImageLabel")
+	keyImg.Name = "Glyph"
+	keyImg.BackgroundTransparency = 1
+	keyImg.AnchorPoint = Vector2.new(0.5, 0.5)
+	keyImg.Position = UDim2.fromScale(0.5, 0.5)
+	keyImg.Size = UDim2.fromOffset(28, 28)
+	keyImg.ScaleType = Enum.ScaleType.Fit
+	keyImg.ZIndex = 3
+	keyImg.Parent = cap
+	promptKeyImage = keyImg
+
+	local col = Instance.new("Frame")
+	col.Name = "Words"
+	col.LayoutOrder = 2
+	col.BackgroundTransparency = 1
+	col.AutomaticSize = Enum.AutomaticSize.XY
+	col.Parent = btn
+	local colList = Instance.new("UIListLayout")
+	colList.SortOrder = Enum.SortOrder.LayoutOrder
+	colList.Padding = UDim.new(0, 1)
+	colList.Parent = col
+
+	local function words(name: string, order: number): TextLabel
+		local l = Instance.new("TextLabel")
+		l.Name = name
+		l.LayoutOrder = order
+		l.BackgroundTransparency = 1
+		l.AutomaticSize = Enum.AutomaticSize.XY
+		l.TextXAlignment = Enum.TextXAlignment.Left
+		l.TextStrokeColor3 = Color3.new(0, 0, 0)
+		l.TextStrokeTransparency = 0.3
+		l.Parent = col
+		return l
+	end
+	local action = words("Action", 1)
+	UiTheme.ApplyHeader(action, 22, P.Bone)
+	promptAction = action
+	local object = words("Object", 2)
+	UiTheme.ApplyMono(object, 14, P.Bone)
+	promptObject = object
+
+	local ticks = Instance.new("Frame")
+	ticks.Name = "HoldTicks"
+	ticks.LayoutOrder = 3
+	ticks.BackgroundTransparency = 1
+	ticks.Size = UDim2.fromOffset(PROMPT_TICKS * 10, 9)
+	ticks.Parent = col
+	promptTickRow = ticks
+	table.clear(promptTicks)
+	for i = 1, PROMPT_TICKS do
+		local tick = Instance.new("Frame")
+		tick.Name = "Tick_" .. i
+		tick.AnchorPoint = Vector2.new(0, 1)
+		tick.Position = UDim2.new(0, (i - 1) * 10, 1, 0)
+		tick.Size = UDim2.fromOffset(6, 5)
+		tick.BorderSizePixel = 0
+		tick.Parent = ticks
+		table.insert(promptTicks, tick)
+	end
+	promptLitTicks = -1
+	lightPromptTicks(0)
+	setPromptKeyDown(false)
+
+	local function fitPrompt()
+		local cam = workspace.CurrentCamera
+		if not (cam and promptScale) then return end
+		local vp = cam.ViewportSize
+		promptScale.Scale = math.clamp(math.min(vp.X / 1280, vp.Y / 720), 0.85, 1.5) -- 60 * 0.85 = 51 px tap height
+	end
+	fitPrompt()
+	local cam = workspace.CurrentCamera
+	if cam then cam:GetPropertyChangedSignal("ViewportSize"):Connect(fitPrompt) end
+
+	-- Tap or click drives the same hold the key does
+	local pressing: ProximityPrompt? = nil
+	local pressInput: InputObject? = nil
+	local function release()
+		if pressing then
+			pressing:InputHoldEnd()
+			pressing, pressInput = nil, nil
+		end
+	end
+	btn.InputBegan:Connect(function(input: InputObject)
+		if input.UserInputType ~= Enum.UserInputType.Touch and input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+		local prompt = shownPrompts[#shownPrompts]
+		if not prompt or pressing then return end
+		pressing, pressInput = prompt, input
+		prompt:InputHoldBegin()
+	end)
+	UserInputService.InputEnded:Connect(function(input: InputObject)
+		if input == pressInput then release() end
+	end)
+
+	local function adopt(inst: Instance)
+		if inst:IsA("ProximityPrompt") then
+			inst.Style = Enum.ProximityPromptStyle.Custom
+		end
+	end
+	workspace.DescendantAdded:Connect(adopt)
+	for _, d in ipairs(workspace:GetDescendants()) do
+		adopt(d)
+	end
+
+	local watching: { [ProximityPrompt]: RBXScriptConnection } = {}
+	ProximityPromptService.PromptShown:Connect(function(prompt: ProximityPrompt)
+		if prompt.Style ~= Enum.ProximityPromptStyle.Custom then return end
+		local at = table.find(shownPrompts, prompt)
+		if at then table.remove(shownPrompts, at) end
+		table.insert(shownPrompts, prompt)
+		if not watching[prompt] then
+			watching[prompt] = prompt.Changed:Connect(refreshPromptUi)
+		end
+		lightPromptTicks(0)
+		setPromptKeyDown(false)
+		refreshPromptUi()
+	end)
+	ProximityPromptService.PromptHidden:Connect(function(prompt: ProximityPrompt)
+		local at = table.find(shownPrompts, prompt)
+		if at then table.remove(shownPrompts, at) end
+		if watching[prompt] then
+			watching[prompt]:Disconnect()
+			watching[prompt] = nil
+		end
+		if pressing == prompt then release() end
+		if promptHoldPrompt == prompt then promptHoldPrompt = nil end
+		lightPromptTicks(0)
+		setPromptKeyDown(false)
+		refreshPromptUi()
+	end)
+	ProximityPromptService.PromptButtonHoldBegan:Connect(function(prompt: ProximityPrompt)
+		if prompt ~= shownPrompts[#shownPrompts] then return end
+		promptHoldPrompt = prompt
+		promptHoldStart = os.clock()
+		setPromptKeyDown(true)
+	end)
+	ProximityPromptService.PromptButtonHoldEnded:Connect(function(prompt: ProximityPrompt)
+		if prompt ~= promptHoldPrompt then return end
+		promptHoldPrompt = nil
+		lightPromptTicks(0)
+		setPromptKeyDown(false)
+	end)
+	ProximityPromptService.PromptTriggered:Connect(function(prompt: ProximityPrompt)
+		if prompt ~= shownPrompts[#shownPrompts] then return end
+		promptHoldPrompt = nil
+		lightPromptTicks(PROMPT_TICKS)
+		setPromptKeyDown(true)
+		task.delay(0.16, function()
+			if promptHoldPrompt then return end
+			lightPromptTicks(0)
+			setPromptKeyDown(false)
+		end)
+	end)
+
+	RunService.RenderStepped:Connect(function()
+		local prompt = promptHoldPrompt
+		if prompt and prompt.HoldDuration > 0 then
+			local frac = (os.clock() - promptHoldStart) / prompt.HoldDuration
+			lightPromptTicks(math.clamp(math.floor(frac * PROMPT_TICKS), 0, PROMPT_TICKS))
+		end
+	end)
+end
+
+-- The ring reticle drew a target over every scene. A dot marks the centre and nothing else; it keeps
+-- CursorController's colour, fade and hover scale because it follows the icon it stands in for.
+local function quietCrosshair(playerGui: Instance)
+	local gui = playerGui:WaitForChild("RZ_CrosshairGui", 20)
+	local root = if gui then gui:WaitForChild("CrosshairRoot", 5) else nil
+	local icon = if root then root:WaitForChild("ReticleIcon", 5) else nil
+	if not (icon and icon:IsA("ImageLabel")) then return end
+	icon.Image = ""
+	local dot = Instance.new("Frame")
+	dot.Name = "Dot"
+	dot.AnchorPoint = Vector2.new(0.5, 0.5)
+	dot.Position = UDim2.fromScale(0.5, 0.5)
+	dot.Size = UDim2.fromOffset(4, 4)
+	dot.BorderSizePixel = 0
+	dot.ZIndex = 6
+	dot.Parent = icon
+	local round = Instance.new("UICorner")
+	round.CornerRadius = UDim.new(1, 0)
+	round.Parent = dot
+	local rim = Instance.new("UIStroke")
+	rim.Color = Color3.new(0, 0, 0)
+	rim.Transparency = 0.5
+	rim.Parent = dot
+	local function follow()
+		dot.BackgroundColor3 = icon.ImageColor3
+		dot.BackgroundTransparency = icon.ImageTransparency
+	end
+	icon:GetPropertyChangedSignal("ImageColor3"):Connect(follow)
+	icon:GetPropertyChangedSignal("ImageTransparency"):Connect(follow)
+	follow()
+end
+
 function HudController.Init()
 	local playerGui = localPlayer:WaitForChild("PlayerGui")
 	lobbyGui = playerGui:WaitForChild("LobbyGui", 10) :: ScreenGui?
@@ -3603,6 +3701,8 @@ function HudController.Init()
 	refreshPhantomBadges()
 	refreshLureStockUi()
 	refreshKeyItemSlotUi()
+	buildPromptUi(playerGui)
+	task.spawn(quietCrosshair, playerGui)
 
 	-- Watch Challenge, Store, and Menu ScreenGuis to hide HUD hints, toasts, and controls when open
 	for _, ch in ipairs(playerGui:GetChildren()) do
@@ -3744,39 +3844,7 @@ function HudController.Init()
 			local rawObj = sanitizeUiText(tostring(payload.objectiveText or ""))
 			local objChanged = (rawObj ~= lastObjectiveTextKey)
 			if objT then
-				objT.Text = rawObj
-			end
-
-			if objProgressFill then
-				local frac = 0
-				if actNum == 1 then
-					frac = (tonumber(payload.dampenersDone) or 0) / math.max(1, tonumber(payload.dampenersTotal) or Config.DampenersTotal)
-				elseif actNum == 2 then
-					frac = (tonumber(payload.relaysDone) or 0) / math.max(1, tonumber(payload.relaysTotal) or Config.RelaysTotal)
-				elseif actNum == 3 then
-					if payload.exitUnlocked == true then
-						frac = 1
-					elseif payload.corePurgeReady == true then
-						frac = 0.9
-					else
-						local sbDone = tonumber(payload.subBreakersDone) or 0
-						local sbTot = math.max(1, tonumber(payload.subBreakersTotal) or Config.SubBreakersTotal)
-						local pDone = tonumber(payload.phaseDone) or 0
-						local pTot = math.max(1, tonumber(payload.phaseTotal) or Config.PhasePanelsTotal)
-						if sbDone < sbTot then
-							frac = 0.25 * (sbDone / sbTot)
-						else
-							frac = 0.25 + 0.65 * (pDone / pTot)
-						end
-					end
-				end
-				local targetFrac = math.clamp(frac, 0, 1)
-				objProgressFill.BackgroundColor3 = if actNum == 3 and payload.exitUnlocked ~= true then P.Danger else P.Signal
-				if isReducedMotion() then
-					objProgressFill.Size = UDim2.fromScale(targetFrac, 1)
-				else
-					UiTheme.Tween(objProgressFill, { Size = UDim2.fromScale(targetFrac, 1) }, 0.22)
-				end
+				renderObjective(objT, rawObj)
 			end
 
 			-- Show objective HINT paragraph for 8s only when objective or step hint changes

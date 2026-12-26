@@ -1,12 +1,11 @@
 --!strict
 -- StarterPlayerScripts.RZ_Client.FlashlightController
 -- Flashlight toggle [F], battery drain/regen, low-battery & fear/entity-stress output modulation
--- (respects ReduceFlashing & ReducedMotionEnabled), and a camera-aligned 3-layer handheld torch rig
+-- (respects ReduceFlashing & ReducedMotionEnabled), and a camera-aligned 2-layer handheld torch rig
 -- hosted on tiny invisible anchored BaseParts in workspace (never Terrain Attachments, which Roblox
 -- spatially culls far from origin):
---   1) Main shadow-casting hot-spot SpotLight (tight, bright 24-deg disc, 60-stud throw)
---   2) Shadowless soft penumbra SpotLight (54-deg warm cone edge, drops to shadow outside beam)
---   3) Shadowless forward-low near-field PointLight (restrained floor & foreground bounce)
+--   1) Main shadow-casting hot-spot SpotLight (the only shadow caster on the rig)
+--   2) Shadowless wide, dim spill SpotLight (soft edge that falls off into the dark)
 -- Zero camera motion (never writes Camera.CFrame or FieldOfView).
 
 local ContextActionService = game:GetService("ContextActionService")
@@ -27,26 +26,19 @@ local FlashlightController = {}
 
 -- === Optical rig constants (high-contrast handheld parabolic torch profile) ===
 -- Main beam (ONLY shadow-casting light on the rig; one per player is mobile-safe)
-local HOTSPOT_BRIGHTNESS = 40.0
-local HOTSPOT_ANGLE = 24
+local HOTSPOT_BRIGHTNESS = 8.0
+local HOTSPOT_ANGLE = 30
 local HOTSPOT_RANGE = 60
 
--- Soft penumbra / cone edge around the hot disc (shadowless; kept at mid level for r2 reach
--- while reduced slightly from 2.8 so dynamic cast shadows stay crisp and deep)
-local SPILL_BRIGHTNESS = 2.1
-local SPILL_ANGLE = 54
-local SPILL_RANGE = 36
-
--- Restrained near-field floor bounce (short range & fixed output so it never shines through
--- foreground props like Dampener #1 to erase their cast shadows on rear walls)
-local NEAR_FILL_BRIGHTNESS = 0.45
-local NEAR_FILL_RANGE = 10
+-- Wide dim spill around the hot core: gives the beam a soft edge without lifting the whole room
+local SPILL_BRIGHTNESS = 1.8
+local SPILL_ANGLE = 72
+local SPILL_RANGE = 34
 
 -- Slightly warm halogen palette for FL_Standard (preserves r2's high-luminance reach while
 -- contrasting warmly against cool shadows)
 local STANDARD_CORE_COLOR = Color3.fromRGB(255, 244, 220)
 local STANDARD_SPILL_COLOR = Color3.fromRGB(255, 218, 168)
-local STANDARD_FILL_COLOR = Color3.fromRGB(235, 206, 168)
 local LOW_BATTERY_SAG_COLOR = Color3.fromRGB(255, 196, 128)
 local STRESS_DRAIN_COLOR = Color3.fromRGB(210, 224, 220)
 
@@ -54,13 +46,12 @@ local STRESS_DRAIN_COLOR = Color3.fromRGB(210, 224, 220)
 -- Left-hand off-axis offset (-1.25 left, -0.62 down, -0.62 forward) stays clear of the avatar
 -- and creates strong shadow parallax rightward/upward across lit rear walls & doorways.
 local HANDHELD_OFFSET = Vector3.new(-1.25, -0.62, -0.62)
-local FILL_OFFSET = Vector3.new(-0.20, -0.75, -1.20)
 local FOCUS_RAY_DIST = 54
 local MIN_FOCUS_DIST = 2.4
 local MAX_FOCUS_DIST = 34.0
--- Guard only nose-to-wall (< 3.4 studs) so 4-5 stud dampeners/fuses keep full 40.0 shadow-casting punch
-local CLOSE_WALL_START_DIST = 3.4
-local CLOSE_WALL_SPAN = 2.2
+-- Ease the core down on close surfaces so a dampener at arm's length keeps its texture instead of burning white
+local CLOSE_WALL_START_DIST = 13
+local CLOSE_WALL_SPAN = 9
 local TELEPORT_SNAP_DIST = 3.5
 
 -- Skin preview lookup from Config.Cosmetics.Flashlights
@@ -99,8 +90,6 @@ local beamPart: Part? = nil
 local beamAttachment: Attachment? = nil
 local hotSpotLight: SpotLight? = nil
 local spillConeLight: SpotLight? = nil
-local fillPart: Part? = nil
-local nearFillLight: PointLight? = nil
 local dustPart: Part? = nil
 local dustEmitter: ParticleEmitter? = nil
 
@@ -197,10 +186,10 @@ local function findActiveSpotLight(char: Model?): SpotLight?
 	return nil
 end
 
-local function resolveBeamPalette(serverSpot: SpotLight?): (Color3, Color3, Color3)
+local function resolveBeamPalette(serverSpot: SpotLight?): (Color3, Color3)
 	local skinId = tostring(localPlayer:GetAttribute("Equipped_Flashlight") or "FL_Standard")
 	if skinId == "" or skinId == "FL_Standard" then
-		return STANDARD_CORE_COLOR, STANDARD_SPILL_COLOR, STANDARD_FILL_COLOR
+		return STANDARD_CORE_COLOR, STANDARD_SPILL_COLOR
 	end
 
 	local baseColor = skinColorById[skinId]
@@ -208,14 +197,13 @@ local function resolveBeamPalette(serverSpot: SpotLight?): (Color3, Color3, Colo
 		baseColor = serverSpot.Color
 	end
 	if not baseColor then
-		return STANDARD_CORE_COLOR, STANDARD_SPILL_COLOR, STANDARD_FILL_COLOR
+		return STANDARD_CORE_COLOR, STANDARD_SPILL_COLOR
 	end
 
-	-- Keep a hotter, slightly cleaner core while preserving the cosmetic skin's signature hue in the penumbra & fill
+	-- Keep a hotter, slightly cleaner core while preserving the cosmetic skin's signature hue in the spill
 	local coreColor = baseColor:Lerp(Color3.fromRGB(255, 250, 242), 0.24)
 	local spillColor = baseColor
-	local fillColor = baseColor:Lerp(Color3.fromRGB(235, 216, 190), 0.18)
-	return coreColor, spillColor, fillColor
+	return coreColor, spillColor
 end
 
 local function createEmitterPart(name: string, parent: Instance): Part
@@ -325,33 +313,6 @@ local function ensureLocalRig(): boolean
 		end
 	end
 
-	if not (fillPart and fillPart.Parent == folder) then
-		local exFill = folder:FindFirstChild("RZ_FP_FillPart")
-		if exFill and exFill:IsA("Part") then
-			fillPart = exFill
-		else
-			fillPart = createEmitterPart("RZ_FP_FillPart", folder)
-		end
-	end
-	local fPart = fillPart :: Part
-
-	if not (nearFillLight and nearFillLight.Parent == fPart) then
-		local exPl = fPart:FindFirstChild("RZ_FP_NearFill")
-		if exPl and exPl:IsA("PointLight") then
-			nearFillLight = exPl
-		else
-			local pl = Instance.new("PointLight")
-			pl.Name = "RZ_FP_NearFill"
-			pl.Shadows = false
-			pl.Range = NEAR_FILL_RANGE
-			pl.Brightness = NEAR_FILL_BRIGHTNESS
-			pl.Color = STANDARD_FILL_COLOR
-			pl.Enabled = false
-			pl.Parent = fPart
-			nearFillLight = pl
-		end
-	end
-
 	if not (dustPart and dustPart.Parent == folder) then
 		local exDust = folder:FindFirstChild("RZ_FP_DustPart")
 		if exDust and exDust:IsA("Part") then
@@ -396,9 +357,6 @@ local function setLocalRigEnabled(on: boolean)
 	end
 	if spillConeLight then
 		spillConeLight.Enabled = on
-	end
-	if nearFillLight then
-		nearFillLight.Enabled = on
 	end
 	if dustEmitter then
 		local allowDust = on and (localPlayer:GetAttribute("InMatch") == true) and Lighting.GlobalShadows
@@ -612,7 +570,6 @@ local function updateLocalRigFrame(dt: number)
 	setLocalCharacterShadowsMuted(char :: Model, isFirstPerson)
 
 	local beamCF: CFrame
-	local fillPos: Vector3
 	local dustPos: Vector3
 	local aimDist = FOCUS_RAY_DIST
 	local camJumped = false
@@ -643,43 +600,34 @@ local function updateLocalRigFrame(dt: number)
 		local focusPoint = camPos + camLook * focusDist
 		beamCF = CFrame.lookAt(beamOrigin, focusPoint, camCF.UpVector)
 
-		-- 3) Near-field floor fill offset slightly forward & low, clamped against opaque walls
-		local desiredFill = camCF:PointToWorldSpace(FILL_OFFSET)
-		fillPos = clampAgainstOpaqueNear(camPos, desiredFill - camPos, 0.25, 0.12)
-
-		-- 4) Dust motes centered mid-beam (pulled closer if facing a near wall so they never spawn behind it)
+		-- 3) Dust motes centered mid-beam (pulled closer if facing a near wall so they never spawn behind it)
 		local dustDist = math.clamp(aimDist * 0.58, 1.8, 5.2)
 		dustPos = camPos + camLook * dustDist
 	else
 		-- Third-person (e.g. Lobby Classic camera): anchor cleanly to Head looking forward, zero self-shadow
 		local baseCF = if headPart then headPart.CFrame else (cam :: Camera).CFrame
 		beamCF = baseCF * CFrame.new(-0.55, -0.32, -0.90)
-		fillPos = (baseCF * CFrame.new(-0.1, -0.65, -1.4)).Position
 		dustPos = (baseCF * CFrame.new(0, -0.1, -5.0)).Position
 	end
 
-	-- Gentle nose-to-wall exposure guard only inside 3.4 studs (keeps full 40.0 punch at 4-35+ studs;
-	-- no near-fill close boost so foreground shadows on rear walls stay crisp and deep)
+	-- Close-surface exposure guard (full output from 13 studs out)
 	local targetClose = math.clamp((CLOSE_WALL_START_DIST - aimDist) / CLOSE_WALL_SPAN, 0, 1)
 	if camJumped then
 		smoothClose = targetClose
 	else
 		smoothClose += (targetClose - smoothClose) * math.min(1, dt * 10)
 	end
-	local hotCloseScale = 1 - smoothClose * 0.32
-	local spillCloseScale = 1 - smoothClose * 0.22
-	local fillBounceScale = 1.0
+	local hotCloseScale = 1 - smoothClose * 0.62
+	local spillCloseScale = 1 - smoothClose * 0.45
 
 	local outputScale, rangeScale, warmSag, stressShift = stepOutputModulation(dt)
-	local coreBase, spillBase, fillBase = resolveBeamPalette(serverSpot)
+	local coreBase, spillBase = resolveBeamPalette(serverSpot)
 
 	local coreColor = coreBase
 	local spillColor = spillBase
-	local fillColor = fillBase
 	if warmSag > 0.001 then
 		coreColor = coreColor:Lerp(LOW_BATTERY_SAG_COLOR, warmSag * 0.75)
 		spillColor = spillColor:Lerp(LOW_BATTERY_SAG_COLOR, warmSag)
-		fillColor = fillColor:Lerp(LOW_BATTERY_SAG_COLOR, warmSag)
 	elseif stressShift > 0.001 then
 		coreColor = coreColor:Lerp(STRESS_DRAIN_COLOR, stressShift)
 		spillColor = spillColor:Lerp(STRESS_DRAIN_COLOR, stressShift * 0.8)
@@ -687,8 +635,6 @@ local function updateLocalRigFrame(dt: number)
 
 	local bPart = beamPart :: Part
 	bPart.CFrame = beamCF
-	local fPart = fillPart :: Part
-	fPart.CFrame = CFrame.new(fillPos)
 	local dPart = dustPart :: Part
 	dPart.CFrame = CFrame.new(dustPos)
 
@@ -705,12 +651,6 @@ local function updateLocalRigFrame(dt: number)
 	sc.Range = math.clamp(SPILL_RANGE * rangeScale, 10, 60)
 	sc.Angle = SPILL_ANGLE
 	sc.Enabled = true
-
-	local nf = nearFillLight :: PointLight
-	nf.Color = fillColor
-	nf.Brightness = NEAR_FILL_BRIGHTNESS * outputScale * fillBounceScale
-	nf.Range = math.clamp(NEAR_FILL_RANGE * (0.85 + 0.15 * rangeScale), 8, 60)
-	nf.Enabled = true
 
 	if dustEmitter then
 		local allowDust = (localPlayer:GetAttribute("InMatch") == true) and Lighting.GlobalShadows

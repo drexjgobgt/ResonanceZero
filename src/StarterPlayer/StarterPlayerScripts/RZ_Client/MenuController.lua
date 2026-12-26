@@ -1,6 +1,7 @@
 --!strict
 -- StarterPlayerScripts.RZ_Client.MenuController
--- Static MenuScene camera (zero breathing sway), Facility Terminal v3 + Paper Archive modals,
+-- Menu backdrop: a client-only corridor set lit only by this module, with a very slow camera push
+-- (no sway, held still under Reduced Motion). Facility Terminal v3 + Paper Archive modals,
 -- PreferredInput gamepad focus, persisted Settings & Archive via DataService.
 -- Title font choice: Oswald Bold (UiTheme.FontFaces.Title) is used for "RESONANCE ZERO" so the
 -- main menu reads like stenciled Sector 0 facility bulkhead signage in the base terminal layer,
@@ -10,6 +11,7 @@ local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("RZ_Shared")
@@ -28,6 +30,7 @@ local MenuController = {}
 
 local localPlayer = Players.LocalPlayer
 local menuGui: ScreenGui? = nil
+local backdropGui: ScreenGui? = nil
 local applyMenuLayout: () -> ()
 local bindMenuLayout: () -> ()
 local applyModalSizes: () -> ()
@@ -555,21 +558,390 @@ local function buildSettingsTab(tabName: string)
 	end
 end
 
+-- === Menu set ===
+-- A corridor far above the map, so no map light reaches it and every light in frame belongs to this
+-- module. The composition keeps the left third dark for the menu; the doorway is the focal point.
+local SET_ORIGIN = CFrame.new(0, 1400, 0)
+local CAM_POS = Vector3.new(1.4, 4.7, 4)
+local CAM_LOOK = Vector3.new(-12.6, 4.9, -44) -- yawed left so the doorway sits right of the menu column
+local CAM_FOV = 50
+local PUSH_STUDS = 3.2
+local PUSH_PERIOD = 64 -- seconds, there and back
+
+local menuSet: Folder? = nil
+local menuGrade: ColorCorrectionEffect? = nil
+local menuSetToken = 0
+local savedFov: number? = nil
+local hallLights: { [Light]: number } = {}
+local doorLights: { [Light]: number } = {}
+local figure: Model? = nil
+local figureRest: CFrame? = nil
+
+local function setPart(parent: Instance, name: string, size: Vector3, pos: Vector3, color: Color3, material: Enum.Material): Part
+	local p = Instance.new("Part")
+	p.Name = name
+	p.Size = size
+	p.CFrame = SET_ORIGIN * CFrame.new(pos)
+	p.Color = color
+	p.Material = material
+	p.Anchored = true
+	p.CanCollide = false
+	p.CanQuery = false
+	p.CanTouch = false
+	p.TopSurface = Enum.SurfaceType.Smooth
+	p.BottomSurface = Enum.SurfaceType.Smooth
+	p.Parent = parent
+	return p
+end
+
+local function stripClone(src: Instance): Instance
+	local c = src:Clone()
+	for _, d in ipairs(c:GetDescendants()) do
+		if d:IsA("Light") or d:IsA("LuaSourceContainer") then
+			d:Destroy()
+		elseif d:IsA("BasePart") then
+			d.Anchored = true
+			d.CanCollide = false
+			d.CanQuery = false
+			d.CanTouch = false
+		end
+	end
+	return c
+end
+
+local function addSpot(host: BasePart, face: Enum.NormalId, color: Color3, brightness: number, range: number, angle: number, shadows: boolean): SpotLight
+	local l = Instance.new("SpotLight")
+	l.Face = face
+	l.Color = color
+	l.Brightness = brightness
+	l.Range = range
+	l.Angle = angle
+	l.Shadows = shadows
+	l.Parent = host
+	return l
+end
+
+local function addPoint(host: BasePart, color: Color3, brightness: number, range: number): PointLight
+	local l = Instance.new("PointLight")
+	l.Color = color
+	l.Brightness = brightness
+	l.Range = range
+	l.Shadows = false
+	l.Parent = host
+	return l
+end
+
+local function placeModelCentre(model: Model, centre: CFrame)
+	local box = model:GetBoundingBox()
+	model:PivotTo(centre * box:ToObjectSpace(model:GetPivot()))
+end
+
+-- Reuses the transmitter console, cables and grime already in MenuScene; the set still reads without them.
+-- MenuScene sits 500 studs up and streams in part by part: ask for it, then clone only complete models.
+local MENU_SCENE_POS = Vector3.new(0, 501, -13)
+
+local function waitForParts(model: Instance, names: { string }, timeout: number): boolean
+	local deadline = os.clock() + timeout
+	repeat
+		local missing = false
+		for _, n in ipairs(names) do
+			if not model:FindFirstChild(n, true) then missing = true end
+		end
+		if not missing then return true end
+		task.wait(0.2)
+	until os.clock() > deadline
+	return false
+end
+
+local function dressMenuSet(root: Folder, token: number)
+	task.spawn(function()
+		pcall(function()
+			localPlayer:RequestStreamAroundAsync(MENU_SCENE_POS, 8)
+		end)
+	end)
+	local scene = workspace:WaitForChild("MenuScene", 20)
+	if token ~= menuSetToken or not scene then return end
+	local dressing = scene:WaitForChild("RZ_Dressing", 10)
+	local console = if dressing then dressing:WaitForChild("RZ_MNU_Transmitter_01", 10) else nil
+	if console then
+		waitForParts(console, { "tx_desk", "tx_crts", "tx_screens", "tx_reels", "tx_wave", "tx_vu", "tx_leds", "tx_mic" }, 12)
+	end
+	if token ~= menuSetToken then return end
+	if console and console:IsA("Model") then
+		local c = stripClone(console) :: Model
+		c.Parent = root
+		placeModelCentre(c, SET_ORIGIN * CFrame.new(6.9, 4.7, -20) * CFrame.Angles(0, math.rad(90), 0))
+		-- Only the waveform screen glows: it is the console's one accent, the rest is dead equipment
+		for _, d in ipairs(c:GetDescendants()) do
+			if d:IsA("BasePart") and (d.Name == "tx_vu" or d.Name == "tx_leds") then
+				d.Material = Enum.Material.SmoothPlastic
+				d.Color = if d.Name == "tx_vu" then Color3.fromRGB(120, 92, 52) else Color3.fromRGB(120, 30, 24)
+			end
+		end
+		local wave = c:FindFirstChild("tx_wave", true)
+		if wave and wave:IsA("BasePart") then
+			hallLights[addPoint(wave, UiTheme.Palette.Signal, 1.6, 13)] = 1.6
+		end
+	end
+	local tower = if dressing then dressing:FindFirstChild("RZ_MNU_SpeakerTower_R") else nil
+	if tower then
+		waitForParts(tower, { "spk_cab", "spk_cones", "spk_rings" }, 4)
+		if token ~= menuSetToken then return end
+	end
+	if tower and tower:IsA("Model") then
+		local c = stripClone(tower) :: Model
+		for _, d in ipairs(c:GetDescendants()) do
+			if d:IsA("BasePart") and (d.Name == "spk_glow" or d.Name == "spk_tip") then
+				d.Material = Enum.Material.Metal
+				d.Color = Color3.fromRGB(28, 26, 24)
+			end
+		end
+		c.Parent = root
+		placeModelCentre(c, SET_ORIGIN * CFrame.new(6.9, 5.4, -33) * CFrame.Angles(0, math.rad(118), 0))
+	end
+	local decals = scene:FindFirstChild("RZ_Decals")
+	local grime = if decals then decals:FindFirstChild("Decal_grime") else nil
+	local grimeDecal = if grime then grime:FindFirstChildOfClass("Decal") else nil
+	if grimeDecal then
+		for _, spec in ipairs({
+			{ pos = Vector3.new(8.35, 7, -11), size = Vector3.new(0.1, 8, 7) },
+			{ pos = Vector3.new(8.35, 7, -40), size = Vector3.new(0.1, 8, 7) },
+			{ pos = Vector3.new(-8.35, 7, -26), size = Vector3.new(0.1, 8, 7) },
+			{ pos = Vector3.new(-8.35, 7, -38), size = Vector3.new(0.1, 8, 7) },
+		}) do
+			local holder = setPart(root, "Grime", spec.size, spec.pos, Color3.new(), Enum.Material.SmoothPlastic)
+			holder.Transparency = 1
+			local d = grimeDecal:Clone()
+			d.Face = if spec.pos.X > 0 then Enum.NormalId.Left else Enum.NormalId.Right
+			d.Parent = holder
+		end
+	end
+
+	local scareModels = Shared:WaitForChild("ScareModels", 10)
+	local echo = if scareModels then scareModels:WaitForChild("RZ_ENT_EchoFallback", 10) else nil
+	if token ~= menuSetToken or not (echo and echo:IsA("Model")) then return end
+	local f = stripClone(echo) :: Model
+	for _, d in ipairs(f:GetDescendants()) do
+		if d:IsA("BasePart") then
+			if d.Name == "echo_body" then
+				d.Color = Color3.fromRGB(16, 16, 18)
+			else
+				d.Transparency = 1 -- a pure silhouette: no eyes, no glowing core
+			end
+		end
+	end
+	f.Name = "Figure"
+	f:ScaleTo(f:GetScale() * 0.86)
+	f.Parent = root
+	figure = f
+	if figureRest then
+		placeModelCentre(f, figureRest)
+	end
+end
+
+local function buildMenuSet(): Folder
+	local root = Instance.new("Folder")
+	root.Name = "RZ_MenuSet"
+
+	local concrete = Color3.fromRGB(74, 72, 68)
+	local dark = Color3.fromRGB(38, 37, 36)
+	local steel = Color3.fromRGB(52, 50, 48)
+	local rust = Color3.fromRGB(82, 58, 42)
+
+	setPart(root, "Floor", Vector3.new(18, 1, 76), Vector3.new(0, -0.5, -28), dark, Enum.Material.Concrete)
+	local walk = setPart(root, "Walkway", Vector3.new(5, 0.08, 56), Vector3.new(0, 0.04, -18), steel, Enum.Material.DiamondPlate)
+	walk.Reflectance = 0.04
+	setPart(root, "Ceiling", Vector3.new(18, 1, 76), Vector3.new(0, 11.5, -28), dark, Enum.Material.Metal)
+	setPart(root, "WallL", Vector3.new(1, 12, 76), Vector3.new(-9, 5.5, -28), concrete, Enum.Material.Concrete)
+	setPart(root, "WallR", Vector3.new(1, 12, 76), Vector3.new(9, 5.5, -28), concrete, Enum.Material.Concrete)
+	setPart(root, "WallNear", Vector3.new(18, 12, 1), Vector3.new(0, 5.5, 10), dark, Enum.Material.Concrete)
+	setPart(root, "WallFar", Vector3.new(18, 12, 1), Vector3.new(0, 5.5, -64), concrete, Enum.Material.Concrete)
+
+	-- Bulkhead with a doorway 7 wide and 10 high; the light behind it throws the figure's shadow down the hall
+	setPart(root, "BulkheadL", Vector3.new(5.5, 12, 1.4), Vector3.new(-6.25, 5.5, -44), steel, Enum.Material.CorrodedMetal)
+	setPart(root, "BulkheadR", Vector3.new(5.5, 12, 1.4), Vector3.new(6.25, 5.5, -44), steel, Enum.Material.CorrodedMetal)
+	setPart(root, "BulkheadTop", Vector3.new(7, 1.6, 1.4), Vector3.new(0, 10.6, -44), steel, Enum.Material.CorrodedMetal)
+	for _, x in ipairs({ -3.6, 3.6 }) do
+		setPart(root, "DoorJamb", Vector3.new(0.5, 10, 2.0), Vector3.new(x, 5, -43.9), dark, Enum.Material.Metal)
+	end
+
+	-- Ribs and overhead pipes give the hall a rhythm that shrinks toward the doorway
+	for i = 0, 4 do
+		local z = -4 - i * 9
+		setPart(root, "Rib", Vector3.new(0.9, 12, 1.1), Vector3.new(-8.2, 5.5, z), steel, Enum.Material.Metal)
+		if i ~= 2 then
+			setPart(root, "Rib", Vector3.new(0.9, 12, 1.1), Vector3.new(8.2, 5.5, z), steel, Enum.Material.Metal)
+		end
+		setPart(root, "Beam", Vector3.new(17, 0.9, 1.1), Vector3.new(0, 10.7, z), steel, Enum.Material.Metal)
+	end
+	for _, spec in ipairs({ { x = -6.4, y = 9.5, d = 1.0 }, { x = -5.1, y = 9.8, d = 0.5 }, { x = 6.6, y = 9.7, d = 0.7 } }) do
+		local pipe = setPart(root, "Pipe", Vector3.new(52, spec.d, spec.d), Vector3.new(spec.x, spec.y, -18), rust, Enum.Material.CorrodedMetal)
+		pipe.Shape = Enum.PartType.Cylinder
+		pipe.CFrame = pipe.CFrame * CFrame.Angles(0, math.rad(90), 0)
+	end
+
+	-- Light 1 (focal): lamp in the far room, aimed back up the hall
+	local far = setPart(root, "FarLamp", Vector3.new(0.4, 0.4, 0.4), Vector3.new(0.6, 9.4, -62), dark, Enum.Material.Metal)
+	far.CFrame = CFrame.lookAt(far.Position, (SET_ORIGIN * CFrame.new(0, 4, -20)).Position)
+	far.Transparency = 1
+	local amber = Color3.fromRGB(255, 138, 72)
+	doorLights[addSpot(far, Enum.NormalId.Front, amber, 3.4, 60, 75, true)] = 3.4
+	doorLights[addPoint(far, amber, 11, 26)] = 11
+
+	-- Light 2: one tired cold tube above the console
+	local tube = setPart(root, "Tube", Vector3.new(0.5, 0.25, 5), Vector3.new(3.2, 10.0, -19), Color3.fromRGB(96, 112, 110), Enum.Material.Neon)
+	hallLights[addSpot(tube, Enum.NormalId.Bottom, Color3.fromRGB(150, 190, 190), 2.6, 20, 120, false)] = 2.6
+
+	local air = setPart(root, "Air", Vector3.new(12, 8, 34), Vector3.new(1, 5, -20), dark, Enum.Material.SmoothPlastic)
+	air.Transparency = 1
+	local dust = Instance.new("ParticleEmitter")
+	dust.Name = "Dust"
+	dust.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+	dust.Color = ColorSequence.new(Color3.fromRGB(190, 170, 150))
+	dust.Size = NumberSequence.new(0.05)
+	dust.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.3, 0.55),
+		NumberSequenceKeypoint.new(0.7, 0.55), NumberSequenceKeypoint.new(1, 1),
+	})
+	dust.Lifetime = NumberRange.new(9, 14)
+	dust.Rate = 9
+	dust.Speed = NumberRange.new(0.05, 0.25)
+	dust.SpreadAngle = Vector2.new(180, 180)
+	dust.LightInfluence = 1
+	dust.Parent = air
+
+	local mistHost = setPart(root, "MistHost", Vector3.new(7, 1, 8), Vector3.new(0, 1.2, -48), dark, Enum.Material.SmoothPlastic)
+	mistHost.Transparency = 1
+	local mist = Instance.new("ParticleEmitter")
+	mist.Name = "Mist"
+	mist.Texture = "rbxasset://textures/particles/smoke_main.dds"
+	mist.Color = ColorSequence.new(Color3.fromRGB(150, 104, 78))
+	mist.Size = NumberSequence.new(5, 10)
+	mist.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.35, 0.86), NumberSequenceKeypoint.new(1, 1),
+	})
+	mist.Lifetime = NumberRange.new(9, 13)
+	mist.Rate = 3
+	mist.Speed = NumberRange.new(0.3, 0.7)
+	mist.EmissionDirection = Enum.NormalId.Back
+	mist.Rotation = NumberRange.new(0, 360)
+	mist.RotSpeed = NumberRange.new(-4, 4)
+	mist.LightInfluence = 0.6
+	mist.Parent = mistHost
+
+	return root
+end
+
+local function isCalm(): boolean
+	return settingsState.ReduceFlashing or GuiService.ReducedMotionEnabled
+end
+
+local function scaleLights(set: { [Light]: number }, k: number)
+	for l, base in pairs(set) do
+		l.Brightness = base * k
+	end
+end
+
+local function fadeLights(set: { [Light]: number }, k: number, sec: number)
+	for l, base in pairs(set) do
+		TweenService:Create(l, TweenInfo.new(sec, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), { Brightness = base * k }):Play()
+	end
+end
+
+-- Where the figure stands after each time the light drops. nil means the doorway is empty.
+local FIGURE_BEATS: { CFrame | false } = {
+	CFrame.new(0.5, 4.5, -47) * CFrame.Angles(0, math.rad(180), 0),
+	false,
+	CFrame.new(0.3, 4.5, -39) * CFrame.Angles(0, math.rad(168), math.rad(3)),
+	false,
+}
+
+local function moveFigure(beat: CFrame | false)
+	figureRest = SET_ORIGIN * (if beat then beat :: CFrame else CFrame.new(0, -60, 0))
+	local f = figure
+	if f and figureRest then
+		placeModelCentre(f, figureRest)
+	end
+end
+
+local function runMenuBeats(token: number)
+	local i = 1
+	while token == menuSetToken do
+		task.wait(if FIGURE_BEATS[i] then 12 else 7)
+		if token ~= menuSetToken then return end
+		i = i % #FIGURE_BEATS + 1
+		if isCalm() then
+			fadeLights(doorLights, 0, 1.4)
+			task.wait(1.7)
+			if token ~= menuSetToken then return end
+			moveFigure(FIGURE_BEATS[i])
+			fadeLights(doorLights, 1, 2.0)
+		else
+			for _, step in ipairs({ { 0.3, 0.07 }, { 0.9, 0.11 }, { 0, 0.62 } }) do
+				scaleLights(doorLights, step[1])
+				scaleLights(hallLights, 0.35 + step[1] * 0.65)
+				if step[1] == 0 then moveFigure(FIGURE_BEATS[i]) end
+				task.wait(step[2])
+				if token ~= menuSetToken then return end
+			end
+			scaleLights(hallLights, 1)
+			fadeLights(doorLights, 1, 0.5)
+		end
+	end
+end
+
+local function stopMenuCamera()
+	menuSetToken += 1
+	if camConn then
+		camConn:Disconnect()
+		camConn = nil
+	end
+	if menuSet then
+		menuSet:Destroy()
+		menuSet = nil
+	end
+	if menuGrade then
+		menuGrade:Destroy()
+		menuGrade = nil
+	end
+	table.clear(hallLights)
+	table.clear(doorLights)
+	figure = nil
+	figureRest = nil
+	local cam = workspace.CurrentCamera
+	if cam and savedFov then
+		cam.FieldOfView = savedFov
+	end
+	savedFov = nil
+end
+
 local function startMenuCamera()
-	if camConn then camConn:Disconnect() end
+	if camConn and menuSet and menuSet.Parent then return end -- already running: view state syncs call this often
+	stopMenuCamera()
 	local cam = workspace.CurrentCamera
 	if not cam then return end
+	savedFov = cam.FieldOfView
 	cam.CameraType = Enum.CameraType.Scriptable
+	cam.FieldOfView = CAM_FOV
 
-	local menuScene = workspace:FindFirstChild("MenuScene")
-	local startPt = if menuScene then menuScene:FindFirstChild("MenuCamStart") else nil
-	local targetPt = if menuScene then menuScene:FindFirstChild("MenuCamTarget") else nil
-	local basePos = if (startPt and startPt:IsA("BasePart")) then startPt.Position else Vector3.new(5.5, 507.2, 8.5)
-	local lookPos = if (targetPt and targetPt:IsA("BasePart")) then targetPt.Position else Vector3.new(-2.0, 506.5, -11.0)
-	local staticCf = CFrame.lookAt(basePos, lookPos)
-	cam.CFrame = staticCf
+	local token = menuSetToken
+	local root = buildMenuSet()
+	menuSet = root
+	moveFigure(FIGURE_BEATS[1])
+	root.Parent = workspace
+	task.spawn(dressMenuSet, root, token)
+	task.spawn(runMenuBeats, token)
 
-	-- Hold steady fixed framing in MenuScene (zero breathing sway for player comfort)
+	local grade = Instance.new("ColorCorrectionEffect")
+	grade.Name = "RZ_MenuGrade"
+	grade.Brightness = -0.03
+	grade.Contrast = 0.16
+	grade.Saturation = 0.12
+	grade.Parent = cam
+	menuGrade = grade
+
+	local base = SET_ORIGIN * CFrame.lookAt(CAM_POS, CAM_LOOK)
+	local startedAt = os.clock()
 	camConn = RunService.RenderStepped:Connect(function()
 		if not active then return end
 		local c = workspace.CurrentCamera
@@ -577,7 +949,14 @@ local function startMenuCamera()
 		if c.CameraType ~= Enum.CameraType.Scriptable then
 			c.CameraType = Enum.CameraType.Scriptable
 		end
-		c.CFrame = staticCf
+		local push = 0
+		if not GuiService.ReducedMotionEnabled then
+			push = (1 - math.cos((os.clock() - startedAt) * 2 * math.pi / PUSH_PERIOD)) * 0.5 * PUSH_STUDS
+		end
+		-- Push along the hall, not along the view axis, so the doorway stays where the layout expects it
+		c.CFrame = base + Vector3.new(0, 0, -push)
+		c.Focus = c.CFrame * CFrame.new(0, 0, -40)
+		if c.FieldOfView ~= CAM_FOV then c.FieldOfView = CAM_FOV end -- other modules reset the FOV while the lobby loads
 	end)
 end
 
@@ -593,6 +972,9 @@ function MenuController.SetActive(isActive: boolean)
 	if menuGui then
 		menuGui.Enabled = isActive
 	end
+	if backdropGui then
+		backdropGui.Enabled = isActive
+	end
 	if isActive then
 		closeAllModals()
 		CursorController.SetUnlockReason("Menu", true)
@@ -602,10 +984,7 @@ function MenuController.SetActive(isActive: boolean)
 	else
 		closeAllModals()
 		CursorController.SetUnlockReason("Menu", false)
-		if camConn then
-			camConn:Disconnect()
-			camConn = nil
-		end
+		stopMenuCamera()
 		local cam = workspace.CurrentCamera
 		if cam then
 			cam.CameraType = Enum.CameraType.Custom
@@ -618,75 +997,200 @@ function MenuController.SetActive(isActive: boolean)
 	end
 end
 
--- === Phone layout ===
--- The menu is designed on a 1280x720 canvas with the title stacked above the list. A phone in
--- landscape has ~280 px under the Roblox top bar, which cannot hold both at a readable scale, so on
--- touch the list starts just under the top bar and the title block moves to the right of the list.
-local menuDesign: { [string]: { pos: UDim2, size: UDim2, anchor: Vector2 } } = {}
-local MENU_LAYOUT_PARTS = { "TitleBlock", "MenuList", "MenuHint", "LeftBackdrop", "ModalRoot" }
-
+-- === Layout ===
+-- One left column: title, PLAY, then the quiet rows. A phone in landscape has ~300 px under the Roblox
+-- top bar, so there the title takes one line and the secondary rows sit two across.
 local function menuScale(): number
 	local g = menuGui
 	local s = if g then g:FindFirstChild("RZ_DeviceScale") else nil
 	return if s and s:IsA("UIScale") then math.max(s.Scale, 0.01) else 1
 end
 
+local function restyleMenuChrome(g: ScreenGui)
+	-- The shade and vignette live in their own gui that ignores every inset, so they reach the edges on notched phones.
+	local bg = Instance.new("ScreenGui")
+	bg.Name = "RZ_MenuBackdropGui"
+	bg.ScreenInsets = Enum.ScreenInsets.None
+	bg.DisplayOrder = g.DisplayOrder - 1
+	bg.ResetOnSpawn = false
+	bg.Enabled = false
+	local shade = Instance.new("Frame")
+	shade.Name = "Shade"
+	shade.Size = UDim2.fromScale(0.62, 1)
+	shade.BackgroundColor3 = UiTheme.Palette.Bg
+	shade.BorderSizePixel = 0
+	shade.Parent = bg
+	local grad = Instance.new("UIGradient")
+	grad.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.06), NumberSequenceKeypoint.new(0.45, 0.24), NumberSequenceKeypoint.new(1, 1),
+	})
+	grad.Parent = shade
+	local vignette = g:FindFirstChild("MenuVignette")
+	if vignette and vignette:IsA("GuiObject") then
+		vignette.Parent = bg
+	end
+	bg.Parent = g.Parent
+	backdropGui = bg
+
+	for _, name in ipairs({ "LeftBackdrop", "BackdropFeedLabel", "BackdropBracketTR", "BackdropBracketBR" }) do
+		local o = g:FindFirstChild(name)
+		if o and o:IsA("GuiObject") then
+			o.Visible = false
+		end
+	end
+
+	local hint = g:FindFirstChild("MenuHint")
+	if hint and hint:IsA("TextLabel") then
+		hint.Text = "Co-op for 1 to 6 players. Headphones recommended."
+		hint.TextScaled = false
+		hint.TextXAlignment = Enum.TextXAlignment.Left
+		UiTheme.ApplyBody(hint, 15, UiTheme.Palette.Bone)
+		hint.TextTransparency = 0.15
+	end
+	local title = g:FindFirstChild("TitleBlock")
+	local freq = if title then title:FindFirstChild("FreqText", true) else nil
+	if freq and freq:IsA("TextLabel") then
+		freq.Text = "0.0 Hz // IT HUNTS BY SOUND"
+		freq.TextScaled = false
+		freq.TextSize = 16
+		local c = freq:FindFirstChildOfClass("UITextSizeConstraint")
+		if c then c:Destroy() end
+	end
+	local name = if title then title:FindFirstChild("GameTitle") else nil
+	if name and name:IsA("TextLabel") then
+		name.TextScaled = false
+		name.TextWrapped = false
+		name.LineHeight = 0.92
+		name.TextXAlignment = Enum.TextXAlignment.Left
+		name.TextYAlignment = Enum.TextYAlignment.Top
+		local c = name:FindFirstChildOfClass("UITextSizeConstraint")
+		if c then c:Destroy() end
+	end
+	local list = g:FindFirstChild("MenuList")
+	if list then
+		-- The designed min/max sizes belong to the old fixed column; this module sizes the rows now
+		for _, d in ipairs(list:GetDescendants()) do
+			if d:IsA("UISizeConstraint") then d:Destroy() end
+		end
+	end
+end
+
 applyMenuLayout = function()
 	local g = menuGui
 	if not g then return end
-	for _, name in ipairs(MENU_LAYOUT_PARTS) do
-		local o = g:FindFirstChild(name)
-		if o and o:IsA("GuiObject") and not menuDesign[name] then
-			menuDesign[name] = { pos = o.Position, size = o.Size, anchor = o.AnchorPoint }
-		end
-	end
-	local touch = UiTheme.GetPreferredInput() == "Touch"
-	for name, d in pairs(menuDesign) do
-		local o = g:FindFirstChild(name)
-		if o and o:IsA("GuiObject") then
-			o.Position, o.Size, o.AnchorPoint = d.pos, d.size, d.anchor
-		end
-	end
-	local listLayout = g:FindFirstChild("MenuList") and (g :: any).MenuList:FindFirstChildOfClass("UIListLayout")
-	if listLayout then
-		-- 8 between rows on desktop; 4 on touch so six 44-unit rows fit under a phone's top bar
-		listLayout.Padding = UDim.new(0, if touch then 4 else 8)
-	end
 	applyModalSizes()
-	if not touch then return end
 
-	-- Design units below the top bar (the menu gui ignores the inset, so it starts at the screen top)
-	local top = math.ceil(GuiService.TopbarInset.Max.Y / menuScale()) + 4
-	local list = g:FindFirstChild("MenuList")
+	local input = UiTheme.GetPreferredInput()
+	local touch = input == "Touch"
+	local s = menuScale()
+	local w, h = g.AbsoluteSize.X / s, g.AbsoluteSize.Y / s
+	if w < 1 or h < 1 then return end
+	local top = math.ceil(GuiService.TopbarInset.Max.Y / s) + 4 -- the menu gui starts at the screen top
+	local compact = h < 600
+	local left = if input == "Gamepad" then math.max(60, w * 0.055) elseif compact then 36 else 60
+	local colW = if compact then 336 else 340
+	local y = if compact then top else math.max(top, h * 0.1)
+
 	local title = g:FindFirstChild("TitleBlock")
-	local hint = g:FindFirstChild("MenuHint")
-	local backdrop = g:FindFirstChild("LeftBackdrop")
-	local listX = 44
-	local listW = 276
-	if list and list:IsA("GuiObject") then
-		listX = list.Position.X.Offset
-		listW = list.Size.X.Offset
-		list.Position = UDim2.fromOffset(listX, top)
-		list.Size = UDim2.fromOffset(listW, list.Size.Y.Offset - 20)
-	end
-	local rightX = listX + listW + 32
+	local name = if title then title:FindFirstChild("GameTitle") else nil
+	local sub = if title then title:FindFirstChild("FreqSubRow") else nil
+	local wave = if sub then sub:FindFirstChild("TitleWaveform") else nil
+	local titleSize = if compact then 44 else 86
+	local titleH = if compact then 48 else 164
 	if title and title:IsA("GuiObject") then
-		title.Position = UDim2.fromOffset(rightX, top)
+		title.AnchorPoint = Vector2.zero
+		title.Position = UDim2.fromOffset(left, y)
+		title.Size = UDim2.fromOffset(colW + 60, titleH + 44)
 	end
+	if name and name:IsA("TextLabel") then
+		name.Text = if compact then "RESONANCE ZERO" else "RESONANCE\nZERO"
+		name.TextSize = titleSize
+		name.Size = UDim2.new(1, 0, 0, titleH)
+	end
+	if sub and sub:IsA("GuiObject") then
+		sub.Position = UDim2.fromOffset(2, titleH + 6)
+	end
+	if wave and wave:IsA("GuiObject") then
+		wave.Visible = not compact
+	end
+	y += titleH + (if compact then 32 else 66)
+
+	local list = g:FindFirstChild("MenuList")
+	if list and list:IsA("GuiObject") then
+		local gap = if compact then 6 else 4
+		local rowH = math.max(44, math.ceil(44 / s)) -- never under 44 real px: some tablets do not report Touch
+		local playH = if compact then math.max(rowH, 50) else 64
+		local rows = if compact then 3 else 5
+		list.AnchorPoint = Vector2.zero
+		list.Position = UDim2.fromOffset(left, y)
+		list.Size = UDim2.fromOffset(colW, playH + rows * (rowH + gap) + 12)
+		local layout = list:FindFirstChildOfClass("UIListLayout")
+		if layout then
+			layout.FillDirection = Enum.FillDirection.Horizontal
+			layout.Wraps = true
+			layout.HorizontalAlignment = Enum.HorizontalAlignment.Left
+			layout.VerticalAlignment = Enum.VerticalAlignment.Top
+			layout.Padding = UDim.new(0, gap)
+		end
+		for _, row in ipairs(list:GetChildren()) do
+			if row:IsA("Frame") then
+				local btn = row:FindFirstChildOfClass("TextButton")
+				local isPlay = row.Name == "Row_Btn_Play"
+				row.Size = if isPlay
+					then UDim2.fromOffset(colW, playH)
+					elseif compact then UDim2.fromOffset((colW - gap) / 2, rowH)
+					else UDim2.fromOffset(colW, rowH)
+				if btn then
+					btn.Size = UDim2.fromScale(1, 1)
+					if not isPlay then
+						-- Touch has no hover, so the rows need a visible body to read as buttons
+						local t = if touch then 0.35 else 1
+						btn.BackgroundTransparency = t
+						btn:SetAttribute("RZ_BaseTrans", t)
+						local lbl = btn:FindFirstChild("Label")
+						if lbl and lbl:IsA("TextLabel") then
+							lbl.Position = UDim2.fromOffset(if touch then 14 else 2, 0)
+							lbl.TextSize = if compact then 17 else 21
+						end
+					end
+				end
+			end
+		end
+	end
+
+	local hint = g:FindFirstChild("MenuHint")
 	if hint and hint:IsA("GuiObject") then
-		hint.AnchorPoint = Vector2.new(0, 0)
-		hint.Position = UDim2.fromOffset(rightX, top + 104)
+		hint.AnchorPoint = Vector2.new(0, 1)
+		hint.Position = UDim2.new(0, left + 2, 1, -(if compact then 12 else math.max(28, h * 0.055)))
+		hint.Size = UDim2.fromOffset(colW + 160, 24)
 	end
-	if backdrop and backdrop:IsA("GuiObject") then
-		-- the title now sits right of the list: widen the dark backdrop so it stays on a calm surface
-		backdrop.Size = UDim2.new(0, rightX + 320, 1, 0)
+	-- Read from a sofa: nothing on a TV goes under 24 real px
+	local smallText = if input == "Gamepad" then 18 else 16
+	local freq = if sub then sub:FindFirstChild("FreqText", true) else nil
+	if freq and freq:IsA("TextLabel") then freq.TextSize = smallText end
+	if hint and hint:IsA("TextLabel") then hint.TextSize = smallText end
+	-- ApplyButton and ApplyBody cap text with a size constraint, which would shrink the sizes set here
+	for _, root in ipairs({ list, hint }) do
+		if root then
+			for _, d in ipairs(root:GetDescendants()) do
+				if d:IsA("UITextSizeConstraint") then d:Destroy() end
+			end
+		end
 	end
+
 	local modalRoot = g:FindFirstChild("ModalRoot")
 	if modalRoot and modalRoot:IsA("GuiObject") then
-		-- modals are sized as a share of ModalRoot: keep that area under the top bar so headers and
-		-- close buttons are never behind the Roblox menu buttons
-		modalRoot.Position = UDim2.fromOffset(0, top)
-		modalRoot.Size = UDim2.new(1, 0, 1, -top)
+		-- modals are sized as a share of ModalRoot: on touch keep that area under the top bar so headers
+		-- and close buttons are never behind the Roblox menu buttons
+		modalRoot.Position = if touch then UDim2.fromOffset(0, top) else UDim2.fromOffset(0, 0)
+		modalRoot.Size = if touch then UDim2.new(1, 0, 1, -top) else UDim2.fromScale(1, 1)
+		local closeSize = math.max(44, math.ceil(44 / s))
+		for _, modal in ipairs(modalRoot:GetChildren()) do
+			local closeBtn = modal:FindFirstChild("Btn_Close")
+			if closeBtn and closeBtn:IsA("GuiObject") then
+				closeBtn.Size = UDim2.fromOffset(closeSize, closeSize)
+			end
+		end
 	end
 end
 
@@ -708,6 +1212,7 @@ bindMenuLayout = function()
 	if not g then return end
 	applyMenuLayout()
 	GuiService:GetPropertyChangedSignal("TopbarInset"):Connect(applyMenuLayout)
+	g:GetPropertyChangedSignal("AbsoluteSize"):Connect(applyMenuLayout)
 	local function watchScale(s: Instance)
 		if s:IsA("UIScale") and s.Name == "RZ_DeviceScale" then
 			s:GetPropertyChangedSignal("Scale"):Connect(applyMenuLayout)
@@ -718,12 +1223,40 @@ bindMenuLayout = function()
 	g.ChildAdded:Connect(watchScale)
 end
 
+-- PLAY is the only filled control on the screen: bone fill, ink text (the brush highlight from DESIGN.md).
+local function stylePlayButton(btn: TextButton)
+	local function setState(prefix: string, c: Color3, t: number)
+		btn:SetAttribute("RZ_" .. prefix .. "BgR", c.R)
+		btn:SetAttribute("RZ_" .. prefix .. "BgG", c.G)
+		btn:SetAttribute("RZ_" .. prefix .. "BgB", c.B)
+		btn:SetAttribute("RZ_" .. prefix .. "Trans", t)
+	end
+	setState("Base", UiTheme.Palette.Bone, 0)
+	setState("Hover", Color3.fromRGB(240, 236, 226), 0)
+	setState("Press", Color3.fromRGB(182, 177, 165), 0)
+	btn.BackgroundColor3 = UiTheme.Palette.Bone
+	btn.BackgroundTransparency = 0
+	-- The shared selection outline is bone, which disappears on a bone button: mark focus in Signal instead
+	local stroke = btn:FindFirstChildOfClass("UIStroke")
+	if stroke then
+		btn.SelectionGained:Connect(function()
+			stroke.Color = UiTheme.Palette.Signal
+			stroke.Thickness = 4
+		end)
+		btn.SelectionLost:Connect(function()
+			stroke.Color = UiTheme.Palette.Bone
+			stroke.Thickness = 1
+		end)
+	end
+end
+
 function MenuController.Init()
 	local playerGui = localPlayer:WaitForChild("PlayerGui")
 	menuGui = playerGui:WaitForChild("MainMenuGui", 10) :: ScreenGui?
 	if not menuGui then return end
 
 	UiTheme.ApplySelectionStyle(menuGui)
+	restyleMenuChrome(menuGui)
 
 	-- Wire Facility Terminal v3 menu buttons (PLAY primary, secondary rows plain)
 	local menuList = menuGui:FindFirstChild("MenuList")
@@ -733,15 +1266,16 @@ function MenuController.Init()
 				local btn = desc
 				local isPrimary = (btn.Name == "Btn_Play")
 				UiTheme.ApplyButton(btn, nil, {
-					variant = if isPrimary then "primary" else "secondary",
+					variant = if isPrimary then "primary" else "ghost",
 					cornerRadius = 2,
-					strokeColor = if isPrimary then UiTheme.Palette.Bone else UiTheme.Palette.Stroke,
+					textColor = if isPrimary then UiTheme.Palette.Ink else UiTheme.Palette.Bone,
 				})
+				if isPrimary then stylePlayButton(btn) end
 				local icon = btn:FindFirstChild("Icon")
 				if icon and icon:IsA("ImageLabel") then
 					if isPrimary then
 						icon.Image = UiTheme.Icons.play
-						icon.ImageColor3 = UiTheme.Palette.Bone
+						icon.ImageColor3 = UiTheme.Palette.Ink
 						icon.Visible = true
 					else
 						icon.Visible = false
@@ -750,7 +1284,8 @@ function MenuController.Init()
 				local lbl = btn:FindFirstChild("Label")
 				if lbl and lbl:IsA("TextLabel") then
 					lbl.FontFace = UiTheme.FontFaces.Button
-					lbl.TextColor3 = UiTheme.Palette.Bone
+					lbl.TextColor3 = if isPrimary then UiTheme.Palette.Ink else UiTheme.Palette.Bone
+					if isPrimary then lbl.TextSize = 28 end
 				end
 
 				btn.MouseEnter:Connect(function()

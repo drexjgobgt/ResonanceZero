@@ -30,15 +30,7 @@ local currentMatchState = ""
 -- Fear peripheral vignette (dedicated frame inside OverlayFxGui, never collides with ChaseVignette)
 local fearVignetteEdges: { Frame } = {}
 
--- Volumetric shaft + haze bundle: stretched additive feathered Beam cone + pre-warmed additive ParticleEmitter mist
-type VolumeFx = {
-	beams: { Beam },
-	emitters: { ParticleEmitter },
-	baseColorSeq: ColorSequence,
-	burstCount: number,
-}
-
--- Cached facility lights for flicker, buzz, Echo drain, volumetric cones, nearest-3 dynamic shadows, and Act 2/3 escalation
+-- Cached facility lights for flicker, buzz, Echo drain, nearest-3 dynamic shadows, and Act 2/3 escalation
 type LightEntry = {
 	light: Light,
 	part: BasePart,
@@ -49,13 +41,8 @@ type LightEntry = {
 	isHorrorLamp: boolean,
 	canCastShadow: boolean,
 	buzzSound: Sound?,
-	glow: PointLight?,
-	glowOrig: number?,
 	bulb: BasePart?,
 	bulbColor: Color3?,
-	volumeFx: VolumeFx?,
-	shaftEnabled: boolean,
-	shaftWasAct3: boolean,
 }
 local facilityLights: { LightEntry } = {}
 
@@ -71,42 +58,17 @@ local coreRedEntries: { CoreRedEntry } = {}
 local coreRedConns: { RBXScriptConnection } = {}
 local coreRedWasAct3: boolean? = nil
 
--- Local-only hosts cleaned up on map reload (wet floor sheen, world-downward SpotLight hosts, volumetric cones/haze, Core cyan bounce, rims, signage graze)
+-- Local-only hosts cleaned up on map reload (world-downward SpotLight hosts, Core cyan bounce, rims, signage graze)
 local localFxFolder: Folder? = nil
 local localFxHosts: { BasePart } = {}
-local wetFloorParts: { { part: BasePart, baseTrans: number } } = {}
-local wetFloorWasLowGfx: boolean? = nil
-local coreSpillHost: BasePart? = nil
-local coreAuraFx: VolumeFx? = nil
-local coreAuraEnabled = false
 
 -- Dynamically detected landmarks from Map.Interactive (binds Area_Workshop around Fuse Cell 01 without touching Engine 01)
 local workshopCenter: Vector3? = nil
 local engineDampenerPos: Vector3? = nil
 
--- Local-only Fuse Cell warm lantern light + volumetric amber mist (distance-gated, disabled on low graphics)
-type FuseHaloEntry = {
-	part: BasePart,
-	light: PointLight,
-	fx: VolumeFx,
-	enabled: boolean,
-}
-local fuseHalos: { FuseHaloEntry } = {}
-
 local SHADOW_PRACTICAL_RANGE = 30
-local ACT3_VOL_COLOR_SEQ = ColorSequence.new(Config.Colors.DangerRed)
-local cachedSoftGlowTex: string? = nil
-
--- Read the built-in default ParticleEmitter radial glow texture at runtime so Beams & mist never fail with missing DDS paths
-local function getSoftGlowTexture(): string
-	if cachedSoftGlowTex == nil then
-		local tmp = Instance.new("ParticleEmitter")
-		cachedSoftGlowTex = tmp.Texture
-		tmp:Destroy()
-	end
-	return cachedSoftGlowTex :: string
-end
-
+-- Current shadow casters keep a small distance bonus so shadows do not pop between two equally near lamps
+local SHADOW_HOLD_BONUS = 5
 -- Mimic v2 client tracking
 local trackedMimic: Model? = nil
 local mimicNeckMotor: Motor6D? = nil
@@ -205,8 +167,8 @@ local function setupFearVignette()
 	local specs = {
 		{ name = "FearTop", pos = UDim2.fromScale(0, 0), size = UDim2.fromScale(1, 0.24), rot = 90 },
 		{ name = "FearBottom", pos = UDim2.fromScale(0, 0.76), size = UDim2.fromScale(1, 0.24), rot = 270 },
-		{ name = "FearLeft", pos = UDim2.fromScale(0, 0), size = UDim2.fromScale(0.20, 1), rot = 0 },
-		{ name = "FearRight", pos = UDim2.fromScale(0.80, 0), size = UDim2.fromScale(0.20, 1), rot = 180 },
+		{ name = "FearLeft", pos = UDim2.fromScale(0, 0), size = UDim2.fromScale(0.16, 1), rot = 0 },
+		{ name = "FearRight", pos = UDim2.fromScale(0.84, 0), size = UDim2.fromScale(0.16, 1), rot = 180 },
 	}
 	for _, s in ipairs(specs) do
 		local f = Instance.new("Frame")
@@ -409,6 +371,11 @@ local function tuneWallSignsAndPosters(mapFolder: Instance)
 				if isArchSlab then
 					continue
 				end
+				if string.find(ln, "gaugeface", 1, true) ~= nil then
+					-- Pale gauge dials on the pipes read as switched-off lamps
+					desc.Color = Color3.fromRGB(84, 80, 64)
+					continue
+				end
 
 				local sz = desc.Size
 				local inWorkshop = isInsideNamedAncestor(desc, "workshop") or isInWorkshopBounds(desc.Position)
@@ -426,7 +393,7 @@ local function tuneWallSignsAndPosters(mapFolder: Instance)
 						if desc:IsA("UnionOperation") then
 							desc.UsePartColor = true
 						end
-						desc.Color = rawPropCol:Lerp(Color3.fromRGB(42, 46, 50), 0.80)
+						desc.Color = rawPropCol:Lerp(Color3.fromRGB(42, 46, 50), 0.40)
 					elseif (not inWorkshop) and rawPropCol.R > 0.76 and rawPropCol.G > 0.76 and rawPropCol.B > 0.76 then
 						desc.Color = Color3.fromRGB(128, 134, 140)
 					end
@@ -466,137 +433,6 @@ local function spawnLocalFxHost(name: string, worldPos: Vector3): BasePart
 	host.Parent = folder
 	table.insert(localFxHosts, host)
 	return host
-end
-
--- Dual-layer stretched additive volumetric Beam shaft using the guaranteed built-in soft radial glow texture
-local function attachVolumetricBeamPair(
-	host: BasePart,
-	name: string,
-	length: number,
-	width0: number,
-	width1: number,
-	colorSeq: ColorSequence,
-	coreTopTrans: number,
-	coreMidTrans: number
-): { Beam }
-	local tex = getSoftGlowTexture()
-	local a0 = Instance.new("Attachment")
-	a0.Name = name .. "_Top"
-	a0.Position = Vector3.new(0, 0, 0)
-	a0.Parent = host
-
-	local a1 = Instance.new("Attachment")
-	a1.Name = name .. "_Bot"
-	a1.Position = Vector3.new(0, -length, 0)
-	a1.Parent = host
-
-	local function makeLayer(suffix: string, w0: number, w1: number, t0: number, tMid: number, tBot: number): Beam
-		local b = Instance.new("Beam")
-		b.Name = name .. suffix
-		b.Attachment0 = a0
-		b.Attachment1 = a1
-		b.FaceCamera = true
-		b.Segments = 8
-		b.CurveSize0 = 0
-		b.CurveSize1 = 0
-		b.Width0 = w0
-		b.Width1 = w1
-		b.Color = colorSeq
-		b.LightEmission = 1
-		b.LightInfluence = 0
-		b.Texture = tex
-		b.TextureMode = Enum.TextureMode.Stretch
-		b.TextureLength = 1
-		b.TextureSpeed = 0
-		b.Transparency = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, t0),
-			NumberSequenceKeypoint.new(0.28, tMid),
-			NumberSequenceKeypoint.new(0.74, tBot),
-			NumberSequenceKeypoint.new(1, 1),
-		})
-		b.Enabled = false
-		b.Parent = host
-		return b
-	end
-
-	local coreBeam = makeLayer("_Core", width0, width1, coreTopTrans, coreMidTrans, math.min(0.95, coreMidTrans + 0.16))
-	local haloBeam = makeLayer(
-		"_Halo",
-		width0 * 1.55,
-		width1 * 1.55,
-		math.min(0.92, coreTopTrans + 0.18),
-		math.min(0.95, coreMidTrans + 0.14),
-		math.min(0.98, coreMidTrans + 0.22)
-	)
-	return { coreBeam, haloBeam }
-end
-
--- Additive pre-warmed volumetric mist emitter using the default built-in soft radial glow texture (never fails to load)
-local function attachVolumetricMist(
-	host: BasePart,
-	name: string,
-	colorSeq: ColorSequence,
-	sizeMin: number,
-	sizeMax: number,
-	peakTrans: number,
-	speedMin: number,
-	speedMax: number,
-	spreadDeg: number,
-	rate: number
-): ParticleEmitter
-	local pe = Instance.new("ParticleEmitter")
-	pe.Name = name
-	pe.Color = colorSeq
-	pe.LightEmission = 1
-	pe.LightInfluence = 0
-	pe.LockedToPart = true
-	pe.Size = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, sizeMin),
-		NumberSequenceKeypoint.new(0.5, sizeMax),
-		NumberSequenceKeypoint.new(1, sizeMax * 1.15),
-	})
-	pe.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 1),
-		NumberSequenceKeypoint.new(0.10, peakTrans),
-		NumberSequenceKeypoint.new(0.72, math.min(0.96, peakTrans + 0.06)),
-		NumberSequenceKeypoint.new(1, 1),
-	})
-	pe.Lifetime = NumberRange.new(7, 11)
-	pe.Rate = rate
-	pe.Speed = NumberRange.new(speedMin, speedMax)
-	pe.EmissionDirection = Enum.NormalId.Bottom
-	pe.SpreadAngle = Vector2.new(spreadDeg, spreadDeg)
-	pe.RotSpeed = NumberRange.new(-6, 6)
-	pe.Rotation = NumberRange.new(0, 360)
-	pe.Enabled = false
-	pe.Parent = host
-	return pe
-end
-
-local function setVolumeFxActive(fx: VolumeFx?, enabled: boolean, isAct3: boolean?, reduced: boolean?)
-	if not fx then
-		return
-	end
-	local colSeq = if isAct3 then ACT3_VOL_COLOR_SEQ else fx.baseColorSeq
-	for _, b in ipairs(fx.beams) do
-		if b.Parent then
-			b.Color = colSeq
-			b.Enabled = enabled
-		end
-	end
-	for _, pe in ipairs(fx.emitters) do
-		if pe.Parent then
-			pe.Color = colSeq
-			pe.TimeScale = if reduced then 0.25 else 1.0
-			local wasEnabled = pe.Enabled
-			pe.Enabled = enabled
-			if enabled and not wasEnabled and fx.burstCount > 0 then
-				pe:Emit(fx.burstCount)
-			elseif not enabled then
-				pe:Clear()
-			end
-		end
-	end
 end
 
 local function setupSignageGrazeLights(mapFolder: Instance)
@@ -687,17 +523,6 @@ local function setupSignageGrazeLights(mapFolder: Instance)
 	end
 end
 
-local function raycastFloorBelow(worldPos: Vector3, arch: Instance, maxDist: number): Vector3?
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Include
-	params.FilterDescendantsInstances = { arch }
-	local hit = workspace:Raycast(worldPos, Vector3.new(0, -maxDist, 0), params)
-	if hit and hit.Normal.Y > 0.7 then
-		return hit.Position + Vector3.new(0, 0.08, 0)
-	end
-	return nil
-end
-
 local function detectKeyLandmarks(mapFolder: Instance)
 	workshopCenter = nil
 	engineDampenerPos = nil
@@ -762,8 +587,8 @@ local function detectKeyLandmarks(mapFolder: Instance)
 	end
 end
 
-local function setupCornerBounces(mapFolder: Instance)
-	-- Local short-range cool bounce into 00 spawn foreground corner + vertical corner pocket rim + 02 warm workbench key & doorway rim
+local function setupCornerBounces()
+	-- Local short-range cool bounce into 00 spawn foreground corner (the 02 bench is lit by its own pendant)
 	local spawnHost = spawnLocalFxHost("RZ_SpawnCornerBounce", Vector3.new(-4.8, -293.5, 5.0))
 	local spawnBounce = Instance.new("PointLight")
 	spawnBounce.Name = "RZ_SpawnForegroundBounce"
@@ -773,151 +598,15 @@ local function setupCornerBounces(mapFolder: Instance)
 	spawnBounce.Shadows = false
 	spawnBounce.Parent = spawnHost
 
-	-- Faint grazing cool rim breaking up the dead-black corner pocket between SECTOR 0 wall and IT SOUNDS LIKE US pillar (00)
-	local pocketHost = spawnLocalFxHost("RZ_SpawnCornerPocketRim", Vector3.new(-2.2, -293.0, 9.8))
-	local pocketRim = Instance.new("PointLight")
-	pocketRim.Name = "RZ_SpawnPocketRim"
-	pocketRim.Color = Color3.fromRGB(108, 178, 224)
-	pocketRim.Brightness = 1.15
-	pocketRim.Range = 13
-	pocketRim.Shadows = false
-	pocketRim.Parent = pocketHost
-
-	if workshopCenter then
-		-- Tight cool rim strictly inside 02's left doorway
-		local doorHost = spawnLocalFxHost("RZ_WorkshopDoorRim", workshopCenter + Vector3.new(-9.5, 2.8, -5.0))
-		local doorRim = Instance.new("PointLight")
-		doorRim.Name = "RZ_WorkshopDoorBounce"
-		doorRim.Color = Color3.fromRGB(92, 166, 218)
-		doorRim.Brightness = 0.45
-		doorRim.Range = 10
-		doorRim.Shadows = false
-		doorRim.Parent = doorHost
-
-		-- Focused warm pool directly over the NW Workshop workbench (02) contrasting against the cool blue-teal room shadow base
-		local benchPos: Vector3? = nil
-		local bestDist = 14
-		for _, desc in ipairs(mapFolder:GetDescendants()) do
-			if desc:IsA("BasePart") then
-				local ln = string.lower(desc.Name)
-				if
-					string.find(ln, "bench", 1, true) ~= nil
-					or string.find(ln, "table", 1, true) ~= nil
-					or string.find(ln, "desk", 1, true) ~= nil
-				then
-					local d = (desc.Position - workshopCenter).Magnitude
-					if d < bestDist then
-						bestDist = d
-						benchPos = desc.Position
-					end
-				end
-			end
-		end
-		local keyTarget = benchPos or (workshopCenter + Vector3.new(4.5, 0.5, 1.5))
-		local benchHost = spawnLocalFxHost("RZ_WorkshopBenchKeyHost", keyTarget + Vector3.new(0, 6.8, 0))
-		local benchSpot = Instance.new("SpotLight")
-		benchSpot.Name = "RZ_WorkshopBenchKey"
-		benchSpot.Face = Enum.NormalId.Bottom
-		benchSpot.Color = Color3.fromRGB(255, 160, 62)
-		benchSpot.Brightness = 5.6
-		benchSpot.Angle = 44
-		benchSpot.Range = 17
-		benchSpot.Shadows = false
-		benchSpot.Parent = benchHost
-		table.insert(facilityLights, {
-			light = benchSpot,
-			part = benchHost,
-			origBrightness = 5.6,
-			origColor = benchSpot.Color,
-			flickers = false,
-			phaseOffset = 2.1,
-			isHorrorLamp = false,
-			canCastShadow = true,
-			buzzSound = nil,
-			shaftEnabled = false,
-			shaftWasAct3 = false,
-		})
-	end
-end
-
-local function setupWetFloorSheen(arch: Instance)
-	table.clear(wetFloorParts)
-	wetFloorWasLowGfx = nil
-	local coreChamber = arch:FindFirstChild("CoreChamber")
-	local liftArrival = arch:FindFirstChild("LiftArrival")
-	local folder = ensureLocalFxFolder()
-	local lowGfx = LightingProfiles.IsGraphicsLow()
-
-	for _, desc in ipairs(arch:GetDescendants()) do
-		if not (desc:IsA("Part") and desc.Shape == Enum.PartType.Block) then
-			continue
-		end
-		if desc.Transparency >= 0.5 then
-			continue
-		end
-		if coreChamber and desc:IsDescendantOf(coreChamber) then
-			continue
-		end
-		if liftArrival and desc:IsDescendantOf(liftArrival) then
-			continue
-		end
-
-		local ln = string.lower(desc.Name)
-		if
-			string.find(ln, "water", 1, true) ~= nil
-			or string.find(ln, "flood", 1, true) ~= nil
-			or string.find(ln, "puddle", 1, true) ~= nil
-		then
-			continue
-		end
-
-		local mv = desc.MaterialVariant
-		local isConcreteFloor = mv == "RZ_ConcreteFloor"
-			or (string.find(ln, "floor", 1, true) ~= nil and desc.Material == Enum.Material.Concrete)
-		local isDiamondFloor = mv == "RZ_RustedDiamondPlate"
-			or (string.find(ln, "floor", 1, true) ~= nil and desc.Material == Enum.Material.DiamondPlate)
-		if not (isConcreteFloor or isDiamondFloor) then
-			continue
-		end
-
-		local sz = desc.Size
-		if sz.Y > 2.6 or sz.X < 4 or sz.Z < 4 then
-			continue
-		end
-		if desc.CFrame.UpVector.Y < 0.95 then
-			continue
-		end
-
-		local baseTrans = if isConcreteFloor then 0.88 else 0.90
-		local sheen = Instance.new("Part")
-		sheen.Name = "RZ_WetSheen"
-		sheen.Anchored = true
-		sheen.CanCollide = false
-		sheen.CanQuery = false
-		sheen.CanTouch = false
-		sheen.CastShadow = false
-		sheen.Material = Enum.Material.Glass
-		sheen.Color = Color3.fromRGB(28, 44, 58)
-		sheen.Reflectance = 0.14
-		sheen.Transparency = if lowGfx then 1 else baseTrans
-		sheen.Size = Vector3.new(math.max(1, sz.X - 0.12), 0.01, math.max(1, sz.Z - 0.12))
-		-- Place 0.015 studs above floor surface: below floor decals (+0.06) and floor light pools (+0.08) so Glass never occludes them
-		sheen.CFrame = desc.CFrame * CFrame.new(0, sz.Y * 0.5 + 0.015, 0)
-		sheen.Parent = folder
-		table.insert(wetFloorParts, { part = sheen, baseTrans = baseTrans })
-	end
-	wetFloorWasLowGfx = lowGfx
 end
 
 local function boostFuseCellLanterns(mapFolder: Instance)
-	table.clear(fuseHalos)
 	local inter = mapFolder:FindFirstChild("Interactive")
 	local fuses = if inter then inter:FindFirstChild("FuseCells") else nil
 	if not fuses then
 		return
 	end
 
-	local warmMistSeq = ColorSequence.new(Color3.fromRGB(255, 142, 40))
 	for _, cell in ipairs(fuses:GetChildren()) do
 		local host: BasePart? = nil
 		if cell:IsA("Model") then
@@ -939,52 +628,24 @@ local function boostFuseCellLanterns(mapFolder: Instance)
 			pl.Parent = host
 		end
 		-- Internal lantern glow (Shadows = false so the solid metal lantern housing never occludes its own light!)
-		pl.Color = Color3.fromRGB(255, 148, 42)
-		pl.Brightness = 5.5
-		pl.Range = 11
+		pl.Color = Color3.fromRGB(255, 176, 104)
+		pl.Brightness = 2.5
+		pl.Range = 8
 		pl.Shadows = false
 
-		-- Unobstructed external bounce PointLights just outside the Fuse Cell housing so a clear warm pool hits the floor & bench underside (02)
+		-- One unobstructed bounce just outside the housing: a small warm pool on the floor that marks the objective
 		local floorBounceHost = spawnLocalFxHost("RZ_FuseFloorBounceHost", host.Position + Vector3.new(0.7, 0.85, 0.2))
 		local floorBounce = Instance.new("PointLight")
 		floorBounce.Name = "RZ_FuseFloorBounce"
-		floorBounce.Color = Color3.fromRGB(255, 136, 32)
-		floorBounce.Brightness = 6.2
-		floorBounce.Range = 16
+		floorBounce.Color = Color3.fromRGB(255, 170, 96)
+		floorBounce.Brightness = 2.2
+		floorBounce.Range = 11
 		floorBounce.Shadows = false
 		floorBounce.Parent = floorBounceHost
-
-		local underBenchHost = spawnLocalFxHost("RZ_FuseBenchUnderHost", host.Position + Vector3.new(2.2, 0.55, 0.4))
-		local underBench = Instance.new("PointLight")
-		underBench.Name = "RZ_FuseBenchUnderBounce"
-		underBench.Color = Color3.fromRGB(255, 128, 28)
-		underBench.Brightness = 3.8
-		underBench.Range = 12
-		underBench.Shadows = false
-		underBench.Parent = underBenchHost
-
-		local fxHost = spawnLocalFxHost("RZ_FuseMistHost", host.Position + Vector3.new(0, 0.5, 0))
-		local pe = attachVolumetricMist(fxHost, "RZ_FuseWarmMist", warmMistSeq, 1.6, 2.8, 0.80, 0.06, 0.16, 180, 2.0)
-
-		table.insert(fuseHalos, {
-			part = host,
-			light = pl,
-			fx = {
-				beams = {},
-				emitters = { pe },
-				baseColorSeq = warmMistSeq,
-				burstCount = 5,
-			},
-			enabled = false,
-		})
 	end
 end
 
-local function setupCoreCyanSpill(mapFolder: Instance, arch: Instance, coreChamber: Instance?)
-	coreAuraFx = nil
-	coreSpillHost = nil
-	coreAuraEnabled = false
-
+local function setupCoreCyanSpill(mapFolder: Instance)
 	-- Read-only lookup of core_orb world position; never modifies core_orb itself
 	local orbPos: Vector3? = nil
 	for _, desc in ipairs(mapFolder:GetDescendants()) do
@@ -1007,7 +668,7 @@ local function setupCoreCyanSpill(mapFolder: Instance, arch: Instance, coreChamb
 	spill.Shadows = false
 	spill.Parent = host
 
-	-- Flanking cyan bounce onto the inner rusted ring facets + cool cyan rim lights behind the rusted torus (03, core_orb untouched)
+	-- Flanking cyan bounce onto the inner rusted ring facets (03, core_orb untouched)
 	local ringLightSpecs = {
 		{
 			name = "RZ_CoreRingCyanL",
@@ -1023,20 +684,6 @@ local function setupCoreCyanSpill(mapFolder: Instance, arch: Instance, coreChamb
 			b = 3.8,
 			r = 19,
 		},
-		{
-			name = "RZ_CoreTorusRimL",
-			off = Vector3.new(-3.6, 4.2, -7.8),
-			col = Color3.fromRGB(68, 194, 240),
-			b = 2.8,
-			r = 20,
-		},
-		{
-			name = "RZ_CoreTorusRimR",
-			off = Vector3.new(3.8, 2.8, -7.4),
-			col = Color3.fromRGB(68, 194, 240),
-			b = 2.6,
-			r = 20,
-		},
 	}
 	for _, spec in ipairs(ringLightSpecs) do
 		local rHost = spawnLocalFxHost(spec.name, orbPos + spec.off)
@@ -1048,74 +695,6 @@ local function setupCoreCyanSpill(mapFolder: Instance, arch: Instance, coreChamb
 		rPl.Shadows = false
 		rPl.Parent = rHost
 	end
-
-	local cyanSeq = ColorSequence.new(Color3.fromRGB(58, 212, 248))
-	local doorHazeSeq = ColorSequence.new(Color3.fromRGB(82, 164, 214))
-	local coreBeams: { Beam } = {}
-	local coreEmitters: { ParticleEmitter } = {}
-
-	-- Visible volumetric cyan haze & dual-layer downward Beam shaft around and beneath the 03 orb (core_orb untouched)
-	local orbFloor = raycastFloorBelow(orbPos, arch, 18)
-	local orbShaftLen = if orbFloor then math.clamp(orbPos.Y - orbFloor.Y, 6.0, 14.0) else 11.5
-	table.insert(
-		coreEmitters,
-		attachVolumetricMist(host, "RZ_CoreOrbHaze", cyanSeq, 4.5, 8.2, 0.80, 0.08, 0.22, 180, 2.6)
-	)
-	local underOrbHost = spawnLocalFxHost("RZ_CoreUnderOrbHazeHost", orbPos + Vector3.new(0, -3.2, 0))
-	table.insert(
-		coreEmitters,
-		attachVolumetricMist(underOrbHost, "RZ_CoreUnderMist", cyanSeq, 3.6, 6.8, 0.82, 0.14, 0.32, 42, 2.2)
-	)
-	for _, b in
-		ipairs(attachVolumetricBeamPair(host, "RZ_CoreOrbDownShaft", orbShaftLen, 3.0, 8.8, cyanSeq, 0.58, 0.72))
-	do
-		table.insert(coreBeams, b)
-	end
-
-	-- Visible cool haze cloud at the central doorway behind the orb (03 silhouette depth separation)
-	local doorHost = spawnLocalFxHost("RZ_CoreDoorwayHazeHost", orbPos + Vector3.new(0, -1.2, -17.5))
-	table.insert(
-		coreEmitters,
-		attachVolumetricMist(doorHost, "RZ_CoreDoorHaze", doorHazeSeq, 5.2, 9.0, 0.84, 0.06, 0.16, 180, 2.0)
-	)
-
-	-- Visible dual-layer downward cyan light shaft under the overhead cyan emitter in CoreChamber (never touches core_orb)
-	if coreChamber then
-		local overheadAdded = 0
-		for _, desc in ipairs(coreChamber:GetDescendants()) do
-			if overheadAdded >= 2 then
-				break
-			end
-			if not (desc:IsA("BasePart") and desc.Material == Enum.Material.Neon) then
-				continue
-			end
-			local ln = string.lower(desc.Name)
-			if string.find(ln, "core_orb", 1, true) ~= nil or string.find(ln, "orb", 1, true) ~= nil then
-				continue
-			end
-			if desc.Color.B > 0.65 and desc.Color.R < 0.55 and desc.Position.Y > orbPos.Y + 3.0 then
-				local ovHost = spawnLocalFxHost("RZ_CoreOverheadShaftHost", desc.Position + Vector3.new(0, -0.35, 0))
-				for _, b in
-					ipairs(attachVolumetricBeamPair(ovHost, "RZ_CoreOverheadBeam", 13.0, 2.8, 9.2, cyanSeq, 0.54, 0.68))
-				do
-					table.insert(coreBeams, b)
-				end
-				table.insert(
-					coreEmitters,
-					attachVolumetricMist(ovHost, "RZ_CoreOverheadMist", cyanSeq, 2.8, 5.2, 0.82, 0.22, 0.48, 28, 2.0)
-				)
-				overheadAdded += 1
-			end
-		end
-	end
-
-	coreAuraFx = {
-		beams = coreBeams,
-		emitters = coreEmitters,
-		baseColorSeq = cyanSeq,
-		burstCount = 7,
-	}
-	coreSpillHost = host
 end
 
 local function setupSilhouetteRimLights(mapFolder: Instance)
@@ -1164,22 +743,18 @@ local function setupSilhouetteRimLights(mapFolder: Instance)
 			keySpot.Shadows = false
 			keySpot.Parent = keyHost
 
-			-- Short-range warm body-sculpting fills around the dampener so its front louvers & copper rings NEVER crush to black
-			local bodySpecs = {
-				{ off = Vector3.new(0.0, 2.6, -4.2), b = 2.4 },
-				{ off = Vector3.new(0.0, 2.6, 4.2), b = 2.4 },
-				{ off = Vector3.new(4.2, 2.6, 0.0), b = 2.0 },
-			}
-			for _, bs in ipairs(bodySpecs) do
-				local bHost = spawnLocalFxHost("RZ_EngineDampBodyKey", p + bs.off)
-				local bPl = Instance.new("PointLight")
-				bPl.Name = "RZ_DampBodyKey"
-				bPl.Color = Color3.fromRGB(255, 186, 114)
-				bPl.Brightness = bs.b
-				bPl.Range = 10
-				bPl.Shadows = false
-				bPl.Parent = bHost
-			end
+			-- Aimed front key from the ceiling fixture side so the housing front reads brighter than the pipes beside it
+			local frontHost = spawnLocalFxHost("RZ_EngineDampFrontHost", p + Vector3.new(7.5, 6.2, 0.0))
+			frontHost.CFrame = CFrame.lookAt(frontHost.Position, p + Vector3.new(0, 0.6, 0))
+			local frontKey = Instance.new("SpotLight")
+			frontKey.Name = "RZ_EngineDampFrontKey"
+			frontKey.Face = Enum.NormalId.Front
+			frontKey.Color = Color3.fromRGB(255, 212, 164)
+			frontKey.Brightness = 4.0
+			frontKey.Angle = 42
+			frontKey.Range = 16
+			frontKey.Shadows = false
+			frontKey.Parent = frontHost
 
 			-- Faint cool grazing rims beside both dark side wall panels in 01 to catch bevel speculars
 			for _, sideX in ipairs({ -11.0, 11.0 }) do
@@ -1212,24 +787,6 @@ local function setupSilhouetteRimLights(mapFolder: Instance)
 			shelfRim.Range = 22
 			shelfRim.Shadows = false
 			shelfRim.Parent = shelfHost
-
-			local shelfEdgeHost = spawnLocalFxHost("RZ_ArchiveShelfEdgeRim", p + Vector3.new(-8.2, 1.8, -6.5))
-			local shelfEdge = Instance.new("PointLight")
-			shelfEdge.Name = "RZ_ShelfEdgeRim"
-			shelfEdge.Color = Color3.fromRGB(118, 192, 240)
-			shelfEdge.Brightness = 1.35
-			shelfEdge.Range = 16
-			shelfEdge.Shadows = false
-			shelfEdge.Parent = shelfEdgeHost
-
-			local gapHost = spawnLocalFxHost("RZ_ArchiveGapRim", p + Vector3.new(-2.0, 3.6, 12.0))
-			local gapRim = Instance.new("PointLight")
-			gapRim.Name = "RZ_GrazingRimGap"
-			gapRim.Color = coolRimCol
-			gapRim.Brightness = 0.90
-			gapRim.Range = 22
-			gapRim.Shadows = false
-			gapRim.Parent = gapHost
 		end
 	end
 end
@@ -1265,10 +822,13 @@ local function bindCoreRedAccents(coreChamber: Instance?, coreSystem: Instance?)
 			if string.find(ln, "core_orb", 1, true) ~= nil or string.find(ln, "orb", 1, true) ~= nil then
 				continue
 			end
-			local isRedNeon = desc.Material == Enum.Material.Neon
-				and desc.Color.R > 0.72
-				and desc.Color.G < 0.35
-				and desc.Color.B < 0.35
+			-- After the first bind the panel itself is dark metal, so judge a re-bound panel by its saved colour
+			local savedCol = desc:GetAttribute("RZ_OrigCoreRedColor")
+			local glowCol: Color3 = if typeof(savedCol) == "Color3" then savedCol else desc.Color
+			local isRedNeon = (desc.Material == Enum.Material.Neon or typeof(savedCol) == "Color3")
+				and glowCol.R > 0.72
+				and glowCol.G < 0.35
+				and glowCol.B < 0.35
 			local isBeacon = desc.Name == "AlarmBeacon"
 			if isBeacon or isRedNeon then
 				local rawColAttr = desc:GetAttribute("RZ_OrigCoreRedColor")
@@ -1330,6 +890,7 @@ local function bindCoreRedAccents(coreChamber: Instance?, coreSystem: Instance?)
 						end
 						local c = desc.Color
 						if c.G > 0.45 or c.B > 0.45 then
+							desc:SetAttribute("RZ_StripColor", c)
 							sp.Color = c
 							desc.Color = Color3.fromRGB(26, 30, 34)
 							local sPl = sp:FindFirstChildOfClass("PointLight")
@@ -1390,6 +951,15 @@ local function syncCoreRedAccents(isAct3: boolean)
 				item.light.Brightness = item.origBrightness
 			end
 		else
+			-- A primed panel keeps the colour the server gave it when the map is re-bound
+			local primedCol = item.part:GetAttribute("RZ_StripColor")
+			if typeof(primedCol) == "Color3" then
+				targetGlowPart.Color = primedCol
+				if item.light and item.light.Parent then
+					item.light.Color = primedCol
+				end
+				continue
+			end
 			targetGlowPart.Color = Color3.fromRGB(238, 42, 34)
 			if item.light and item.light.Parent and item.origBrightness then
 				item.light.Color = Color3.fromRGB(242, 42, 32)
@@ -1397,7 +967,10 @@ local function syncCoreRedAccents(isAct3: boolean)
 					item.light.Brightness = 1.90
 					item.light.Range = 8.5
 				else
-					item.light.Brightness = math.clamp(item.origBrightness * 0.72, 1.45, 2.2)
+					-- Beacons stay a small neon point until Act 3: their light only smeared red onto the nearest wall
+					item.light.Brightness = if item.part.Name == "AlarmBeacon"
+						then 0
+						else math.clamp(item.origBrightness * 0.72, 1.0, 1.6)
 					item.light.Range = math.min(item.light.Range, 9.5)
 				end
 			end
@@ -1415,34 +988,20 @@ local function clearFacilityLights()
 			entry.buzzSound:Stop()
 			entry.buzzSound:Destroy()
 		end
-		setVolumeFxActive(entry.volumeFx, false, false, false)
 	end
 	table.clear(facilityLights)
 	table.clear(coreRedEntries)
 	coreRedWasAct3 = nil
-	for _, fh in ipairs(fuseHalos) do
-		setVolumeFxActive(fh.fx, false, false, false)
-		if fh.light.Parent then
-			fh.light.Shadows = false
-		end
-	end
-	table.clear(fuseHalos)
-	setVolumeFxActive(coreAuraFx, false, false, false)
 	for _, host in ipairs(localFxHosts) do
 		if host.Parent then
 			host:Destroy()
 		end
 	end
 	table.clear(localFxHosts)
-	table.clear(wetFloorParts)
-	wetFloorWasLowGfx = nil
 	if localFxFolder and localFxFolder.Parent then
 		localFxFolder:Destroy()
 	end
 	localFxFolder = nil
-	coreAuraFx = nil
-	coreSpillHost = nil
-	coreAuraEnabled = false
 	workshopCenter = nil
 	engineDampenerPos = nil
 end
@@ -1458,13 +1017,20 @@ local function bindMapLights(mapFolder: Instance)
 	local inter = mapFolder:FindFirstChild("Interactive")
 	local coreSystem = if inter then inter:FindFirstChild("CoreSystem") else nil
 
+	-- The map ships dozens of shadow-casting lights. Only the core orb keeps its own; the 0.22s tick hands
+	-- shadows to the nearest practicals (at most 3).
+	for _, desc in ipairs(mapFolder:GetDescendants()) do
+		if desc:IsA("Light") and desc.Shadows and desc.Name ~= "CoreLight" then
+			desc.Shadows = false
+		end
+	end
+
 	detectKeyLandmarks(mapFolder)
 	tuneWallSignsAndPosters(mapFolder)
 	setupSignageGrazeLights(mapFolder)
-	setupCornerBounces(mapFolder)
-	setupWetFloorSheen(arch)
+	setupCornerBounces()
 	boostFuseCellLanterns(mapFolder)
-	setupCoreCyanSpill(mapFolder, arch, coreChamber)
+	setupCoreCyanSpill(mapFolder)
 	setupSilhouetteRimLights(mapFolder)
 
 	bindCoreRedAccents(coreChamber, coreSystem)
@@ -1475,7 +1041,7 @@ local function bindMapLights(mapFolder: Instance)
 	local buzzTpl = if audioFolder then audioFolder:FindFirstChild("FluorescentBuzz") else nil
 
 	-- Pass 1: Couple every visible ceiling fluorescent (slanted 04 cyan strip, 00 corridor tube, 02 workbench overhead)
-	-- to an unrotated world-downward SpotLight so slanted/angled fixtures cast real floor pools & sheen + subtle cool haze cones
+	-- to an unrotated world-downward SpotLight so slanted/angled fixtures cast real floor pools
 	local handledFixtures: { [BasePart]: boolean } = {}
 	local workshopKeyAssigned = false
 	local idx = 0
@@ -1562,8 +1128,6 @@ local function bindMapLights(mapFolder: Instance)
 					isHorrorLamp = false,
 					canCastShadow = true,
 					buzzSound = nil,
-					shaftEnabled = false,
-					shaftWasAct3 = false,
 				})
 				continue
 			end
@@ -1574,16 +1138,11 @@ local function bindMapLights(mapFolder: Instance)
 				else Color3.fromRGB(122, 162, 188)
 
 			if isOverheadStrip then
-				-- Keep native light healthy enough to avoid crushing 00; cut hard inside Workshop 02
+				-- One light per fixture: the downward pool below replaces the map's own SurfaceLight and PointLight pair,
+				-- which sat against the ceiling and mirrored as ovals
 				for _, child in ipairs(desc:GetChildren()) do
 					if child:IsA("PointLight") or child:IsA("SurfaceLight") then
-						local rb = tonumber(child:GetAttribute("RZ_OrigBrightness"))
-						if not rb then
-							rb = child.Brightness
-							child:SetAttribute("RZ_OrigBrightness", rb)
-						end
-						local mul = if inWorkshop then 0.08 else 0.34
-						child.Brightness = math.clamp((rb :: number) * mul, 0.08, 0.45)
+						child.Enabled = false
 					end
 				end
 
@@ -1592,67 +1151,26 @@ local function bindMapLights(mapFolder: Instance)
 					workshopKeyAssigned = true
 				end
 
+				handledFixtures[desc] = true
+				if not allowWorkshopKey then
+					continue
+				end
+
 				-- World-aligned host guarantees Face = Bottom aims straight DOWN even on slanted strips (04) and angled tubes (00)
 				local downHost = spawnLocalFxHost("RZ_FixtureDownHost", pos + Vector3.new(0, -0.35, 0))
 				local poolSpot = Instance.new("SpotLight")
 				poolSpot.Name = "RZ_FixturePool"
 				poolSpot.Face = Enum.NormalId.Bottom
-				local poolB = if not allowWorkshopKey then 0.10 elseif inWorkshop then 4.20 else 8.50
+				local poolB = if inWorkshop then 3.0 else 5.0
 				poolSpot.Brightness = poolB
-				poolSpot.Angle = if inWorkshop then 40 else 68
-				poolSpot.Range = if inWorkshop then 16 else 32
+				poolSpot.Angle = if inWorkshop then 60 else 84
+				poolSpot.Range = if inWorkshop then 16 else 28
 				poolSpot.Color = if inWorkshop
-					then Color3.fromRGB(255, 162, 68)
-					elseif isCyanStrip then Color3.fromRGB(96, 198, 255)
-					else Color3.fromRGB(132, 206, 248)
+					then Color3.fromRGB(255, 206, 158)
+					elseif isCyanStrip then Color3.fromRGB(124, 196, 236)
+					else Color3.fromRGB(164, 206, 234)
 				poolSpot.Shadows = false
 				poolSpot.Parent = downHost
-
-				local tubeFx: VolumeFx? = nil
-				if allowWorkshopKey then
-					if not inWorkshop then
-						-- Matching ceiling spill right beside the 04 blue panel & 00 tube
-						local cb = Instance.new("PointLight")
-						cb.Name = "RZ_CeilBounce"
-						cb.Color = if isCyanStrip then Color3.fromRGB(108, 200, 252) else Color3.fromRGB(122, 192, 238)
-						cb.Brightness = 1.90
-						cb.Range = 14
-						cb.Shadows = false
-						cb.Parent = downHost
-					end
-
-					local w0 = math.clamp(worldXZExtent * 0.55 + 1.4, 2.8, 4.2)
-					local w1 = if inWorkshop then math.clamp(w0 * 1.9, 4.8, 6.4) else math.clamp(w0 * 2.7, 8.2, 10.8)
-					local floorHit = raycastFloorBelow(pos, arch, 16)
-					local defaultLen = if inWorkshop then 7.2 else (if isCyanStrip then 11.5 else 9.5)
-					local shaftLen = if floorHit then math.clamp(pos.Y - floorHit.Y - 0.35, 5.0, 14.0) else defaultLen
-					local stripSeq = ColorSequence.new(
-						if inWorkshop
-							then Color3.fromRGB(255, 162, 68)
-							elseif isCyanStrip then Color3.fromRGB(72, 204, 255)
-							else Color3.fromRGB(96, 198, 250)
-					)
-					local beams =
-						attachVolumetricBeamPair(downHost, "RZ_TubeShaftBeam", shaftLen, w0, w1, stripSeq, 0.56, 0.70)
-					local mist = attachVolumetricMist(
-						downHost,
-						"RZ_TubeShaftMist",
-						stripSeq,
-						2.6,
-						4.8,
-						0.82,
-						0.22,
-						0.48,
-						26,
-						2.0
-					)
-					tubeFx = {
-						beams = beams,
-						emitters = { mist },
-						baseColorSeq = stripSeq,
-						burstCount = 5,
-					}
-				end
 
 				idx += 1
 				handledFixtures[desc] = true
@@ -1664,11 +1182,8 @@ local function bindMapLights(mapFolder: Instance)
 					flickers = (not inWorkshop) and (idx % 4 == 0),
 					phaseOffset = idx * 1.73,
 					isHorrorLamp = false,
-					canCastShadow = allowWorkshopKey,
+					canCastShadow = true,
 					buzzSound = nil,
-					volumeFx = tubeFx,
-					shaftEnabled = false,
-					shaftWasAct3 = false,
 				})
 			end
 		end
@@ -1696,7 +1211,7 @@ local function bindMapLights(mapFolder: Instance)
 			if desc.Parent.Name == "AlarmBeacon" then
 				continue
 			end
-			if desc.Name == "RZ_CoreRedBounce" or desc.Name == "RZ_SignSpill" or desc.Name == "RZ_CeilBounce" then
+			if desc.Name == "RZ_CoreRedBounce" or desc.Name == "RZ_SignSpill" then
 				continue
 			end
 			if handledFixtures[desc.Parent] then
@@ -1784,8 +1299,6 @@ local function bindMapLights(mapFolder: Instance)
 						isHorrorLamp = false,
 						canCastShadow = true,
 						buzzSound = nil,
-						shaftEnabled = false,
-						shaftWasAct3 = false,
 					})
 				else
 					tunedOrig = math.clamp((rawB :: number) * 0.85, 0.75, 1.8)
@@ -1824,15 +1337,12 @@ local function bindMapLights(mapFolder: Instance)
 				isHorrorLamp = false,
 				canCastShadow = canShadow,
 				buzzSound = buzz,
-				shaftEnabled = false,
-				shaftWasAct3 = false,
 			})
 		end
 	end
 
-	-- Pass 3: RZ_PRP_HorrorLamp_01 pendants (Map.HorrorLamps): unmistakable warm amber pools on floor/dampener + ceiling halo spill
-	-- + dual-layer stretched volumetric Beam cones + pre-warmed mist
-	local warmConeCol = Color3.fromRGB(255, 148, 44)
+	-- Pass 3: RZ_PRP_HorrorLamp_01 pendants (Map.HorrorLamps): one warm downward SpotLight each.
+	-- The bulb-level LampGlow is off: under real per-pixel light it only mirrored as pasted ovals on walls and ceilings.
 	local lamps = mapFolder:FindFirstChild("HorrorLamps")
 	if lamps then
 		for _, lamp in ipairs(lamps:GetChildren()) do
@@ -1840,6 +1350,10 @@ local function bindMapLights(mapFolder: Instance)
 			local spot = if bulb then bulb:FindFirstChild("LampLight") else nil
 			if not (bulb and bulb:IsA("BasePart") and spot and spot:IsA("Light")) then
 				continue
+			end
+			local glow = bulb:FindFirstChild("LampGlow")
+			if glow and glow:IsA("Light") then
+				glow.Enabled = false
 			end
 			if lamp:GetAttribute("LampMode") == "Dead" then
 				continue
@@ -1860,10 +1374,18 @@ local function bindMapLights(mapFolder: Instance)
 			local inWorkshop = isInsideNamedAncestor(lamp, "workshop") or isInWorkshopBounds(bulb.Position)
 			local isSpecialCol = (rawSpotCol.R > 0.78 and rawSpotCol.G < 0.38)
 				or (rawSpotCol.B > 0.75 and rawSpotCol.R < 0.45)
-			local tunedSpotB = if inWorkshop then 4.4 else math.clamp((rawSpotB :: number) * 3.4, 6.8, 9.6)
+			-- The workshop pendant beside the fuse cell is the room key: wide enough to land on bench and crate tops
+			local isWorkshopKey = inWorkshop
+				and workshopCenter ~= nil
+				and Vector3.new(bulb.Position.X - workshopCenter.X, 0, bulb.Position.Z - workshopCenter.Z).Magnitude < 5
+			local tunedSpotB = if isWorkshopKey
+				then 7.0
+				elseif inWorkshop then 4.5
+				else math.clamp((rawSpotB :: number) * 2.8, 6.0, 7.5)
 			local tunedSpotCol = if isSpecialCol
 				then rawSpotCol
-				else rawSpotCol:Lerp(Color3.fromRGB(255, 146, 44), 0.94)
+				elseif inWorkshop then Color3.fromRGB(255, 206, 158)
+				else Color3.fromRGB(255, 178, 104)
 			spot.Brightness = tunedSpotB
 			spot.Color = tunedSpotCol
 			if spot:IsA("SpotLight") then
@@ -1872,30 +1394,9 @@ local function bindMapLights(mapFolder: Instance)
 					rawSpotRange = spot.Range
 					spot:SetAttribute("RZ_OrigRange", rawSpotRange)
 				end
-				spot.Range = if inWorkshop then 16 else math.clamp((rawSpotRange :: number) * 1.15, 32, 36)
-				spot.Angle = if inWorkshop then 40 else math.clamp(spot.Angle, 56, 66)
-			end
-
-			local glow = bulb:FindFirstChild("LampGlow")
-			local glowLight: PointLight? = if glow and glow:IsA("PointLight") then glow else nil
-			local tunedGlowB: number? = nil
-			if glowLight then
-				local rawGlowB = tonumber(glowLight:GetAttribute("RZ_OrigBrightness"))
-				if not rawGlowB then
-					rawGlowB = glowLight.Brightness
-					glowLight:SetAttribute("RZ_OrigBrightness", rawGlowB)
-				end
-				local rawGlowRange = tonumber(glowLight:GetAttribute("RZ_OrigRange"))
-				if not rawGlowRange then
-					rawGlowRange = glowLight.Range
-					glowLight:SetAttribute("RZ_OrigRange", rawGlowRange)
-				end
-				-- Soft warm spill onto adjacent ceiling around each pendant without flooding the whole room
-				local gb = if inWorkshop then 0.22 else math.clamp((rawGlowB :: number) * 0.62, 0.45, 1.15)
-				glowLight.Brightness = gb
-				glowLight.Range = if inWorkshop then 6 else math.min(rawGlowRange :: number, 10)
-				glowLight.Color = tunedSpotCol
-				tunedGlowB = gb
+				spot.Range = if inWorkshop then 22 else math.clamp((rawSpotRange :: number) * 1.15, 32, 36)
+				-- Wide enough to light the walls of its own corridor, not just a disc on the floor
+				spot.Angle = if inWorkshop then 110 else 128
 			end
 
 			local rawBulbColAttr = bulb:GetAttribute("RZ_OrigColor")
@@ -1904,29 +1405,8 @@ local function bindMapLights(mapFolder: Instance)
 				bulb:SetAttribute("RZ_OrigColor", rawBulbCol)
 			end
 			-- Rich warm sodium-amber bulb
-			local tunedBulbCol = if isSpecialCol then rawBulbCol else Color3.fromRGB(255, 118, 38)
+			local tunedBulbCol = if isSpecialCol then rawBulbCol else Color3.fromRGB(235, 96, 30)
 			bulb.Color = tunedBulbCol
-
-			local emitDir = if spot:IsA("SpotLight") then spot.Face else Enum.NormalId.Bottom
-			local worldDir = bulb.CFrame:VectorToWorldSpace(Vector3.FromNormalId(emitDir))
-			local isHangingPendant = math.abs(worldDir.Y) >= 0.25
-			local coneCol = if isSpecialCol then tunedSpotCol else warmConeCol
-			local lampFx: VolumeFx? = nil
-			if isHangingPendant and not inWorkshop then
-				local coneSeq = ColorSequence.new(coneCol)
-				local coneHost = spawnLocalFxHost("RZ_PendantShaftHost", bulb.Position + Vector3.new(0, -0.25, 0))
-				local floorHit = raycastFloorBelow(bulb.Position, arch, 15)
-				local pLen = if floorHit then math.clamp(bulb.Position.Y - floorHit.Y - 0.25, 5.0, 13.0) else 10.2
-				local beams = attachVolumetricBeamPair(coneHost, "RZ_PendantBeam", pLen, 1.8, 6.8, coneSeq, 0.56, 0.70)
-				local mist =
-					attachVolumetricMist(coneHost, "RZ_PendantMist", coneSeq, 2.2, 4.2, 0.82, 0.18, 0.42, 24, 1.8)
-				lampFx = {
-					beams = beams,
-					emitters = { mist },
-					baseColorSeq = coneSeq,
-					burstCount = 5,
-				}
-			end
 
 			table.insert(facilityLights, {
 				light = spot,
@@ -1938,16 +1418,42 @@ local function bindMapLights(mapFolder: Instance)
 				isHorrorLamp = true,
 				canCastShadow = true,
 				buzzSound = nil,
-				glow = glowLight,
-				glowOrig = tunedGlowB,
 				bulb = bulb,
 				bulbColor = tunedBulbCol,
-				volumeFx = lampFx,
-				shaftEnabled = false,
-				shaftWasAct3 = false,
 			})
 		end
 	end
+end
+
+-- The map streams in over several seconds, so one bind at load time leaves late lamps on their raw values.
+-- Bind again once new lights stop arriving (or after 4 s at most).
+local mapStreamConn: RBXScriptConnection? = nil
+local rebindAt = 0
+local rebindPending = false
+local function watchStreamedLights(mapFolder: Instance)
+	if mapStreamConn then
+		mapStreamConn:Disconnect()
+	end
+	mapStreamConn = mapFolder.DescendantAdded:Connect(function(desc)
+		if not desc:IsA("Light") or string.sub(desc.Name, 1, 3) == "RZ_" then
+			return
+		end
+		rebindAt = os.clock() + 0.8
+		if rebindPending then
+			return
+		end
+		rebindPending = true
+		task.spawn(function()
+			local deadline = os.clock() + 4
+			repeat
+				task.wait(0.2)
+			until os.clock() >= rebindAt or os.clock() >= deadline
+			rebindPending = false
+			if mapFolder.Parent == workspace then
+				bindMapLights(mapFolder)
+			end
+		end)
+	end)
 end
 
 local function findNeckMotor(model: Model): Motor6D?
@@ -2140,12 +1646,14 @@ function HorrorAtmosphereController.Init()
 	local curMap = workspace:FindFirstChild("Map")
 	if curMap then
 		bindMapLights(curMap)
+		watchStreamedLights(curMap)
 	end
 	workspace.ChildAdded:Connect(function(child)
 		if child.Name == "Map" then
 			task.delay(0.35, function()
 				if child.Parent == workspace then
 					bindMapLights(child)
+					watchStreamedLights(child)
 				end
 			end)
 		end
@@ -2217,25 +1725,8 @@ function HorrorAtmosphereController.Init()
 				currentAreaKey = ""
 				currentMatchState = ""
 				for _, entry in ipairs(facilityLights) do
-					if entry.shaftEnabled then
-						setVolumeFxActive(entry.volumeFx, false, false, false)
-						entry.shaftEnabled = false
-					end
 					if entry.light.Parent and entry.light.Shadows then
 						entry.light.Shadows = false
-					end
-				end
-				if coreAuraEnabled then
-					setVolumeFxActive(coreAuraFx, false, false, false)
-					coreAuraEnabled = false
-				end
-				for _, fh in ipairs(fuseHalos) do
-					if fh.enabled then
-						setVolumeFxActive(fh.fx, false, false, false)
-						fh.enabled = false
-					end
-					if fh.light.Parent and fh.light.Shadows then
-						fh.light.Shadows = false
 					end
 				end
 				continue
@@ -2262,16 +1753,6 @@ function HorrorAtmosphereController.Init()
 				if areaChanged then
 					local audioArea = if areaKey == "Area_Workshop" then "Area_Engine" else areaKey
 					AudioController.SetAreaAmbience(audioArea)
-				end
-			end
-
-			-- Sync wet floor Glass sheen to graphicsLow
-			if wetFloorWasLowGfx ~= lowGfx then
-				wetFloorWasLowGfx = lowGfx
-				for _, wf in ipairs(wetFloorParts) do
-					if wf.part.Parent then
-						wf.part.Transparency = if lowGfx then 1 else wf.baseTrans
-					end
 				end
 			end
 
@@ -2347,7 +1828,7 @@ function HorrorAtmosphereController.Init()
 			FlashlightController.SetFearAndEntityStress(fear, entityStress)
 
 			-- Update Fear dark peripheral vignette
-			local vigAlpha = math.clamp(fear * (if reduced then 0.42 else 0.64), 0, 0.68)
+			local vigAlpha = math.clamp(fear * (if reduced then 0.30 else 0.40), 0, 0.42)
 			local edgeTrans = math.clamp(1 - vigAlpha, 0.30, 1)
 			for _, f in ipairs(fearVignetteEdges) do
 				if f.Parent then
@@ -2356,7 +1837,7 @@ function HorrorAtmosphereController.Init()
 			end
 
 			-- 5) Facility ceiling lights: fluorescent flicker, Act 2 dim, Echo proximity light-drain, Act 3 red pulse,
-			-- directional volumetric lamp cones, and mobile-safe nearest-3 shadow budget
+			-- and mobile-safe nearest-3 shadow budget
 			local isAct2 = (matchState == "Act2")
 			local isAct3 = (matchState == "Act3")
 			syncCoreRedAccents(isAct3)
@@ -2377,6 +1858,9 @@ function HorrorAtmosphereController.Init()
 						continue
 					end
 					local d = (entry.part.Position - pPos).Magnitude
+					if entry.light.Shadows then
+						d -= SHADOW_HOLD_BONUS
+					end
 					if d < shadowDist1 then
 						shadow3 = shadow2
 						shadowDist3 = shadowDist2
@@ -2396,38 +1880,14 @@ function HorrorAtmosphereController.Init()
 				end
 			end
 
-			-- Distance-gated volumetric cyan air aura & doorway haze around Core (read-only host) + Fuse Cell lantern mist
-			if coreSpillHost and coreSpillHost.Parent and coreAuraFx then
-				local wantCoreAura = (not lowGfx) and ((coreSpillHost.Position - pPos).Magnitude <= 68)
-				if wantCoreAura ~= coreAuraEnabled then
-					coreAuraEnabled = wantCoreAura
-					setVolumeFxActive(coreAuraFx, wantCoreAura, false, reduced)
-				end
-			end
-			for _, fh in ipairs(fuseHalos) do
-				if not fh.part.Parent then
-					continue
-				end
-				local dFuse = (fh.part.Position - pPos).Magnitude
-				local wantHalo = (not lowGfx) and (dFuse <= 38)
-				if wantHalo ~= fh.enabled then
-					fh.enabled = wantHalo
-					setVolumeFxActive(fh.fx, wantHalo, false, reduced)
-				end
-			end
-
 			for _, entry in ipairs(facilityLights) do
 				if not (entry.light.Parent and entry.part.Parent) then
 					continue
 				end
 				local lPos = entry.part.Position
 				local distToPlayer = (lPos - pPos).Magnitude
-				-- Skip lights very far from player to stay super fast (disable distant shafts & shadows first)
+				-- Skip lights very far from player to stay super fast (drop their shadows first)
 				if distToPlayer > 110 then
-					if entry.shaftEnabled then
-						setVolumeFxActive(entry.volumeFx, false, false, reduced)
-						entry.shaftEnabled = false
-					end
 					if entry.light.Shadows then
 						entry.light.Shadows = false
 					end
@@ -2492,22 +1952,8 @@ function HorrorAtmosphereController.Init()
 				end
 
 				if entry.bulb then
-					if entry.glow and entry.glowOrig then
-						entry.glow.Brightness = entry.glowOrig * ratio
-						entry.glow.Color = targetCol
-					end
 					local bulbCol = if isAct3 then targetCol else (entry.bulbColor or targetCol)
 					entry.bulb.Color = Color3.fromRGB(26, 22, 18):Lerp(bulbCol, ratio)
-				end
-
-				if entry.volumeFx then
-					local maxDist = if entry.isHorrorLamp then 68 else 64
-					local wantShaft = (not lowGfx) and (distToPlayer <= maxDist) and (ratio > 0.25)
-					if wantShaft ~= entry.shaftEnabled or (wantShaft and entry.shaftWasAct3 ~= isAct3) then
-						entry.shaftEnabled = wantShaft
-						entry.shaftWasAct3 = isAct3
-						setVolumeFxActive(entry.volumeFx, wantShaft, isAct3, reduced)
-					end
 				end
 			end
 

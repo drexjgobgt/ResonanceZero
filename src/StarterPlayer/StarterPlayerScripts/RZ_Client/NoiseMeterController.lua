@@ -6,6 +6,7 @@ local ContextActionService = game:GetService("ContextActionService")
 local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 
 local Shared = ReplicatedStorage:WaitForChild("RZ_Shared")
@@ -26,15 +27,12 @@ local hudNoisePanel: GuiObject? = nil
 local hudNoiseLabel: TextLabel? = nil
 local hudNoiseValue: TextLabel? = nil
 local hudTunerBearing: TextLabel? = nil
-local hudNoiseBar: Frame? = nil
-local setNoiseMeterFn: ((number, string?, Color3?) -> ())? = nil
 local hudTunerSlot: GuiObject? = nil
 local hudTunerStatus: TextLabel? = nil
 local hudTunerIcon: ImageLabel? = nil
 local hudTunerActiveBar: Frame? = nil
 local hudTunerStroke: UIStroke? = nil
-local hudNoiseIcon: ImageLabel? = nil
-local hudWaveBars: { Frame } = {}
+local hudTunerChevron: Frame? = nil
 local menuWaveBars: { Frame } = {}
 local pingPulseFrame: Frame? = nil
 local currentInputMode: UiTheme.InputMode = UiTheme.GetPreferredInput()
@@ -50,6 +48,130 @@ local noiseTeaserUntil = 0
 local hudGlitchUntil = 0
 local hudGlitchMessage = ""
 local wasEchoDanger = false
+
+-- === Sound-level meter (needle instrument) ===
+-- A printed arc, ticks and a red zone drawn with Path2D, plus one swinging needle. It has no panel: the
+-- arc itself is the shape the player learns, and the red zone starts at the same noise level that
+-- makes the Echo give chase (Config.EchoHighNoiseChaseThreshold).
+local GAUGE_W, GAUGE_H = 208, 84
+local GAUGE_PIVOT_Y, GAUGE_R, GAUGE_SPAN = 150, 130, math.rad(42)
+local gaugeNeedle: Path2D? = nil
+local gaugeNeedleEdge: Path2D? = nil
+local gaugeArc: Path2D? = nil
+local gaugeTicks: { Frame } = {}
+local needleTarget, needlePos, needleVel, needleTremble = 0, 0, 0, 0
+local needleDrawn = -1
+local gaugeRest = 1 -- 1 = lit, GAUGE_DIM = nothing to report
+local GAUGE_DIM = 0.85
+local lastLoudAt = 0
+
+local function gaugePoint(frac: number, r: number): UDim2
+	local a = -GAUGE_SPAN + 2 * GAUGE_SPAN * frac
+	return UDim2.fromScale(0.5 + math.sin(a) * r / GAUGE_W, (GAUGE_PIVOT_Y - math.cos(a) * r) / GAUGE_H)
+end
+
+local function gaugePath(host: Frame, name: string, from: number, to: number, r: number, thickness: number, color: Color3): Path2D
+	local pts = {}
+	local n = math.max(3, math.ceil((to - from) * 24))
+	for i = 0, n do
+		table.insert(pts, Path2DControlPoint.new(gaugePoint(from + (to - from) * i / n, r)))
+	end
+	local p = Instance.new("Path2D")
+	p.Name = name
+	p.Thickness = thickness
+	p.Color3 = color
+	p.ZIndex = 6
+	p.Parent = host
+	p:SetControlPoints(pts)
+	return p
+end
+
+local function buildGauge(np: GuiObject)
+	np.Size = UDim2.new(0, GAUGE_W, 0, GAUGE_H + 22)
+	local face = Instance.new("Frame")
+	face.Name = "NoiseGauge"
+	face.Size = UDim2.fromOffset(GAUGE_W, GAUGE_H)
+	face.BackgroundTransparency = 1
+	face.ZIndex = 5
+	face.Parent = np
+
+	local redFrom = Config.EchoHighNoiseChaseThreshold / Config.NoiseMax
+	-- Dark line under the arc and needle: with no panel behind it, this keeps the gauge readable on a lit wall.
+	gaugePath(face, "ArcEdge", 0, redFrom - 0.015, GAUGE_R, 6, P.Bg)
+	gaugePath(face, "RedEdge", redFrom, 1, GAUGE_R, 11, P.Bg)
+	gaugeArc = gaugePath(face, "Arc", 0, redFrom - 0.015, GAUGE_R, 2, P.Bone)
+	gaugePath(face, "RedZone", redFrom, 1, GAUGE_R, 7, P.Danger)
+	table.clear(gaugeTicks)
+	for i = 0, 10 do
+		local major = i % 5 == 0
+		local tick = Instance.new("Frame")
+		tick.Name = "Tick_" .. i
+		tick.AnchorPoint = Vector2.new(0.5, 0.5)
+		tick.Position = gaugePoint(i / 10, GAUGE_R - (if major then 9 else 7))
+		tick.Size = UDim2.fromOffset(if major then 2 else 1, if major then 12 else 7)
+		tick.Rotation = math.deg(-GAUGE_SPAN + 2 * GAUGE_SPAN * i / 10)
+		tick.BackgroundColor3 = P.Bone
+		tick.BorderSizePixel = 0
+		tick.ZIndex = 5
+		tick.Parent = face
+		table.insert(gaugeTicks, tick)
+	end
+	local needle = Instance.new("Path2D")
+	needle.Name = "Needle"
+	needle.Thickness = 3
+	needle.Color3 = P.Bone
+	needle.ZIndex = 8
+	needle.Parent = face
+	gaugeNeedle = needle
+	local needleEdge = needle:Clone()
+	needleEdge.Name = "NeedleEdge"
+	needleEdge.Thickness = 7
+	needleEdge.Color3 = P.Bg
+	needleEdge.ZIndex = 7
+	needleEdge.Parent = face
+	gaugeNeedleEdge = needleEdge
+
+	local function label(name: string, x: Enum.TextXAlignment): TextLabel
+		local l = Instance.new("TextLabel")
+		l.Name = name
+		l.BackgroundTransparency = 1
+		l.Position = UDim2.fromOffset(12, GAUGE_H)
+		l.Size = UDim2.new(1, -24, 0, 22)
+		l.TextXAlignment = x
+		l.TextStrokeColor3 = Color3.new(0, 0, 0)
+		l.TextStrokeTransparency = 0.35 -- no panel behind it, so the outline carries the contrast
+		l.ZIndex = 6
+		l.Parent = np
+		return l
+	end
+	hudNoiseLabel = label("State", Enum.TextXAlignment.Left)
+	UiTheme.ApplyHeader(hudNoiseLabel :: TextLabel, 18, P.Bone)
+	hudNoiseValue = label("Value", Enum.TextXAlignment.Right)
+	UiTheme.ApplyMono(hudNoiseValue :: TextLabel, 14, P.Bone)
+end
+
+-- Damped spring: the needle has weight, so a sprint reads as a swing and not a bar resize.
+local function stepNeedle(dt: number)
+	local needle = gaugeNeedle
+	if not needle then return end
+	local reduced = reduceFlashing or GuiService.ReducedMotionEnabled
+	local goal = needleTarget
+	if needleTremble > 0 and not reduced then
+		goal += (math.noise(os.clock() * 9, 3.7)) * needleTremble
+	end
+	local h = math.min(dt, 1 / 30)
+	local damping = if reduced then 28 else 15 -- 28 is critically damped at this stiffness: no overshoot
+	needleVel += ((goal - needlePos) * 196 - needleVel * damping) * h
+	needlePos = math.clamp(needlePos + needleVel * h, -0.03, 1.04)
+	if math.abs(needlePos - needleDrawn) < 0.002 then return end
+	needleDrawn = needlePos
+	local pts = {
+		Path2DControlPoint.new(gaugePoint(needlePos, 70)),
+		Path2DControlPoint.new(gaugePoint(needlePos, GAUGE_R + 4)),
+	}
+	needle:SetControlPoints(pts)
+	if gaugeNeedleEdge then gaugeNeedleEdge:SetControlPoints(pts) end
+end
 
 local function triggerNoisePanelGlitch(durationSec: number?)
 	if hudNoisePanel then
@@ -337,20 +459,16 @@ function NoiseMeterController.Init()
 		local np = if bl then bl:FindFirstChild("NoisePanel") else nil
 		if np and np:IsA("GuiObject") then
 			hudNoisePanel = np
-			-- Build flat v3 facility-terminal MakeMeter inside NoisePanel
-			for _, legacyName in ipairs({ "NoiseLabel", "NoiseIcon", "NoiseBarBg", "GrungeBg", "RZ_ThemeScratches", "RZ_ThemeScanlines", "NoiseMeter" }) do
+			for _, legacyName in ipairs({ "NoiseLabel", "NoiseIcon", "NoiseBarBg", "GrungeBg", "RZ_ThemeScratches", "RZ_ThemeScanlines", "NoiseMeter", "NoiseGauge", "State", "Value" }) do
 				local old = np:FindFirstChild(legacyName)
 				if old then old:Destroy() end
 			end
-			local meterFrame, setter = UiTheme.MakeMeter(np, "NoiseMeter", "NOISE", P.Signal)
-			meterFrame.Position = UDim2.fromOffset(0, 0)
-			meterFrame.Size = UDim2.new(1, 0, 0, 36)
-			meterFrame.ZIndex = 4
-			setNoiseMeterFn = setter
-			hudNoiseLabel = meterFrame:FindFirstChild("Label") :: TextLabel?
-			hudNoiseValue = meterFrame:FindFirstChild("Value") :: TextLabel?
-			local track = meterFrame:FindFirstChild("Track")
-			hudNoiseBar = if track then track:FindFirstChild("Fill") :: Frame? else nil
+			buildGauge(np)
+			RunService.RenderStepped:Connect(function(dt: number)
+				if (hudGui :: ScreenGui).Enabled and np.Visible then
+					stepNeedle(dt)
+				end
+			end)
 
 			-- Keep TunerBearing & NoiseWaveform refs whether inside NoisePanel or BottomLeftHud
 			local bearing = np:FindFirstChild("TunerBearing") or (if bl then bl:FindFirstChild("TunerBearing") else nil)
@@ -362,13 +480,43 @@ function NoiseMeterController.Init()
 					cap = Instance.new("UITextSizeConstraint")
 					cap.Parent = bearing
 				end
-				cap.MaxTextSize = 12
-				cap.MinTextSize = 10
+				cap.MaxTextSize = 13
+				cap.MinTextSize = 12
 				bearing.TextScaled = true
 				bearing.TextTruncate = Enum.TextTruncate.AtEnd
+				bearing.TextStrokeColor3 = Color3.new(0, 0, 0)
+				bearing.TextStrokeTransparency = 0.35
+				local pad = bearing:FindFirstChildOfClass("UIPadding") or Instance.new("UIPadding")
+				pad.PaddingLeft = UDim.new(0, 24)
+				pad.Parent = bearing
+				-- Bearing pointer: same four directions as before, drawn instead of typed
+				local chev = Instance.new("Frame")
+				chev.Name = "Chevron"
+				chev.AnchorPoint = Vector2.new(0.5, 0.5)
+				chev.Position = UDim2.new(0, -14, 0.5, 0)
+				chev.Size = UDim2.fromOffset(12, 12)
+				chev.BackgroundTransparency = 1
+				chev.Visible = false
+				chev.ZIndex = 6
+				chev.Parent = bearing
+				for i, side in ipairs({ -1, 1 }) do
+					local leg = Instance.new("Frame")
+					leg.Name = "Leg_" .. i
+					leg.AnchorPoint = Vector2.new(0.5, 0.5)
+					leg.Position = UDim2.fromScale(0.5 + side * 0.27, 0.5)
+					leg.Size = UDim2.fromOffset(2, 11)
+					leg.Rotation = side * -40
+					leg.BorderSizePixel = 0
+					leg.BackgroundColor3 = P.Signal
+					leg.ZIndex = 6
+					leg.Parent = chev
+				end
+				hudTunerChevron = chev
 			end
 			local wave = np:FindFirstChild("NoiseWaveform") or (if bl then bl:FindFirstChild("NoiseWaveform") else nil)
-			hudWaveBars = collectBars(wave)
+			if wave and wave:IsA("GuiObject") then
+				wave.Visible = false -- the needle carries this reading now
+			end
 		end
 
 		local hb = hudGui:FindFirstChild("Hotbar") or (if bl then bl:FindFirstChild("Hotbar") else nil)
@@ -460,7 +608,6 @@ function NoiseMeterController.Init()
 				local noise = tonumber(localPlayer:GetAttribute("Noise")) or 0
 				local norm = math.clamp(noise / Config.NoiseMax, 0, 1)
 				local echoDanger = echoDistance <= Config.EchoDangerRadius
-				local jitter = math.max(resonatorDistortion, if echoDanger then 0.85 else echoProximity * 0.65)
 
 				-- Analog layer: play ONE short glitch on the noise panel when Echo enters danger radius
 				if echoDanger and not wasEchoDanger then
@@ -497,37 +644,30 @@ function NoiseMeterController.Init()
 				local loudNow = noise >= Config.EchoHighNoiseChaseThreshold or teaserActive or hudGlitchActive
 				local noisePct = math.floor(displayNorm * 100 + 0.5)
 
-				-- Palette.Danger for fills/bars/strokes; Palette.DangerText for red text; Signal (with subtle flicker) for mimic drift
-				local barColor = if highNoise then P.Danger else P.Signal
-				local valueTextColor = if highNoise then P.DangerText else P.Signal
+				local valueStr = string.format(if mimicAnomaly and not loudNow then "%d%%?" else "%d%%", noisePct)
 
-				local valueStr: string
-				if currentInputMode == "Touch" then
-					valueStr = string.format("%d%%", noisePct)
-				elseif loudNow then
-					valueStr = string.format("HIGH %d%%", noisePct)
-				elseif mimicAnomaly then
-					valueStr = string.format("%d%%?", noisePct)
-				else
-					valueStr = string.format("%d%%", noisePct)
+				-- Nothing to report for 4 s: the instrument drops back to a dim idle
+				if highNoise or mimicAnomaly or norm > 0.12 then
+					lastLoudAt = now
+				end
+				local restGoal = if now - lastLoudAt < 4 then 1 else GAUGE_DIM
+				gaugeRest += (restGoal - gaugeRest) * 0.25
+				needleTarget = displayNorm
+				needleTremble = if dangerSpike then 0.10 elseif mimicAnomaly then 0.06 else 0
+
+				local lit = if highNoise then P.DangerText else P.Bone
+				local ink = Color3.new():Lerp(lit, gaugeRest)
+				if gaugeArc then gaugeArc.Color3 = ink end
+				if gaugeNeedle then gaugeNeedle.Color3 = if highNoise then P.DangerText else P.Bone end
+				for _, tick in ipairs(gaugeTicks) do
+					tick.BackgroundColor3 = ink
+				end
+				if hudNoiseValue then
+					hudNoiseValue.Text = valueStr
+					hudNoiseValue.TextColor3 = lit
+					hudNoiseValue.TextTransparency = if mimicAnomaly and not highNoise and driftFlicker then 0.35 else 0
 				end
 
-				if setNoiseMeterFn then
-					setNoiseMeterFn(displayNorm, valueStr, barColor)
-					if hudNoiseValue then
-						hudNoiseValue.TextColor3 = valueTextColor
-						hudNoiseValue.TextTransparency = if mimicAnomaly and not highNoise and driftFlicker then 0.35 else 0
-					end
-				elseif hudNoiseBar then
-					TweenService:Create(hudNoiseBar, barTween, {
-						Size = UDim2.fromScale(displayNorm, 1),
-						BackgroundColor3 = barColor,
-					}):Play()
-				end
-
-				if hudNoiseIcon then
-					hudNoiseIcon.ImageColor3 = barColor
-				end
 				if hudTunerIcon then
 					hudTunerIcon.ImageColor3 = if dangerSpike then P.Danger elseif pingActive or mimicAnomaly then P.Signal else P.Bone
 					hudTunerIcon.ImageTransparency = if mimicAnomaly and not dangerSpike and driftFlicker then 0.35 else 0
@@ -539,6 +679,7 @@ function NoiseMeterController.Init()
 				if hudTunerStroke then
 					hudTunerStroke.Color = if dangerSpike then P.Danger elseif pingActive then P.Signal else P.Stroke
 					hudTunerStroke.Thickness = 1
+					hudTunerStroke.Transparency = if dangerSpike or pingActive then 0 else 1 -- outlined only while it has news
 				end
 
 				if hudNoiseLabel then
@@ -553,15 +694,18 @@ function NoiseMeterController.Init()
 						hudNoiseLabel.Text = "INTERFERENCE"
 						hudNoiseLabel.TextColor3 = P.DangerText
 					elseif echoDanger then
-						hudNoiseLabel.Text = string.format("NOISE  //  ECHO %dm", math.floor(echoDistance))
+						hudNoiseLabel.Text = string.format("ECHO %dm", math.floor(echoDistance))
 						hudNoiseLabel.TextColor3 = P.DangerText
 					elseif mimicAnomaly then
-						hudNoiseLabel.Text = "NOISE  //  DRIFT"
+						hudNoiseLabel.Text = "DRIFT"
 						hudNoiseLabel.TextColor3 = P.Signal
 						hudNoiseLabel.TextTransparency = if driftFlicker then 0.35 else 0
 					else
-						hudNoiseLabel.Text = "NOISE"
-						hudNoiseLabel.TextColor3 = P.Bone
+						hudNoiseLabel.Text = if noise >= Config.EchoHighNoiseChaseThreshold then "LOUD"
+							elseif noise >= Config.EchoHearThreshold then "AUDIBLE"
+							else "QUIET"
+						hudNoiseLabel.TextColor3 = lit
+						hudNoiseLabel.TextTransparency = 0
 					end
 				end
 
@@ -573,6 +717,11 @@ function NoiseMeterController.Init()
 						else string.format("  [%s]", UiTheme.GetKeyLabel(Enum.KeyCode.T))
 
 					hudTunerBearing.TextTransparency = 0
+					local showChevron = objPos ~= nil and not (hudGlitchActive or echoDanger or mimicAnomaly or cachedSummary)
+					if hudTunerChevron then
+						hudTunerChevron.Visible = showChevron
+						hudTunerChevron.Rotation = if arrow == ">" then 90 elseif arrow == "v" then 180 elseif arrow == "<" then 270 else 0
+					end
 					if hudGlitchActive then
 						hudTunerBearing.Text = if hudGlitchMessage ~= "" then hudGlitchMessage else "OBJECTIVE: DO NOT TURN AROUND"
 						hudTunerBearing.TextColor3 = P.DangerText
@@ -590,10 +739,10 @@ function NoiseMeterController.Init()
 						hudTunerBearing.TextColor3 = P.Signal
 					elseif objPos then
 						if pingActive then
-							hudTunerBearing.Text = string.format("%s %s %dm  %.1f Hz", arrow, objLabel, math.floor(objDist + 0.5), objHz)
+							hudTunerBearing.Text = string.format("%s %dm  %.1f Hz", objLabel, math.floor(objDist + 0.5), objHz)
 							hudTunerBearing.TextColor3 = P.Bone
 						else
-							hudTunerBearing.Text = string.format("%s %s  %.1f Hz%s", arrow, objLabel, objHz, pingHint)
+							hudTunerBearing.Text = string.format("%s  %.1f Hz%s", objLabel, objHz, pingHint)
 							hudTunerBearing.TextColor3 = P.Signal
 						end
 					else
@@ -619,7 +768,7 @@ function NoiseMeterController.Init()
 						hudTunerStatus.TextColor3 = P.Signal
 						hudTunerStatus.TextTransparency = if driftFlicker then 0.35 else 0
 					elseif objPos then
-						hudTunerStatus.Text = string.format("%s%.1f", arrow, objHz)
+						hudTunerStatus.Text = string.format("%.1f", objHz)
 						hudTunerStatus.TextColor3 = if pingActive then P.Bone else P.Signal
 					else
 						hudTunerStatus.Text = "0.0Hz"
@@ -627,16 +776,6 @@ function NoiseMeterController.Init()
 					end
 				end
 
-				for idx, bar in ipairs(hudWaveBars) do
-					local amp = 0.10 + norm * 0.58 + (if objPos then (objHz / 10) * 0.22 else 0) + jitter * (if reduced then 0.14 else 0.45)
-					local wave = math.abs(math.sin(phase * 1.4 + idx * 0.6))
-					local h = math.clamp(0.10 + wave * amp, 0.10, 0.96)
-					local col = if highNoise then P.Danger else P.Signal
-					TweenService:Create(bar, barTween, {
-						Size = UDim2.new(bar.Size.X.Scale, 0, h, 0),
-						BackgroundColor3 = col,
-					}):Play()
-				end
 			else
 				wasEchoDanger = false
 			end

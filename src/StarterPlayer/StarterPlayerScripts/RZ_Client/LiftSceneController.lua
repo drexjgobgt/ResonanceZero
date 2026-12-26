@@ -110,7 +110,7 @@ local function ensureLiftOverlayGui(): ScreenGui?
 	liftOverlayStroke = bar:FindFirstChildOfClass("UIStroke")
 
 	local barSizeCon = Instance.new("UISizeConstraint")
-	barSizeCon.MinSize = Vector2.new(300, 44)
+	barSizeCon.MinSize = Vector2.new(200, 44)
 	barSizeCon.MaxSize = Vector2.new(600, 48)
 	barSizeCon.Parent = bar
 
@@ -227,6 +227,8 @@ end
 
 local function setLiftOverlaySignal(isLost: boolean)
 	if not liftOverlaySignalChip or not liftOverlaySignalLbl or not liftOverlaySignalStroke then return end
+	-- One chip fewer while all is well: the link only matters once it breaks
+	liftOverlaySignalChip.Visible = isLost
 	if isLost then
 		liftOverlaySignalLbl.Text = "0.0 Hz LOCK"
 		liftOverlaySignalLbl.TextColor3 = UiTheme.Palette.DangerText
@@ -238,6 +240,255 @@ local function setLiftOverlaySignal(isLost: boolean)
 		liftOverlaySignalChip.BackgroundColor3 = UiTheme.Palette.Bg
 		liftOverlaySignalStroke.Color = UiTheme.Palette.Signal
 	end
+end
+
+-- === Descent set (client only) ===
+-- Two grated windows ride on the lobby cab doors. Shaft lamps climb past them, and a real light climbs
+-- with each lamp, so the cab itself shows the drop. Nothing here moves the camera.
+type DescentFx = {
+	folder: Folder,
+	panes: { { door: BasePart, offset: CFrame, parts: { { part: BasePart, rel: CFrame } } } },
+	bands: { { frame: Frame, phase: number } },
+	silhouettes: { BasePart },
+	pads: { BasePart },
+	lamp: BasePart,
+	lampLight: PointLight,
+	origin: CFrame,
+	conn: RBXScriptConnection?,
+	travel: number,
+	speed: number,
+	targetSpeed: number,
+	stoppedAt: number?,
+}
+local descentFx: DescentFx? = nil
+local shaftColor = Color3.fromRGB(255, 176, 104)
+local DOOR_FACE_Z = 6.8 -- inner door face, in the cab Primary's space
+local LAMP_BOTTOM, LAMP_TOP = 1.5, 11.5
+
+local function destroyDescentFx()
+	local fx = descentFx
+	descentFx = nil
+	if not fx then return end
+	if fx.conn then fx.conn:Disconnect() end
+	for _, pad in ipairs(fx.pads) do
+		pad.LocalTransparencyModifier = 0
+	end
+	fx.folder:Destroy()
+end
+
+local function fxPart(parent: Instance, name: string, size: Vector3, color: Color3, material: Enum.Material): Part
+	local p = Instance.new("Part")
+	p.Name = name
+	p.Size = size
+	p.Color = color
+	p.Material = material
+	p.Anchored = true
+	p.CanCollide = false
+	p.CanQuery = false
+	p.CanTouch = false
+	p.Parent = parent
+	return p
+end
+
+-- The Echo's body mesh pressed flat and black: a cut-out that only shows when a lamp passes behind it.
+-- (A ViewportFrame on a SurfaceGui draws nothing here, so this is a real part.)
+local function buildSilhouette(parent: Instance): BasePart?
+	local models = Shared:FindFirstChild("ScareModels")
+	local src = if models then models:FindFirstChild("RZ_ENT_EchoFallback") else nil
+	local body = if src then src:FindFirstChild("echo_body", true) else nil
+	if not (body and body:IsA("BasePart")) then return nil end
+	local p = body:Clone()
+	p:ClearAllChildren()
+	local k = 4.3 / p.Size.Y
+	p.Name = "Outside"
+	p.Size = Vector3.new(p.Size.X * k, 4.3, 0.06)
+	p.Color = Color3.new(0, 0, 0)
+	p.Material = Enum.Material.Neon -- black Neon takes no light, so it stays a pure outline
+	p.Anchored = true
+	p.CanCollide = false
+	p.CanQuery = false
+	p.CanTouch = false
+	p.CastShadow = false
+	p.Transparency = 1
+	p.Parent = parent
+	return p
+end
+
+local function buildDescentFx(cab: Model?)
+	destroyDescentFx()
+	if not cab then return end
+	local prim = cab:FindFirstChild("Primary")
+	local doorL, doorR = cab:FindFirstChild("ElevatorDoorLeft"), cab:FindFirstChild("ElevatorDoorRight")
+	if not (prim and prim:IsA("BasePart") and doorL and doorL:IsA("BasePart") and doorR and doorR:IsA("BasePart")) then return end
+
+	local folder = Instance.new("Folder")
+	folder.Name = "RZ_DescentFx"
+	local steel = Color3.fromRGB(44, 42, 40)
+	local lamp = fxPart(folder, "ShaftLamp", Vector3.new(0.4, 0.4, 0.4), Color3.new(), Enum.Material.SmoothPlastic)
+	lamp.Transparency = 1
+	local light = Instance.new("PointLight")
+	light.Range = 18
+	light.Color = shaftColor
+	light.Brightness = 0
+	light.Shadows = true
+	light.Parent = lamp
+
+	local fx: DescentFx = {
+		folder = folder, panes = {}, bands = {}, silhouettes = {}, pads = {},
+		lamp = lamp, lampLight = light, origin = prim.CFrame, conn = nil,
+		travel = 0, speed = 0, targetSpeed = 0.7, stoppedAt = nil,
+	}
+
+	for i, door in ipairs({ doorL, doorR }) do
+		-- Doors meet at the middle; each pane sits near the seam so both read as one pair
+		local side = if i == 1 then 2.7 else -2.7
+		local parts: { { part: BasePart, rel: CFrame } } = {}
+		local function add(p: BasePart, x: number, y: number, z: number)
+			table.insert(parts, { part = p, rel = CFrame.new(side + x, y, z) })
+		end
+		local zFace = -0.78 -- just inside the 1.4-thick door
+		local glass = fxPart(folder, "Glass", Vector3.new(3.6, 4.4, 0.08), Color3.fromRGB(8, 9, 10), Enum.Material.SmoothPlastic)
+		add(glass, 0, -0.5, zFace)
+		add(fxPart(folder, "FrameTop", Vector3.new(4.2, 0.35, 0.35), steel, Enum.Material.CorrodedMetal), 0, 1.87, zFace - 0.08)
+		add(fxPart(folder, "FrameBottom", Vector3.new(4.2, 0.35, 0.35), steel, Enum.Material.CorrodedMetal), 0, -2.87, zFace - 0.08)
+		add(fxPart(folder, "FrameL", Vector3.new(0.35, 5.1, 0.35), steel, Enum.Material.CorrodedMetal), -1.95, -0.5, zFace - 0.08)
+		add(fxPart(folder, "FrameR", Vector3.new(0.35, 5.1, 0.35), steel, Enum.Material.CorrodedMetal), 1.95, -0.5, zFace - 0.08)
+		-- Flat bars, not upright ones: they must not be mistaken for the limbs of what stands behind them
+		for _, y in ipairs({ -1.45, 0.1 }) do
+			add(fxPart(folder, "Bar", Vector3.new(3.8, 0.14, 0.14), steel, Enum.Material.Metal), 0, y, zFace - 0.2)
+		end
+
+		local sg = Instance.new("SurfaceGui")
+		sg.Name = "Shaft"
+		sg.Face = Enum.NormalId.Front
+		sg.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+		sg.PixelsPerStud = 50
+		sg.LightInfluence = 0
+		sg.Brightness = 1.6
+		sg.Parent = glass
+		local view = Instance.new("Frame")
+		view.Name = "View"
+		view.Size = UDim2.fromScale(1, 1)
+		view.BackgroundColor3 = Color3.fromRGB(12, 11, 10)
+		view.BorderSizePixel = 0
+		view.ClipsDescendants = true
+		view.Parent = sg
+		-- Concrete joints climb past, one shaft lamp for every four
+		for j = 0, 3 do
+			local band = Instance.new("Frame")
+			band.Name = "Band" .. j
+			band.AnchorPoint = Vector2.new(0, 0.5)
+			band.BorderSizePixel = 0
+			band.Size = UDim2.fromScale(1, if j == 0 then 0.9 else 0.03)
+			band.BackgroundColor3 = if j == 0 then shaftColor else Color3.fromRGB(44, 38, 32)
+			band.ZIndex = if j == 0 then 2 else 3
+			band.Parent = view
+			if j == 0 then
+				local g = Instance.new("UIGradient")
+				g.Rotation = 90
+				g.Transparency = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.36, 0.72), NumberSequenceKeypoint.new(0.47, 0.05),
+					NumberSequenceKeypoint.new(0.53, 0.05), NumberSequenceKeypoint.new(0.64, 0.72), NumberSequenceKeypoint.new(1, 1),
+				})
+				g.Parent = band
+			end
+			table.insert(fx.bands, { frame = band, phase = j / 4 })
+		end
+		local outside = buildSilhouette(folder)
+		if outside then
+			add(outside, 0, -0.85, zFace - 0.09) -- head clear of the frame, feet hidden behind it
+			table.insert(fx.silhouettes, outside)
+		end
+		table.insert(fx.panes, { door = door, offset = CFrame.identity, parts = parts })
+	end
+
+	-- The glowing boarding pads have done their job once the doors shut
+	for _, d in ipairs(cab:GetChildren()) do
+		if d:IsA("BasePart") and string.match(d.Name, "^Slot%d$") then
+			d.LocalTransparencyModifier = 1
+			table.insert(fx.pads, d)
+		end
+	end
+
+	-- `travel` counts lamp passes. The band and the light use the same phase, so light and picture agree.
+	fx.conn = RunService.RenderStepped:Connect(function(dt: number)
+		for _, pane in ipairs(fx.panes) do
+			local cf = pane.door.CFrame
+			for _, it in ipairs(pane.parts) do
+				it.part.CFrame = cf * it.rel
+			end
+		end
+		fx.speed += (fx.targetSpeed - fx.speed) * math.min(1, dt * (if fx.targetSpeed == 0 then 9 else 0.8))
+		fx.travel += fx.speed * dt
+		if fx.stoppedAt then
+			-- After the jolt a lamp has stopped level with the glass, behind whatever is out there
+			fx.travel = math.floor(fx.travel) + 0.5
+		end
+		for _, b in ipairs(fx.bands) do
+			local p = (fx.travel + b.phase) % 1
+			b.frame.Position = UDim2.fromScale(0, 1.5 - p * 2)
+		end
+		local p = fx.travel % 1
+		lamp.CFrame = fx.origin * CFrame.new(0, LAMP_BOTTOM + (LAMP_TOP - LAMP_BOTTOM) * p, DOOR_FACE_Z - 2.2) -- off the doors, so the sweep also reaches the wall the player is facing
+		local peak = math.sin(p * math.pi)
+		-- Fewer, softer passes when flashing is reduced: the light holds steady instead of sweeping
+		light.Brightness = if isReduced() then 0.9 else 2.6 * peak * peak
+	end)
+	folder.Parent = workspace
+	descentFx = fx
+end
+
+local function setDescentPace(targetSpeed: number, color: Color3)
+	local fx = descentFx
+	if not fx then return end
+	fx.targetSpeed = if isReduced() then targetSpeed * 0.4 else targetSpeed
+	fx.lampLight.Color = color
+	for _, b in ipairs(fx.bands) do
+		if b.phase == 0 then b.frame.BackgroundColor3 = color end
+	end
+end
+
+local function stopDescentAtGlass()
+	local fx = descentFx
+	if not fx then return end
+	fx.targetSpeed = 0
+	fx.speed = 0
+	fx.stoppedAt = os.clock()
+	for _, b in ipairs(fx.bands) do
+		if b.phase == 0 then b.frame.Size = UDim2.fromScale(1, 2.2) end -- the stopped lamp fills the window
+	end
+end
+
+-- From the moment the radio dies something rides outside the window nearest the player.
+local function showOutside()
+	local fx = descentFx
+	if not fx then return end
+	local cam = workspace.CurrentCamera
+	local nearest: BasePart? = nil
+	for _, p in ipairs(fx.silhouettes) do
+		if cam and (not nearest or (p.Position - cam.CFrame.Position).Magnitude < (nearest.Position - cam.CFrame.Position).Magnitude) then
+			nearest = p
+		end
+	end
+	if nearest then nearest.Transparency = 0 end
+end
+
+-- The ride starts behind a black fade. Point the view at the doors before it lifts, once.
+local function faceCabDoors(cab: Model?)
+	local prim = if cab then cab:FindFirstChild("Primary") else nil
+	if not (prim and prim:IsA("BasePart")) then return end
+	task.delay(0.15, function()
+		local cam = workspace.CurrentCamera
+		if not cam then return end
+		local rel = prim.CFrame:PointToObjectSpace(cam.CFrame.Position)
+		local target = prim.CFrame * Vector3.new(rel.X * 0.35, 6.2, DOOR_FACE_Z)
+		if cam.CameraType ~= Enum.CameraType.Custom then return end -- a cutscene or spectator view owns the camera
+		-- The touch camera drops a CFrame written while it runs; it adopts one when it takes over from Scriptable
+		cam.CameraType = Enum.CameraType.Scriptable
+		cam.CFrame = CFrame.lookAt(cam.CFrame.Position, target)
+		RunService.Heartbeat:Wait()
+		if cam.CameraType == Enum.CameraType.Scriptable then cam.CameraType = Enum.CameraType.Custom end
+	end)
 end
 
 function LiftSceneController.SetReduceFlashing(val: boolean)
@@ -592,6 +843,9 @@ local function ensureWallMonitor(cab: Model?): (Frame?, Frame?, { Frame }, Frame
 	return mapPage, wavePage, bars, root
 end
 
+local EMERGENCY_BRIGHTNESS = 3.2
+local cabPanelColor: { [BasePart]: Color3 } = {}
+
 local function setEmergencyLights(cab: Model?, enabled: boolean, fadeSec: number, blackout: boolean)
 	if not cab then return end
 	local fx = getLiftFxFolder(cab)
@@ -607,7 +861,7 @@ local function setEmergencyLights(cab: Model?, enabled: boolean, fadeSec: number
 						pl.Enabled = true
 						pl.Color = Config.Colors.DangerRed
 						TweenService:Create(pl, TweenInfo.new(fadeSec, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
-							Brightness = 1.8,
+							Brightness = EMERGENCY_BRIGHTNESS,
 						}):Play()
 					else
 						local tw = TweenService:Create(pl, TweenInfo.new(math.max(0.1, fadeSec * 0.4), Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
@@ -628,6 +882,15 @@ local function setEmergencyLights(cab: Model?, enabled: boolean, fadeSec: number
 	-- Fallback cab lighting when RZ_LiftFX is not yet present on this cab
 	local fallbackLightPart = cab:FindFirstChild("ElevatorLightPart")
 	local fallbackLight = if fallbackLightPart then fallbackLightPart:FindFirstChildOfClass("PointLight") else nil
+	-- The ceiling panel and its glow go dark with the main light, or the cab keeps a daylight tint
+	if fallbackLightPart and fallbackLightPart:IsA("BasePart") then
+		local panel = fallbackLightPart
+		if not cabPanelColor[panel] then cabPanelColor[panel] = panel.Color end
+		local glow = panel:FindFirstChildOfClass("SurfaceLight")
+		if glow then glow.Enabled = not (blackout or enabled) end
+		panel.Color = if blackout or enabled then Color3.fromRGB(20, 22, 23) else cabPanelColor[panel]
+		panel.Material = if blackout or enabled then Enum.Material.Glass else Enum.Material.Neon
+	end
 	if fallbackLight then
 		if blackout then
 			fallbackLight.Enabled = false
@@ -836,6 +1099,7 @@ function LiftSceneController.Reset()
 		flickerConn:Disconnect()
 		flickerConn = nil
 	end
+	destroyDescentFx()
 	setBlackoutVeil(false, 0.2)
 	setLiftOverlayVisible(false)
 	setEmergencyLights(getLobbyCab(), false, 0.2, false)
@@ -854,6 +1118,8 @@ local function handleLiftPayload(payload: any)
 		setFloorLabelAllCabs("B1", false)
 		setMonitorFlatlineAllCabs(false)
 		setEmergencyLights(getLobbyCab(), true, 1.4, false)
+		buildDescentFx(getLobbyCab())
+		faceCabDoors(getLobbyCab())
 		AudioController.PlayKey("LiftDoorClank", 1.0, 0.95)
 		task.delay(0.55, function()
 			AudioController.SetKeyLoopActive("LiftWinchLoop", true, 0.85)
@@ -863,11 +1129,12 @@ local function handleLiftPayload(payload: any)
 		setFloorLabelAllCabs(fl, false)
 		if fl == "SUB-LEVEL ZERO" then
 			setLiftOverlayAccent(false)
-			setLiftOverlayPhase("SUB-LEVEL ZERO REACHED", UiTheme.Palette.Signal)
+			setLiftOverlayPhase("LAST FLOOR", UiTheme.Palette.Bone)
+			setDescentPace(0.42, Color3.fromRGB(255, 96, 58)) -- past B3 the lamps thin out and turn red
 		end
 		AudioController.PlayOneShot("CountdownBeep", if fl == "SUB-LEVEL ZERO" then 0.78 else 0.96, 0.45)
 	elseif phase == "BriefingLine" then
-		setLiftOverlayPhase("RADIO BRIEFING", UiTheme.Palette.Signal)
+		setLiftOverlayPhase("RADIO: OPERATOR", UiTheme.Palette.Bone)
 		local sub = tostring(payload.subtitle or "")
 		local dur = tonumber(payload.duration) or 4.2
 		if payload.playAudio == true then
@@ -887,6 +1154,7 @@ local function handleLiftPayload(payload: any)
 		stopActiveRadio()
 		setLiftOverlayAccent(true)
 		setLiftOverlayPhase("CARRIER OVERRIDE", UiTheme.Palette.DangerText)
+		showOutside()
 		if liftOverlayBar then
 			UiTheme.PlayGlitch(liftOverlayBar, 0.25)
 		end
@@ -906,9 +1174,11 @@ local function handleLiftPayload(payload: any)
 		setLiftOverlayPhase("IMPACT DETECTED", UiTheme.Palette.DangerText)
 		AudioController.SetKeyLoopActive("LiftWinchLoop", false)
 		AudioController.PlayKey("LiftJolt", 1.0, 1.0)
+		stopDescentAtGlass()
 		triggerJoltShake()
 	elseif phase == "Blackout" then
 		setLiftOverlayVisible(false)
+		task.delay(0.3, destroyDescentFx) -- the veil is opaque by then
 		setEmergencyLights(getLobbyCab(), false, 0.12, true)
 		setEmergencyLights(getMapCab(), false, 0.12, true)
 		setBlackoutVeil(true, 0.22)
@@ -957,6 +1227,7 @@ local function handleLiftPayload(payload: any)
 			onSubtitleCb("[SYSTEM ALERT] Sub-Level Zero breach doors unsealed. Warning: unidentified biosignature detected ahead.", 7.5)
 		end
 	elseif phase == "Complete" then
+		destroyDescentFx()
 		setLiftOverlayVisible(false)
 		setBlackoutVeil(false, 0.25)
 		AudioController.SetKeyLoopActive("LiftWinchLoop", false)
