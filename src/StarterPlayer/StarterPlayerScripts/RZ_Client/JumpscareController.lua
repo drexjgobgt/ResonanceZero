@@ -1,20 +1,13 @@
 --!strict
 -- StarterPlayerScripts.RZ_Client.JumpscareController
--- Encounter & jumpscare director for Resonance Zero (Gauntlet P4 r7).
--- Restores shipped r5's kinetic lunge escalation and on-time 1300 ms aftermath card while
--- preserving r6's sharpness, directional red key light, and clean aftermath:
---   1. Kinetic Escalation & Sharp Zoom Cap: clear scale push (0.98 -> 1.14 -> 1.22 -> 1.31) and
---      dynamic angle whip (-5 -> +5.2 -> -4.4 -> +6.8 deg) across 00->01->02->03 using viewport-aware
---      overscan (1.16 W x 1.30..1.48 H) so both eyes still fit and stay sharp at 950 ms.
---   2. Off-Center 3/4 Framing in 00-02: left/right asymmetrical staging (X = 0.462 -> 0.542 -> 0.465)
---      instead of a dead-centre mugshot.
---   3. Clean Lighting & Material: directional red key light on the face at 350 ms (no flat milky wash),
---      crisp cold rim + deep shadow falloff, zero double-edged crack ghosting, zero white static lines.
---   4. Wall-Clock Deadline Pacing (os.clock): absorbs frame stalls so the CAPTURED BY THE ECHO card
---      always lands cleanly by 1300 ms (04) and holds through 1650 ms (05) with ember eyes above it.
---   5. Bulletproof First-Trigger Render: re-resolves stale/re-cloned OverlayFxGui, forces Enabled &
---      ResetOnSpawn = false, boosts DisplayOrder during scares, creates ScareImage if missing, and
---      stages Beat 1 synchronously with zero blocking preload gate. ZERO camera shake/sway/bob/FOV.
+-- Encounter & jumpscare director for Resonance Zero (Gauntlet J r1).
+-- The strike is the real sculpted Echo (ScareModels.RZ_ENT_EchoCapture): head, hinged jaw, torso and claws, animated by
+-- key poses (CREATURE_TRACKS) on a black stage far outside the map, lit by one hard key light with real shadows.
+--   * The camera is borrowed for the render only and handed back every frame (see CreatureStage).
+--   * Reduce Flashing plays its own track: no cuts, no snap, no strobe.
+--   * If the model is missing, the earlier 2D skull sequence plays instead with the same timing.
+--   * os.clock deadlines keep the server timing: aftermath card from 1040 ms, veil and release from 1840 ms.
+-- No shake, sway, bob or FOV kick ever reaches the gameplay camera.
 
 local ContentProvider = game:GetService("ContentProvider")
 local GuiService = game:GetService("GuiService")
@@ -222,6 +215,9 @@ type EncounterSpec = {
 	worldSat: number,
 	worldBright: number,
 	worldContrast: number,
+	creature: string?, -- CREATURE_TRACKS entry; the still below is only the fallback when the scare model is missing
+	onCrack: (() -> ())?,
+	onBite: (() -> ())?,
 	creatureStill: string, -- Single consistent creature asset across contact -> lunge -> peak -> bite snap -> retinal burn
 	lungeSec: number,
 	lungeTint: Color3,
@@ -401,6 +397,22 @@ local function hideHudsForScare()
 			pcall(function()
 				StarterGui:SetCoreGuiEnabled(guiType, false)
 			end)
+		end
+	end
+end
+
+-- HUD modes, act titles and the lift bar can switch themselves on in the middle of a scare
+local function hideLateHuds()
+	local pg = localPlayer:FindFirstChild("PlayerGui")
+	if not (hudsHidden and pg) then
+		return
+	end
+	for _, child in ipairs(pg:GetChildren()) do
+		if child:IsA("ScreenGui") and child.Enabled and child ~= fxGui and child.Name ~= "OverlayFxGui" then
+			child.Enabled = false
+			if not table.find(hiddenPlayerGuis, child) then
+				table.insert(hiddenPlayerGuis, child)
+			end
 		end
 	end
 end
@@ -1677,6 +1689,496 @@ local function playAftershockTail(fearDelta: number, withTinnitus: boolean?, tim
 	end)
 end
 
+-- === Creature Stage: the real sculpted Echo in a black void, one hard key light, real shadows ===
+-- The camera is only BORROWED: moved in the last RenderStepped listener, handed back in PreAnimation right after the
+-- frame is drawn. CameraType and CameraSubject are never written, and the game's own camera keeps running underneath.
+type CreatureTrack = {
+	length: number, -- seconds until black; the keys after it are the aftermath silhouette
+	fromStart: boolean, -- true: the lights die at once, false: the encounter's own build beat plays first
+	hit: number,
+	crack: number?,
+	bite: number?,
+	keyColor: Color3,
+	keys: { { any } },
+}
+
+-- One key: time, ease INTO this key, x, y, distance, pitch, yaw, roll, jaw (rad), FOV, key, rim, wet light, claws (0 out, 1 closing)
+local AFTERMATH_TAIL: { { any } } = {
+	{ 0.02, "cut", 0.00, 0.46, 2.10, 12, 14, -12, 0.10, 62, 0.0, 0.00, 0.00, 0.00 },
+	{ 0.34, "smooth", 0.00, 0.46, 2.16, 11, 13, -11, 0.12, 62, 0.8, 2.60, 0.00, 0.00 },
+	{ 0.90, "smooth", 0.00, 0.46, 2.40, 8, 8, -5, 0.05, 62, 0.3, 1.20, 0.00, 0.00 },
+}
+
+local function withAftermath(track: CreatureTrack): CreatureTrack
+	for _, key in ipairs(AFTERMATH_TAIL) do
+		local k = table.clone(key)
+		k[1] += track.length
+		table.insert(track.keys, k)
+	end
+	return track
+end
+
+local WARM_KEY = Color3.fromRGB(255, 236, 214)
+local COLD_KEY = Color3.fromRGB(196, 220, 236)
+
+local CREATURE_TRACKS: { [string]: CreatureTrack } = {
+	-- Glint in the dark, hit, short hold, neck snap in a blink of dark, claws close in, recoil, maw, bite, black
+	Capture = withAftermath({
+		length = 0.98,
+		fromStart = true,
+		hit = 0.08,
+		crack = 0.39,
+		bite = 0.93,
+		keyColor = WARM_KEY,
+		keys = {
+			{ 0.000, "cut", 0.30, 0.02, 2.00, 8, -34, 14, 0.03, 60, 0.0, 0.0, 0.00, 0.00 },
+			{ 0.060, "in", 0.26, 0.04, 1.80, 8, -30, 16, 0.05, 60, 0.0, 1.6, 0.00, 0.00 },
+			{ 0.080, "cut", 0.10, 0.04, 1.10, 6, -18, 12, 0.22, 66, 5.5, 1.2, 0.35, 0.00 },
+			{ 0.140, "out", 0.04, 0.09, 0.90, 2, -14, 22, 0.72, 70, 6.0, 1.3, 0.50, 0.00 },
+			{ 0.370, "linear", -0.03, 0.15, 0.70, -4, -8, 33, 1.12, 70, 6.0, 1.3, 0.55, 0.15 },
+			{ 0.380, "cut", -0.03, 0.15, 0.70, -4, -8, 33, 1.12, 70, 0.0, 1.3, 0.00, 0.15 },
+			{ 0.410, "cut", -0.02, 0.14, 0.77, -6, 12, -27, 1.10, 72, 6.0, 1.3, 0.55, 0.50 },
+			{ 0.460, "out", -0.02, 0.14, 0.75, -6, 12, -36, 1.20, 72, 6.0, 1.3, 0.55, 0.92 },
+			{ 0.660, "linear", -0.02, 0.15, 0.72, -6, 10, -33, 1.24, 72, 6.0, 1.3, 0.55, 1.05 },
+			{ 0.720, "out", -0.02, 0.12, 0.86, 4, 6, -24, 1.02, 72, 6.0, 1.3, 0.45, 0.90 },
+			{ 0.840, "in", 0.00, 0.23, 0.52, -6, -6, 8, 1.30, 76, 6.0, 1.5, 0.60, 1.20 },
+			{ 0.905, "linear", 0.00, 0.25, 0.47, -7, -6, 10, 1.34, 78, 6.0, 1.5, 0.60, 1.30 },
+			{ 0.935, "in", 0.00, 0.10, 0.42, -2, -4, 12, 0.10, 78, 6.0, 1.5, 0.40, 1.40 },
+			{ 0.950, "cut", 0.00, 0.10, 0.42, -2, -4, 12, 0.10, 78, 0.0, 0.0, 0.00, 0.00 },
+		},
+	}),
+	-- Stands there upright with its mouth shut, like a person, then the head tips over and the face comes apart
+	Mimic = withAftermath({
+		length = 0.98,
+		fromStart = true,
+		hit = 0.42,
+		crack = 0.36,
+		bite = 0.93,
+		keyColor = COLD_KEY,
+		keys = {
+			{ 0.000, "cut", 0.00, 0.05, 1.55, 6, 0, 0, 0.00, 56, 0.0, 0.0, 0.00, 0.00 },
+			{ 0.100, "out", 0.00, 0.05, 1.55, 6, 0, 0, 0.00, 56, 2.4, 0.6, 0.12, 0.00 },
+			{ 0.340, "linear", 0.00, 0.05, 1.52, 6, 2, 0, 0.00, 56, 2.4, 0.6, 0.12, 0.00 },
+			{ 0.400, "out", -0.02, 0.08, 1.35, 2, 8, -34, 0.18, 60, 4.5, 1.0, 0.30, 0.00 },
+			{ 0.480, "out", -0.02, 0.12, 0.98, -4, 10, -30, 1.15, 68, 5.5, 1.3, 0.50, 0.40 },
+			{ 0.700, "linear", -0.02, 0.14, 0.86, -5, 9, -27, 1.22, 70, 5.5, 1.3, 0.55, 0.95 },
+			{ 0.830, "in", 0.00, 0.23, 0.52, -6, -6, 8, 1.30, 76, 5.5, 1.5, 0.60, 1.20 },
+			{ 0.905, "linear", 0.00, 0.25, 0.47, -7, -6, 10, 1.34, 78, 5.5, 1.5, 0.60, 1.30 },
+			{ 0.935, "in", 0.00, 0.10, 0.42, -2, -4, 12, 0.10, 78, 5.5, 1.5, 0.40, 1.40 },
+			{ 0.950, "cut", 0.00, 0.10, 0.42, -2, -4, 12, 0.10, 78, 0.0, 0.0, 0.00, 0.00 },
+		},
+	}),
+	-- The build beat already did the waiting: straight into the open mouth
+	Slam = withAftermath({
+		length = 0.60,
+		fromStart = false,
+		hit = 0.05,
+		bite = 0.54,
+		keyColor = COLD_KEY,
+		keys = {
+			{ 0.000, "cut", 0.00, 0.10, 1.60, 4, 14, -14, 0.10, 64, 0.0, 0.4, 0.00, 0.00 },
+			{ 0.050, "cut", 0.00, 0.10, 0.98, 0, 14, -18, 0.60, 68, 5.5, 1.3, 0.45, 0.30 },
+			{ 0.120, "out", -0.02, 0.14, 0.77, -6, 12, -32, 1.16, 72, 6.0, 1.3, 0.55, 0.90 },
+			{ 0.360, "linear", -0.02, 0.15, 0.72, -6, 10, -30, 1.22, 72, 6.0, 1.3, 0.55, 1.05 },
+			{ 0.470, "in", 0.00, 0.23, 0.52, -6, -6, 8, 1.30, 76, 6.0, 1.5, 0.60, 1.20 },
+			{ 0.520, "linear", 0.00, 0.25, 0.47, -7, -6, 10, 1.34, 78, 6.0, 1.5, 0.60, 1.30 },
+			{ 0.550, "in", 0.00, 0.10, 0.42, -2, -4, 12, 0.10, 78, 6.0, 1.5, 0.40, 1.40 },
+			{ 0.565, "cut", 0.00, 0.10, 0.42, -2, -4, 12, 0.10, 78, 0.0, 0.0, 0.00, 0.00 },
+		},
+	}),
+	-- Cosmetic and small scares: it only leans in from the edge, looks, and is gone
+	Peek = withAftermath({
+		length = 0.54,
+		fromStart = false,
+		hit = 0.04,
+		keyColor = COLD_KEY,
+		keys = {
+			{ 0.000, "cut", 1.30, 0.00, 1.05, 0, -36, 40, 0.10, 66, 0.0, 0.0, 0.00, 0.00 },
+			{ 0.040, "cut", 1.10, 0.00, 1.05, 0, -34, 38, 0.10, 66, 4.0, 1.5, 0.30, 0.00 },
+			{ 0.160, "out", 0.36, 0.08, 0.98, 0, -22, 28, 0.45, 66, 4.5, 1.5, 0.35, 0.00 },
+			{ 0.400, "linear", 0.31, 0.08, 0.94, -2, -18, 25, 0.66, 66, 4.5, 1.5, 0.40, 0.00 },
+			{ 0.480, "in", 1.70, 0.00, 1.10, 0, -36, 42, 0.20, 66, 4.0, 1.5, 0.30, 0.00 },
+			{ 0.500, "cut", 1.70, 0.00, 1.10, 0, -36, 42, 0.20, 66, 0.0, 0.0, 0.00, 0.00 },
+		},
+	}),
+	-- Reduce Flashing: no cuts, no snap, no strobe; the light swells once and sinks once
+	Reduced = withAftermath({
+		length = 0.98,
+		fromStart = true,
+		hit = 0.10,
+		keyColor = WARM_KEY,
+		keys = {
+			{ 0.000, "cut", 0.00, 0.08, 1.50, 4, -10, 10, 0.10, 62, 0.0, 0.0, 0.00, 0.00 },
+			{ 0.450, "smooth", 0.00, 0.10, 1.18, 0, -8, 14, 0.45, 64, 3.6, 1.0, 0.30, 0.00 },
+			{ 0.760, "smooth", 0.00, 0.13, 0.98, -3, -5, 18, 0.88, 66, 4.0, 1.0, 0.35, 0.60 },
+			{ 0.970, "smooth", 0.00, 0.13, 0.96, -3, -5, 18, 0.88, 66, 0.0, 0.0, 0.00, 0.60 },
+		},
+	}),
+}
+
+local CREATURE_PARTS = {
+	"echo_head",
+	"echo_jaw",
+	"echo_torso",
+	"echo_farmL",
+	"echo_farmR",
+	"echo_clawsL",
+	"echo_clawsR",
+}
+local STAGE_CF = CFrame.new(3000, 1200, 3000) -- far outside the map; a black box shuts out sky and moonlight
+local FACE_CENTER = Vector3.new(0, 3.72, -1.2) -- rig space, front = -Z
+
+local function clawRotation(pitch: number, yaw: number, roll: number): CFrame
+	return CFrame.Angles(math.rad(pitch), math.rad(yaw), math.rad(roll))
+end
+-- Wrist placement in camera space: below the frame -> closing in from both edges
+local CLAW_OUT = {
+	L = CFrame.new(-1.35, -1.90, -1.00) * clawRotation(165, 160, 8),
+	R = CFrame.new(1.30, -1.80, -1.00) * clawRotation(165, 200, -8),
+}
+local CLAW_IN = {
+	L = CFrame.new(-0.80, -0.62, -0.80) * clawRotation(158, 160, 30),
+	R = CFrame.new(0.74, -0.54, -0.80) * clawRotation(158, 200, -34),
+}
+
+type CreatureRig = {
+	folder: Folder,
+	parts: { [string]: { part: BasePart, rest: CFrame } },
+	joints: { [string]: Vector3 },
+	keyHost: BasePart,
+	key: SpotLight,
+	rimHost: BasePart,
+	rim: PointLight,
+	wet: PointLight,
+}
+
+local CreatureStage = {
+	rig = nil :: CreatureRig?,
+	active = false,
+	step = nil :: (() -> ())?,
+	grade = nil :: ColorCorrectionEffect?,
+	pose = table.create(12, 0) :: { number },
+	-- Borrowed state, handed back after every drawn frame
+	borrowed = false,
+	camera = nil :: Camera?,
+	cameraCF = CFrame.identity,
+	cameraFocus = CFrame.identity,
+	cameraFov = 70,
+	exposure = 0,
+	effects = {} :: { PostEffect },
+	overlays = {} :: { GuiObject },
+}
+
+function CreatureStage.Build(): CreatureRig?
+	local current = CreatureStage.rig
+	if current and current.folder.Parent then
+		return current
+	end
+	CreatureStage.rig = nil
+	local models = Shared:FindFirstChild("ScareModels")
+	local template = if models then models:FindFirstChild("RZ_ENT_EchoCapture") else nil
+	if not template then
+		return nil
+	end
+
+	local folder = Instance.new("Folder")
+	folder.Name = "RZ_ScareStage"
+	local parts: { [string]: { part: BasePart, rest: CFrame } } = {}
+	for _, name in ipairs(CREATURE_PARTS) do
+		local source = template:FindFirstChild(name)
+		if not (source and source:IsA("BasePart")) then
+			folder:Destroy()
+			return nil
+		end
+		local part = source:Clone()
+		part.Anchored = true
+		part.CanCollide = false
+		part.CanQuery = false
+		part.CanTouch = false
+		part.CastShadow = true
+		part.Parent = folder
+		parts[name] = { part = part, rest = source.CFrame }
+	end
+	local joints: { [string]: Vector3 } = {}
+	for _, name in ipairs({ "Neck", "Jaw", "WristL", "WristR" }) do
+		local joint = template:GetAttribute("J_" .. name)
+		if typeof(joint) ~= "Vector3" then
+			folder:Destroy()
+			return nil
+		end
+		joints[name] = joint
+	end
+
+	local function makeBox(name: string, size: Vector3, offset: Vector3, transparency: number): Part
+		local p = Instance.new("Part")
+		p.Name = name
+		p.Size = size
+		p.CFrame = STAGE_CF * CFrame.new(offset)
+		p.Color = Color3.new(0, 0, 0)
+		p.Material = Enum.Material.SmoothPlastic
+		p.Transparency = transparency
+		p.Anchored = true
+		p.CanCollide = false
+		p.CanQuery = false
+		p.CanTouch = false
+		p.CastShadow = transparency < 1
+		p.Parent = folder
+		return p
+	end
+	for _, axis in ipairs({ Vector3.xAxis, Vector3.yAxis, Vector3.zAxis }) do
+		local size = Vector3.new(26, 26, 26) - axis * 25
+		makeBox("Void", size, axis * 12, 0)
+		makeBox("Void", size, axis * -12, 0)
+	end
+
+	local keyHost = makeBox("KeyLight", Vector3.one * 0.05, Vector3.zero, 1)
+	local key = Instance.new("SpotLight")
+	key.Face = Enum.NormalId.Front
+	key.Angle = 70
+	key.Range = 4
+	key.Shadows = true
+	key.Brightness = 0
+	key.Parent = keyHost
+	local rimHost = makeBox("RimLight", Vector3.one * 0.05, Vector3.zero, 1)
+	local rim = Instance.new("PointLight")
+	rim.Range = 5
+	rim.Shadows = false
+	rim.Brightness = 0
+	rim.Color = Color3.fromRGB(150, 190, 215)
+	rim.Parent = rimHost
+	local wetHost = makeBox("WetLight", Vector3.one * 0.05, Vector3.new(0, -0.35, 0.1), 1)
+	local wet = Instance.new("PointLight")
+	wet.Range = 2.6
+	wet.Shadows = false
+	wet.Brightness = 0
+	wet.Color = Color3.fromRGB(255, 215, 195)
+	wet.Parent = wetHost
+
+	folder.Parent = workspace
+	local rig: CreatureRig = {
+		folder = folder,
+		parts = parts,
+		joints = joints,
+		keyHost = keyHost,
+		key = key,
+		rimHost = rimHost,
+		rim = rim,
+		wet = wet,
+	}
+	CreatureStage.rig = rig
+	task.spawn(function()
+		pcall(function()
+			ContentProvider:PreloadAsync({ folder })
+		end)
+	end)
+	return rig
+end
+
+-- Hands camera, exposure and the other post effects back exactly as they were taken
+function CreatureStage.Return()
+	if not CreatureStage.borrowed then
+		return
+	end
+	CreatureStage.borrowed = false
+	local cam = CreatureStage.camera
+	if cam then
+		cam.CFrame = CreatureStage.cameraCF
+		cam.Focus = CreatureStage.cameraFocus
+		cam.FieldOfView = CreatureStage.cameraFov
+	end
+	Lighting.ExposureCompensation = CreatureStage.exposure
+	for _, effect in ipairs(CreatureStage.effects) do
+		effect.Enabled = true
+	end
+	table.clear(CreatureStage.effects)
+	for _, overlay in ipairs(CreatureStage.overlays) do
+		overlay.Visible = true
+	end
+	table.clear(CreatureStage.overlays)
+end
+
+function CreatureStage.Borrow(cam: Camera)
+	CreatureStage.camera = cam
+	CreatureStage.cameraCF = cam.CFrame
+	CreatureStage.cameraFocus = cam.Focus
+	CreatureStage.cameraFov = cam.FieldOfView
+	CreatureStage.exposure = Lighting.ExposureCompensation
+	table.clear(CreatureStage.effects)
+	CreatureStage.borrowed = true
+	for _, child in ipairs(Lighting:GetChildren()) do
+		if child:IsA("PostEffect") and child ~= CreatureStage.grade and child.Enabled then
+			table.insert(CreatureStage.effects, child)
+			child.Enabled = false
+		end
+	end
+	Lighting.ExposureCompensation = 0.06
+	-- Act title, life lost pulse and vignettes share this ScreenGui; their owners may keep animating them unseen
+	if fxGui then
+		for _, child in ipairs(fxGui:GetChildren()) do
+			if
+				child:IsA("GuiObject")
+				and child.Visible
+				and child.Name ~= "JumpscareOverlay"
+				and child.Name ~= "TransitionVeil"
+			then
+				table.insert(CreatureStage.overlays, child)
+				child.Visible = false
+			end
+		end
+	end
+end
+
+function CreatureStage.Stop()
+	CreatureStage.active = false
+	CreatureStage.step = nil
+	CreatureStage.Return()
+	if CreatureStage.grade then
+		CreatureStage.grade.Enabled = false
+	end
+	local rig = CreatureStage.rig
+	if rig then
+		rig.key.Brightness = 0
+		rig.rim.Brightness = 0
+		rig.wet.Brightness = 0
+	end
+end
+
+-- Writes the pose at time t into CreatureStage.pose (no allocation per frame)
+function CreatureStage.Sample(keys: { { any } }, t: number)
+	local index = 1
+	while index < #keys and keys[index + 1][1] <= t do
+		index += 1
+	end
+	local from = keys[index]
+	local to = keys[index + 1]
+	local alpha = 0
+	if to and to[2] ~= "cut" then
+		alpha = math.clamp((t - from[1]) / math.max(to[1] - from[1], 0.001), 0, 1)
+		local ease = to[2]
+		if ease == "out" then
+			alpha = 1 - (1 - alpha) ^ 4
+		elseif ease == "in" then
+			alpha = alpha ^ 3
+		elseif ease == "smooth" then
+			alpha = alpha * alpha * (3 - 2 * alpha)
+		end
+	end
+	local pose = CreatureStage.pose
+	for i = 1, 12 do
+		local a = from[i + 2]
+		pose[i] = if alpha > 0 then a + (to[i + 2] - a) * alpha else a
+	end
+end
+
+function CreatureStage.Render(rig: CreatureRig, cam: Camera, t: number, tremor: number)
+	local pose = CreatureStage.pose
+	local x, y, dist = pose[1], pose[2], pose[3]
+	local pitch, yaw, roll = pose[4], pose[5], pose[6]
+	local jaw = math.max(0, pose[7] + math.sin(t * 71) * 0.022 * tremor * math.min(1, pose[7]))
+	roll += math.sin(t * 53) * 0.7 * tremor
+	-- A narrow screen would crop the face, so step back a little there
+	local view = cam.ViewportSize
+	if view.Y > 0 then
+		dist *= math.clamp(1.3 / (view.X / view.Y), 1, 2)
+	end
+
+	local parts, joints = rig.parts, rig.joints
+	local function place(name: string, bone: CFrame)
+		local entry = parts[name]
+		entry.part.CFrame = bone * entry.rest
+	end
+	local function hinge(joint: Vector3, rotation: CFrame): CFrame
+		return CFrame.new(joint) * rotation * CFrame.new(-joint)
+	end
+
+	local face = CFrame.new(x, y, -dist)
+	local headCF = STAGE_CF
+		* face
+		* CFrame.Angles(0, 0, math.rad(roll))
+		* CFrame.Angles(math.rad(pitch), math.rad(yaw) + math.pi, 0)
+		* CFrame.new(-FACE_CENTER)
+	place("echo_head", headCF)
+	place("echo_jaw", headCF * hinge(joints.Jaw, CFrame.Angles(-jaw, 0, jaw * 0.06)))
+	-- The body hangs from the neck and only follows part of the tilt, so the neck reads as broken
+	place(
+		"echo_torso",
+		CFrame.new(headCF * joints.Neck)
+			* STAGE_CF.Rotation
+			* CFrame.Angles(0, math.pi, math.rad(-roll * 0.2))
+			* CFrame.new(-joints.Neck)
+	)
+
+	local claw = pose[12]
+	for _, side in ipairs({ "L", "R" }) do
+		local reach = if side == "L" then claw * 0.94 else claw
+		local wrist = joints["Wrist" .. side]
+		local arm = STAGE_CF * CLAW_OUT[side]:Lerp(CLAW_IN[side], reach) * CFrame.new(-wrist)
+		place("echo_farm" .. side, arm)
+		place("echo_claws" .. side, arm * hinge(wrist, CFrame.Angles(0.2 + reach * 0.6, 0, 0)))
+	end
+
+	-- Hard key from below left; it slides toward the lens as the face comes closer so the mouth never drowns
+	local near = math.clamp((dist - 0.5) / 0.48, 0, 1)
+	local keyPos = Vector3.new(-0.4, -0.3, 0.35):Lerp(Vector3.new(-0.9, -0.75, -0.15), near)
+	rig.keyHost.CFrame = CFrame.lookAt(STAGE_CF * keyPos, STAGE_CF * face.Position)
+	rig.key.Brightness = pose[9]
+	rig.rimHost.CFrame = STAGE_CF * CFrame.new(1.35, 1.15, -(dist + 1.15))
+	rig.rim.Brightness = pose[10]
+	rig.wet.Brightness = pose[11]
+
+	cam.CFrame = STAGE_CF
+	cam.Focus = STAGE_CF * face
+	cam.FieldOfView = pose[8]
+end
+
+function CreatureStage.Start(track: CreatureTrack, startClock: number, ts: number, tok: number, tremor: number): boolean
+	CreatureStage.Stop()
+	local rig = CreatureStage.Build()
+	if not rig then
+		return false
+	end
+	local grade = CreatureStage.grade or Instance.new("ColorCorrectionEffect")
+	grade.Name = "RZ_ScareStageGrade"
+	grade.Contrast = 0.12
+	grade.Brightness = 0.01
+	grade.Enabled = true
+	grade.Parent = Lighting
+	CreatureStage.grade = grade
+	rig.key.Color = track.keyColor
+
+	CreatureStage.active = true
+	CreatureStage.step = function()
+		local cam = workspace.CurrentCamera
+		local t = (os.clock() - startClock) / ts
+		if scareToken ~= tok or not cam or not rig.folder.Parent or t > track.length + 3 then
+			CreatureStage.Stop()
+			return
+		end
+		local ok, err = pcall(function()
+			CreatureStage.Return()
+			CreatureStage.Borrow(cam)
+			hideLateHuds()
+			CreatureStage.Sample(track.keys, t)
+			CreatureStage.Render(rig, cam, t, tremor)
+		end)
+		if not ok then
+			CreatureStage.Stop()
+			warn("[JumpscareController] creature stage stopped: " .. tostring(err))
+		end
+	end
+	return true
+end
+
+-- RenderStepped listeners run newest first. Connecting while this module loads, before any controller's Init, makes this
+-- the last one, so the flashlight and the zone checks still read the real camera.
+RunService.RenderStepped:Connect(function()
+	local step = CreatureStage.step
+	if step then
+		step()
+	end
+end)
+RunService.PreAnimation:Connect(CreatureStage.Return)
+
 -- === Core 4-Stage Encounter Director (Sync Beat-1 Render -> Red-Key Whip -> Kinetic Peak & Snap -> On-Time Organic Collapse) ===
 local function playEncounterSequence(spec: EncounterSpec)
 	local activeFx = resolveFxGui()
@@ -1691,12 +2193,17 @@ local function playEncounterSequence(spec: EncounterSpec)
 	end
 	local sImg = js:FindFirstChild("ScareImage") :: ImageLabel?
 	local sTxt = js:FindFirstChild("ScareText") :: TextLabel?
-	local isImmediate = spec.immediateContactLoom == true
+	local track: CreatureTrack? = nil
+	if spec.creature and CreatureStage.Build() then
+		track = if isReduced() then CREATURE_TRACKS.Reduced else CREATURE_TRACKS[spec.creature]
+	end
+	local isImmediate = spec.immediateContactLoom == true and not track
 
 	scareToken += 1
 	local tok = scareToken
 	local reduced = isReduced()
 
+	CreatureStage.Stop()
 	clearCaptureFace()
 	restoreDimmedLights()
 	resetOverlayImmediate()
@@ -1782,7 +2289,7 @@ local function playEncounterSequence(spec: EncounterSpec)
 		})
 	end
 
-	if spec.buildStill and spec.buildStill ~= "" and sImg then
+	if spec.buildStill and spec.buildStill ~= "" and sImg and not track then
 		sImg.Image = spec.buildStill
 		sImg.ImageColor3 = Color3.fromRGB(204, 216, 222)
 		sImg.Position = UDim2.fromScale(0.5, 0.5)
@@ -1842,11 +2349,12 @@ local function playEncounterSequence(spec: EncounterSpec)
 		stageDustMotes(0.36, 0.80, math.max(0.10, spec.buildSec) * ts, true)
 	end
 
-	task.spawn(function()
+	-- 2D skull strike: only used when the creature model is missing. Returns the moment the aftermath starts.
+	local function runStillStrike(): number?
 		local tStage2 = tStart + spec.buildSec * ts
 		if spec.buildSec > 0 then
 			if not waitUntilDeadline(tStage2, tok) then
-				return
+				return nil
 			end
 		end
 
@@ -1860,7 +2368,7 @@ local function playEncounterSequence(spec: EncounterSpec)
 				sImg.Visible = false
 			end
 			if not waitUntilDeadline(os.clock() + 0.03 * ts, tok) then
-				return
+				return nil
 			end
 			tStage2 = os.clock()
 		end
@@ -1939,7 +2447,7 @@ local function playEncounterSequence(spec: EncounterSpec)
 			stageDustMotes(1.30, 0.84, totalPeak, not isImmediate)
 			playAftershockTail(spec.fearDelta, spec.withTinnitus, ts)
 			if not waitUntilDeadline(tStage4, tok) then
-				return
+				return nil
 			end
 		else
 			-- Full-intensity Stage 2 (0.24-0.46s, captured at 350 ms): big scale jump + off-center right whip + directional RED KEY on face!
@@ -2042,7 +2550,7 @@ local function playEncounterSequence(spec: EncounterSpec)
 
 			if spec.lungeSec > 0 then
 				if not waitUntilDeadline(tStage3A, tok) then
-					return
+					return nil
 				end
 			end
 
@@ -2139,7 +2647,7 @@ local function playEncounterSequence(spec: EncounterSpec)
 
 			if spec.peakSec > 0 then
 				if not waitUntilDeadline(tStage3B, tok) then
-					return
+					return nil
 				end
 			end
 
@@ -2214,7 +2722,7 @@ local function playEncounterSequence(spec: EncounterSpec)
 			stageDustMotes(2.05, 1.02, snapDur, false)
 
 			if not waitUntilDeadline(tSnapDone, tok) then
-				return
+				return nil
 			end
 
 			-- Continuous bite crush settle (keeps kinetic life without over-zooming past sharpness!)
@@ -2250,9 +2758,77 @@ local function playEncounterSequence(spec: EncounterSpec)
 			stageDustMotes(2.55, 1.04, crushDur, false)
 
 			if not waitUntilDeadline(tStage4, tok) then
-				return
+				return nil
 			end
 		end
+
+		return tStage4
+	end
+
+	-- Real creature strike: dark, glint, hit, snap, maw, bite, black
+	local function runCreatureStrike(active: CreatureTrack): number?
+		local leadSec = if active.fromStart then 0.06 else spec.buildSec
+		local tOpen = tStart + leadSec * ts
+		-- The lights die: the world is gone before the camera is
+		if active.fromStart then
+			js.BackgroundTransparency = 0.35
+			playTrackedTween(
+				activeOverlayTweens,
+				js,
+				TweenInfo.new(leadSec * 0.7 * ts, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+				{ BackgroundTransparency = 0 }
+			)
+		end
+		if not waitUntilDeadline(tOpen, tok) then
+			return nil
+		end
+		if not CreatureStage.Start(active, tOpen, ts, tok, if reduced then 0 else 1) then
+			return runStillStrike()
+		end
+		resetOverlayImmediate()
+		js.Visible = true
+
+		if not waitUntilDeadline(tOpen + active.hit * ts, tok) then
+			return nil
+		end
+		-- The mimic cracks its neck before it screams, the others after
+		local crackAt = active.crack
+		if crackAt and crackAt < active.hit and spec.onCrack then
+			spec.onCrack()
+		end
+		if spec.onHitAudio then
+			spec.onHitAudio()
+		end
+		playAftershockTail(spec.fearDelta, spec.withTinnitus, ts)
+		if crackAt and crackAt > active.hit then
+			if not waitUntilDeadline(tOpen + crackAt * ts, tok) then
+				return nil
+			end
+			if spec.onCrack then
+				spec.onCrack()
+			end
+		end
+		if active.bite then
+			if not waitUntilDeadline(tOpen + active.bite * ts, tok) then
+				return nil
+			end
+		end
+		if spec.onBite then
+			spec.onBite()
+		end
+		local tBlack = tOpen + active.length * ts
+		if not waitUntilDeadline(tBlack, tok) then
+			return nil
+		end
+		return tBlack
+	end
+
+	task.spawn(function()
+		local tStage4 = if track then runCreatureStrike(track) else runStillStrike()
+		if not tStage4 then
+			return
+		end
+		local onStage = CreatureStage.active
 
 		clearCaptureFace()
 
@@ -2316,17 +2892,17 @@ local function playEncounterSequence(spec: EncounterSpec)
 		if aftermathSurface then
 			aftermathSurface.Visible = true
 			aftermathSurface.BackgroundColor3 = INK_BLACK
-			aftermathSurface.BackgroundTransparency = if reduced then 0.34 else 0.24
+			aftermathSurface.BackgroundTransparency = if onStage then 0 elseif reduced then 0.34 else 0.24
 			playTrackedTween(
 				activeOverlayTweens,
 				aftermathSurface,
 				TweenInfo.new((if reduced then 0.22 else 0.16) * ts, Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
-				{ BackgroundTransparency = 0.04 }
+				{ BackgroundTransparency = if onStage then 0.60 else 0.04 }
 			)
 		end
 
 		-- Clean single echo-ghosted ember-eye skull framed with BOTH eyes cleanly above CAPTURED BY THE ECHO
-		if aftermathGhost and aftermathGhostScale then
+		if aftermathGhost and aftermathGhostScale and not onStage then
 			aftermathGhost.Visible = true
 			aftermathGhost.Image = creatureImg
 			aftermathGhost.ImageColor3 = if spec.useDangerAccent then DANGER_RED:Lerp(BONE_MUTED, 0.42) else BONE_MUTED
@@ -2365,7 +2941,7 @@ local function playEncounterSequence(spec: EncounterSpec)
 				ImageTransparency = 0.00,
 			})
 		end
-		if innerDarkRadial then
+		if innerDarkRadial and not onStage then
 			innerDarkRadial.Visible = true
 			innerDarkRadial.ImageTransparency = 0.28
 			playTrackedTween(activeOverlayTweens, innerDarkRadial, decayTi, {
@@ -2450,6 +3026,12 @@ local function playEncounterSequence(spec: EncounterSpec)
 				TweenService:Create(veil, TweenInfo.new(0.18 * ts, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
 					BackgroundTransparency = 0,
 				}):Play()
+				-- The creature stays until the veil is shut, then the camera view returns behind it
+				task.delay(0.20 * ts, function()
+					if scareToken == tok then
+						CreatureStage.Stop()
+					end
+				end)
 				task.delay(0.32 * ts, function()
 					local fadeOut = TweenService:Create(
 						veil,
@@ -2465,6 +3047,13 @@ local function playEncounterSequence(spec: EncounterSpec)
 						end
 					end)
 				end)
+			end
+		end
+
+		if onStage and not spec.withTransitionVeil then
+			CreatureStage.Stop()
+			if aftermathSurface then
+				aftermathSurface.BackgroundTransparency = 0
 			end
 		end
 
@@ -2523,6 +3112,16 @@ local function playEncounterSequence(spec: EncounterSpec)
 	end)
 end
 
+-- One dry snap out of the breaker recording (pitched up, cut before the cascade follows)
+local function playNeckCrack(reduced: boolean)
+	local crack = AudioController.PlayKey("BreakerSnapCascade", 1.7, if reduced then 0.40 else 0.85)
+	if crack then
+		task.delay(0.16, function()
+			crack:Stop()
+		end)
+	end
+end
+
 -- === 1. ARCHIVE GLASS (corridor blackout build -> single-creature glass slam -> push-in -> aftermath) ===
 local function playArchiveGlass(payload: any)
 	local reduced = isReduced()
@@ -2537,6 +3136,7 @@ local function playArchiveGlass(payload: any)
 		worldSat = -0.82,
 		worldBright = -0.28,
 		worldContrast = 0.34,
+		creature = "Slam",
 		creatureStill = Config.ImageAssets.ScareEcho01,
 		lungeSec = 0.14,
 		lungeTint = Color3.fromRGB(194, 210, 218),
@@ -2695,6 +3295,7 @@ local function playCoreHallLightsOut(payload: any)
 		worldSat = -0.84,
 		worldBright = -0.32,
 		worldContrast = 0.36,
+		creature = "Slam",
 		creatureStill = Config.ImageAssets.ScareEcho03,
 		lungeSec = 0.14,
 		lungeTint = Color3.fromRGB(190, 206, 216),
@@ -2748,6 +3349,7 @@ local function playMimicRevealScare(payload: any)
 		worldSat = -0.86,
 		worldBright = -0.32,
 		worldContrast = 0.36,
+		creature = "Mimic",
 		creatureStill = Config.ImageAssets.ScareEcho02,
 		lungeSec = 0.18,
 		lungeTint = Color3.fromRGB(218, 78, 72),
@@ -2768,6 +3370,9 @@ local function playMimicRevealScare(payload: any)
 			AudioController.PlayKey("EchoScreech", 1.16, if reduced then 0.44 else 0.72)
 			AudioController.PlayOneShot("CatastropheSting", 1.06, if reduced then 0.42 else 0.74)
 			AudioController.PlayOneShot("StaticBurst", 1.24, if reduced then 0.34 else 0.62)
+		end,
+		onCrack = function()
+			playNeckCrack(reduced)
 		end,
 		onHit3D = function()
 			local face = clonePreparedEchoFace()
@@ -2791,7 +3396,9 @@ end
 local function playCaptureScare(payload: any)
 	local reduced = isReduced()
 	AudioController.DuckAmbience(3.0, 0.03)
-	AudioController.PlayOneShot("BassRumble", 0.58, 0.56)
+	-- The lights go with one dull click, then nothing at all until it is already there
+	AudioController.PlayOneShot("FlashlightClick", 0.52, 0.90)
+	local screams: { Sound } = {}
 
 	playEncounterSequence({
 		buildSec = 0.24,
@@ -2802,6 +3409,7 @@ local function playCaptureScare(payload: any)
 		worldSat = -0.82,
 		worldBright = -0.22,
 		worldContrast = 0.34,
+		creature = "Capture",
 		creatureStill = Config.ImageAssets.ScareEcho04, -- Consistent single creature design across entire strike
 		lungeSec = 0.22,
 		lungeTint = Color3.fromRGB(234, 82, 68), -- High-contrast red key on face (zero flat milky wash)
@@ -2818,10 +3426,26 @@ local function playCaptureScare(payload: any)
 		fearDelta = 0.55,
 		withTinnitus = true,
 		onHitAudio = function()
-			AudioController.PlayKey("EchoJumpscareShriek", 1.0, if reduced then 0.56 else 0.92)
-			AudioController.PlayKey("EchoCaptureRoar", 1.0, if reduced then 0.50 else 0.80)
+			local shriek = AudioController.PlayKey("EchoJumpscareShriek", 1.0, if reduced then 0.56 else 0.92)
+			local roar = AudioController.PlayKey("EchoCaptureRoar", 1.0, if reduced then 0.50 else 0.80)
+			if shriek then
+				table.insert(screams, shriek)
+			end
+			if roar then
+				table.insert(screams, roar)
+			end
 			AudioController.PlayOneShot("CatastropheSting", 0.92, if reduced then 0.42 else 0.76)
 			AudioController.PlayOneShot("BassRumble", 0.70, if reduced then 0.42 else 0.76)
+		end,
+		onCrack = function()
+			playNeckCrack(reduced)
+		end,
+		onBite = function()
+			-- The bite cuts the scream off mid breath
+			for _, sound in ipairs(screams) do
+				sound:Stop()
+			end
+			AudioController.PlayKey("HeavyThudOutside", 1.35, if reduced then 0.50 else 0.90)
 		end,
 		onHit3D = function()
 			local face = clonePreparedEchoFace()
@@ -2841,6 +3465,7 @@ local function playCorridorBlackoutBreath(payload: any)
 	local reduced = isReduced()
 	scareToken += 1
 	local breathTok = scareToken
+	CreatureStage.Stop()
 	clearCaptureFace()
 	restoreDimmedLights()
 	resetOverlayImmediate()
@@ -2875,6 +3500,7 @@ local function playCorridorBlackoutBreath(payload: any)
 				worldSat = -0.84,
 				worldBright = -0.32,
 				worldContrast = 0.34,
+				creature = "Slam",
 				creatureStill = Config.ImageAssets.ScareEcho03,
 				lungeSec = 0.14,
 				lungeTint = Color3.fromRGB(196, 208, 218),
@@ -2953,6 +3579,7 @@ local function playPhantomScare(payload: any)
 		worldSat = -0.68,
 		worldBright = -0.20,
 		worldContrast = 0.24,
+		creature = "Peek",
 		creatureStill = if reduced then Config.ImageAssets.ScareMimic01 else Config.ImageAssets.ScareEcho03,
 		lungeSec = 0.14,
 		lungeTint = Color3.fromRGB(184, 212, 226),
@@ -3022,6 +3649,7 @@ function JumpscareController.PlayScare(payload: any)
 			worldSat = -0.76,
 			worldBright = -0.24,
 			worldContrast = 0.28,
+			creature = "Peek",
 			creatureStill = Config.ImageAssets.ScareEcho03,
 			lungeSec = 0.14,
 			lungeTint = Color3.fromRGB(198, 210, 220),
@@ -3183,6 +3811,7 @@ function JumpscareController.SpawnMimic(mimicPos: Vector3, onDispelled: (() -> (
 					worldSat = -0.64,
 					worldBright = -0.18,
 					worldContrast = 0.22,
+					creature = "Peek",
 					creatureStill = Config.ImageAssets.ScareEcho03,
 					lungeSec = 0.10,
 					lungeTint = Color3.fromRGB(204, 220, 228),
@@ -3326,6 +3955,7 @@ function JumpscareController.Init()
 	ensureOverlayLayers()
 	ensureScareLighting()
 	preloadScareAssetsAsync()
+	CreatureStage.Build()
 
 	localPlayer:GetAttributeChangedSignal("Hidden"):Connect(function()
 		if localPlayer:GetAttribute("Hidden") ~= true and fxGui then
@@ -3347,9 +3977,11 @@ function JumpscareController.Init()
 		setAct3BeaconsActive(st == "Act3")
 		if st == "Descending" or st == "Act1" then
 			preloadScareAssetsAsync()
+			CreatureStage.Build()
 		end
 		if st == "Lobby" or st == "Ending" then
 			scareToken += 1
+			CreatureStage.Stop()
 			clearCaptureFace()
 			restoreDimmedLights()
 			clearWorldCollapseImmediate()
