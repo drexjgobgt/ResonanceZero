@@ -152,6 +152,7 @@ function MovementController.Init()
 		return sg ~= nil and sg:IsA("ScreenGui") and sg.Enabled
 	end
 
+	local touchButtons: { [string]: GuiObject } = {}
 	local function syncTouchButtons()
 		local show = enabled
 			and localPlayer:GetAttribute("InMenu") ~= true
@@ -159,14 +160,26 @@ function MovementController.Init()
 			and localPlayer:GetAttribute("Spectating") ~= true
 			and localPlayer:GetAttribute("Hidden") ~= true
 			and not isStoreModalOpen()
-		for _, action in ipairs({ "RZ_Sprint", "RZ_Crouch", "RZ_NoiseLure" }) do
-			local b = ContextActionService:GetButton(action)
-			if b then
+		for action, b in pairs(touchButtons) do
+			if b.Parent then
 				b.Visible = show and action ~= "RZ_NoiseLure"
 			end
 		end
 	end
 	syncTouchButtonsFn = syncTouchButtons
+	-- GetButton yields until the button exists, which on a PC or gamepad is never. Each button is waited for
+	-- on its own thread and joins the table when it turns up, so nothing that calls the sync can hang.
+	for _, action in ipairs({ "RZ_Sprint", "RZ_Crouch", "RZ_NoiseLure" }) do
+		task.spawn(function()
+			local ok, b = pcall(function()
+				return ContextActionService:GetButton(action)
+			end)
+			if ok and b and b:IsA("GuiObject") then
+				touchButtons[action] = b
+				syncTouchButtons()
+			end
+		end)
+	end
 	for _, attr in ipairs({ "InMenu", "RZ_LiftConsoleOpen", "Spectating", "Hidden" }) do
 		localPlayer:GetAttributeChangedSignal(attr):Connect(syncTouchButtons)
 	end

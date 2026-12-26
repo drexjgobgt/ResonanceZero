@@ -744,7 +744,7 @@ local function restGoalLine()
 	if goalHeaderLbl then
 		goalHeaderLbl.FontFace = UiTheme.FontFaces.Body
 		goalHeaderLbl.TextColor3 = BONE
-		applyShrinkTruncate(goalHeaderLbl, 12, 14)
+		applyShrinkTruncate(goalHeaderLbl, 12, if cardCompact then 17 else 14)
 		goalHeaderLbl.Text = currentGoalText
 	end
 end
@@ -774,7 +774,7 @@ local function showResultLine(msg: string, isSuccess: boolean, revertAfterSec: n
 	if goalHeaderLbl then
 		goalHeaderLbl.FontFace = UiTheme.FontFaces.Mono
 		goalHeaderLbl.TextColor3 = if isSuccess then SIGNAL else DANGER_TEXT
-		applyShrinkTruncate(goalHeaderLbl, 12, 13)
+		applyShrinkTruncate(goalHeaderLbl, 12, if cardCompact then 16 else 13)
 		goalHeaderLbl.Text = string.upper(clean)
 	end
 	if not isSuccess and rootCard and rootCard.Visible then
@@ -1425,13 +1425,15 @@ local function startAnimLoop()
 			-- Red marks only the reading that is a threat right now; the others keep their normal colour
 			local red = DANGER_TEXT:ToHex()
 			local echo = if isDanger
-				then string.format('<font color="#%s">ECHO NEAR %dm</font>', red, math.floor(liveEchoDist))
+				then string.format('<font color="#%s">\u{25B2} ECHO NEAR %dm</font>', red, math.floor(liveEchoDist))
 				else string.format("ECHO %dm", math.min(99, math.floor(liveEchoDist)))
 			local loud = string.format("NOISE %ddB", noise)
 			if noise >= Config.EchoHighNoiseChaseThreshold then
-				loud = string.format('<font color="#%s">%s</font>', red, loud)
+				loud = string.format('<font color="#%s">\u{25B2} %s</font>', red, loud) -- the sign reads without the red
 			end
-			echoWarnLbl.Text = string.format("%s    %s    LURES %d", echo, loud, stock)
+			-- One reading per row in the narrow phone column, one line on the wide card
+			local gap = if cardCompact then "\n" else "    "
+			echoWarnLbl.Text = echo .. gap .. loud .. gap .. string.format("LURES %d", stock)
 		end
 
 		if activeExpiresAt > 0 and activeWindowSec > 0 and not tutorialOpen
@@ -2720,6 +2722,13 @@ local function applyCardLayout()
 		refreshRouteCacheReminder()
 	end
 	restoreDesign()
+	-- The phone column has room for larger readings than the wide card
+	for _, lbl in ipairs({ echoWarnLbl or false, goalHeaderLbl or false, freqValLbl or false, phaseValLbl or false }) do
+		if lbl then applyShrinkTruncate(lbl, 12, if want then 17 else 14) end
+	end
+	for _, lbl in ipairs({ machine.freqLbl or false, machine.phaseLbl or false }) do
+		if lbl then lbl.TextSize = if want then 16 else 12 end
+	end
 	local pad = card:FindFirstChildOfClass("UIPadding")
 	if pad and not designPad then
 		designPad = { top = pad.PaddingTop, bottom = pad.PaddingBottom, left = pad.PaddingLeft, right = pad.PaddingRight }
@@ -2741,7 +2750,7 @@ local function applyCardLayout()
 	local bodyX = COMPACT_HEADER_W + COMPACT_GAP
 	-- On touch the keys carry no key hints, so all three fit one row; with hints THROW LURE takes a second
 	local keysH = if touch then keyH else 2 * keyH + 6
-	local headH = 80 + keysH
+	local headH = 98 + keysH
 	place(card, nil, UDim2.new(0.96, 0, 0, cardH))
 	if pad then
 		pad.PaddingTop, pad.PaddingBottom = UDim.new(0, 8), UDim.new(0, 8)
@@ -2749,15 +2758,15 @@ local function applyCardLayout()
 	end
 
 	local top = card:FindFirstChild("TopHeaderRow")
-	place(top, UDim2.fromOffset(0, 0), UDim2.fromOffset(COMPACT_HEADER_W, 74))
+	place(top, UDim2.fromOffset(0, 0), UDim2.fromOffset(COMPACT_HEADER_W, 92))
 	if top then
-		place(top:FindFirstChild("HeaderTitle"), UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 36))
+		place(top:FindFirstChild("HeaderTitle"), UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 30))
 		local status = top:FindFirstChild("EchoStatus")
-		place(status, UDim2.fromOffset(0, 38), UDim2.new(1, 0, 0, 36))
+		place(status, UDim2.fromOffset(0, 32), UDim2.new(1, 0, 0, 60))
 		if status and status:IsA("TextLabel") then status.TextXAlignment = Enum.TextXAlignment.Left end
 	end
 	local strip = card:FindFirstChild("SafetyStrip")
-	place(strip, UDim2.fromOffset(0, 80), UDim2.fromOffset(COMPACT_HEADER_W, keysH))
+	place(strip, UDim2.fromOffset(0, 98), UDim2.fromOffset(COMPACT_HEADER_W, keysH))
 	if strip then
 		local help, lure, abort = strip:FindFirstChild("Btn_Help"), strip:FindFirstChild("Btn_QuickLure"), strip:FindFirstChild("Btn_Abort")
 		if touch then

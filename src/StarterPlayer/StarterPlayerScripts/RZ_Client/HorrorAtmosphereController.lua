@@ -44,6 +44,8 @@ type LightEntry = {
 	bulb: BasePart?,
 	bulbColor: Color3?,
 	bulb2: BasePart?,
+	bulb3: BasePart?,
+	offDist: number?,
 	shadeGlow: Light?,
 	hazeTop: number?,
 	hazeWidth: number?,
@@ -83,6 +85,8 @@ local LIGHT_HOLD_DIST = 6
 local SHADE_GLOW_DIST = 42
 -- Small detail that is not worth drawing from further away: the core's glow sprites and dampener panel lights
 local CORE_GLOW_OFF_DIST = 66
+-- Bounce lights only matter inside their own room
+local BOUNCE_OFF_DIST = 52
 local REPAIR_GLOW_OFF_DIST = 45
 
 -- Haze shafts: a fixed pool handed to the nearest practicals, so the cost never grows with the map
@@ -104,6 +108,12 @@ local hazePick: { LightEntry } = {}
 -- Soft sprites over the core heart: halo, white-hot centre and slow plasma
 local coreGlow: { ParticleEmitter } = {}
 local repairGlows: { PointLight } = {}
+-- Map lights this module replaced. The lift ride switches every light off and back on, so the tick keeps these off
+local retiredLights: { Light } = {}
+local function retireLight(light: Light)
+	light.Enabled = false
+	table.insert(retiredLights, light)
+end
 
 -- The Act 3 grade is red and turned a white centre pink, so the centre goes to a deeper cyan there
 local function tintCoreGlow(isAct3: boolean)
@@ -764,15 +774,15 @@ end
 
 -- Bulkhead lamps on far walls, corners and exits: each lights a scallop on its own wall, so the room keeps its depth
 -- without fill. The wall is found by a ray from a point inside the room, so a lamp always sits flush on it.
-type DepthLamp = { from: Vector3, dir: Vector3, col: Color3, b: number, range: number, arm: number? }
+type DepthLamp = { from: Vector3, dir: Vector3, col: Color3, b: number, range: number, arm: number?, dim: number? }
 local LAMP_COOL = Color3.fromRGB(120, 184, 222)
 local LAMP_WARM = Color3.fromRGB(255, 176, 104)
 local LAMP_CYAN = Color3.fromRGB(70, 190, 224)
 local DEPTH_LAMPS: { DepthLamp } = {
 	-- 00: right-hand wall of the lift arrival
-	{ from = Vector3.new(-8.2, -291.2, 5), dir = Vector3.zAxis, col = LAMP_COOL, b = 3.2, range = 16 },
+	{ from = Vector3.new(-8.2, -291.2, 5), dir = Vector3.zAxis, col = LAMP_COOL, b = 1.5, range = 14, dim = 0.6 },
 	-- 02: on an arm over the storage shelf
-	{ from = Vector3.new(-34, -291.2, 17), dir = -Vector3.xAxis, col = LAMP_WARM, b = 6.5, range = 13, arm = 2.8 },
+	{ from = Vector3.new(-34, -291.2, 17), dir = -Vector3.xAxis, col = LAMP_WARM, b = 4.6, range = 13, arm = 2.8 },
 	-- 04: far corner, far wall and right wall
 	{ from = Vector3.new(-17, -291, 140), dir = -Vector3.zAxis, col = LAMP_COOL, b = 3.8, range = 17 },
 	{ from = Vector3.new(-14, -291, 133), dir = -Vector3.xAxis, col = LAMP_COOL, b = 3.8, range = 17 },
@@ -816,7 +826,7 @@ local function setupDepthLamps(mapFolder: Instance)
 			Color3.fromRGB(38, 42, 44),
 			false
 		)
-		local lensCol = spec.col:Lerp(Color3.new(1, 1, 1), 0.15)
+		local lensCol = Color3.new(0, 0, 0):Lerp(spec.col:Lerp(Color3.new(1, 1, 1), 0.15), spec.dim or 1)
 		local lens = spawnFixturePart(
 			"RZ_BulkheadLens",
 			Vector3.new(0.8, 0.13, 0.2),
@@ -856,6 +866,82 @@ local function setupDepthLamps(mapFolder: Instance)
 	end
 end
 
+-- Fake indirect light: each one stands where a lit floor or wall would throw light back, and takes that surface's colour.
+-- They hang on the same tick as the lamps, so the Echo still drains them and Act 3 still turns them red.
+type Bounce = { pos: Vector3, col: Color3, b: number, range: number, up: boolean?, offDist: number? }
+local BOUNCES: { Bounce } = {
+	-- 00: warm floor of the corridor ahead, then the dim lift end around the player
+	{ pos = Vector3.new(0, -293.5, 30), col = Color3.fromRGB(255, 190, 128), b = 0.9, range = 18 },
+	{ pos = Vector3.new(-1, -293, 5), col = Color3.fromRGB(122, 146, 170), b = 0.95, range = 15 },
+	-- 02: lit floor plates back up under the bench
+	{ pos = Vector3.new(-33, -296.2, 13.4), col = Color3.fromRGB(226, 196, 156), b = 0.9, range = 13 },
+	-- 03: warm end of the way out, and the cyan floor under the far wall
+	{ pos = Vector3.new(-37, -293.5, 226), col = Color3.fromRGB(255, 188, 122), b = 3.6, range = 13, offDist = 74 },
+	{ pos = Vector3.new(-18, -293, 226), col = Color3.fromRGB(84, 150, 172), b = 1.2, range = 22 },
+	-- 04: lit floor back up to the ceiling round the tube
+	{ pos = Vector3.new(-5, -295.5, 146), col = Color3.fromRGB(196, 190, 178), b = 5, range = 20, up = true },
+}
+local function setupBounceLights()
+	for i, spec in ipairs(BOUNCES) do
+		local host = spawnLocalFxHost("RZ_BounceHost", spec.pos)
+		local light: Light
+		if spec.up then
+			local spot = Instance.new("SpotLight")
+			spot.Face = Enum.NormalId.Top
+			spot.Angle = 170
+			spot.Range = spec.range
+			light = spot
+		else
+			local point = Instance.new("PointLight")
+			point.Range = spec.range
+			light = point
+		end
+		light.Name = "RZ_Bounce"
+		light.Color = spec.col
+		light.Brightness = spec.b
+		light.Shadows = false
+		light.Parent = host
+		table.insert(facilityLights, {
+			light = light,
+			part = host,
+			origBrightness = spec.b,
+			origColor = spec.col,
+			flickers = false,
+			phaseOffset = i * 0.6,
+			isHorrorLamp = false,
+			canCastShadow = false,
+			buzzSound = nil,
+			offDist = spec.offDist or BOUNCE_OFF_DIST,
+		})
+	end
+end
+
+-- Two shallow wall fittings where a corridor pendant leaves its warm scallops, so the light has something to come from
+local function buildScallopFittings(mapFolder: Instance, at: Vector3, col: Color3): (BasePart?, BasePart?)
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Include
+	params.FilterDescendantsInstances = { mapFolder }
+	local lenses: { BasePart } = {}
+	for side = -1, 1, 2 do
+		local hit = workspace:Raycast(Vector3.new(at.X, -287.5, at.Z), Vector3.new(side * 8, 0, 0), params)
+		if hit and math.abs(hit.Normal.X) > 0.7 then
+			local face = CFrame.lookAt(hit.Position, hit.Position + hit.Normal)
+			spawnFixturePart(
+				"RZ_ScallopBody",
+				Vector3.new(0.8, 0.42, 0.34),
+				face * CFrame.new(0, 0, -0.17),
+				Color3.fromRGB(46, 50, 52),
+				false
+			)
+			table.insert(
+				lenses,
+				spawnFixturePart("RZ_ScallopLens", Vector3.new(0.6, 0.1, 0.24), face * CFrame.new(0, -0.24, -0.18), col, true)
+			)
+		end
+	end
+	return lenses[1], lenses[2]
+end
+
 -- A small panel light on the side players repair from. It copies the dampener's own status colour
 local function setupDampenerIndicators(dampeners: Instance)
 	table.clear(repairGlows)
@@ -883,7 +969,7 @@ local function setupDampenerIndicators(dampeners: Instance)
 				best, bestD = d, dist
 			end
 		end
-		local glow: PointLight? = nil
+		local glows: { PointLight } = {}
 		for _, d in ipairs(faces) do
 			local hit = workspace:Raycast(from + d * 8 + d:Cross(Vector3.yAxis) * 0.8, -d * 8, onto)
 			if not hit then
@@ -900,27 +986,36 @@ local function setupDampenerIndicators(dampeners: Instance)
 			local led =
 				spawnFixturePart("RZ_RepairLed", Vector3.new(0.36, 0.11, 0.1), face * CFrame.new(0, 0, -0.1), core.Color, true)
 			table.insert(leds, led)
-			if d == best then
-				local pl = Instance.new("PointLight")
-				pl.Name = "RZ_RepairGlow"
-				pl.Color = core.Color
-				pl.Brightness = 0.9
-				pl.Range = 3.5
-				pl.Shadows = false
-				pl.Parent = led
-				glow = pl
-				table.insert(repairGlows, pl)
-			end
+			-- Stood off the casing: flush with it, the light only skimmed the metal and the window looked pasted on
+			local pl = Instance.new("PointLight")
+			pl.Name = "RZ_RepairGlow"
+			pl.Color = core.Color
+			pl.Brightness = 5
+			pl.Range = 3
+			pl.Shadows = false
+			pl.Parent = spawnLocalFxHost("RZ_RepairGlowHost", (face * CFrame.new(0, -0.3, -0.65)).Position)
+			table.insert(glows, pl)
+			table.insert(repairGlows, pl)
 		end
+		-- The big status window on the -Z side lights its own casing the same way
+		local windowGlow = Instance.new("PointLight")
+		windowGlow.Name = "RZ_WindowGlow"
+		windowGlow.Color = core.Color
+		windowGlow.Brightness = 1.3
+		windowGlow.Range = 5.5
+		windowGlow.Shadows = false
+		windowGlow.Parent = spawnLocalFxHost("RZ_WindowGlowHost", core.Position + Vector3.new(0, -0.3, -1.3))
+		table.insert(repairGlows, windowGlow)
 		table.insert(
 			indicatorConns,
 			core:GetPropertyChangedSignal("Color"):Connect(function()
 				for _, led in ipairs(leds) do
 					led.Color = core.Color
 				end
-				if glow then
-					glow.Color = core.Color
+				for _, pl in ipairs(glows) do
+					pl.Color = core.Color
 				end
+				windowGlow.Color = core.Color
 			end)
 		)
 
@@ -989,22 +1084,10 @@ local function boostFuseCellLanterns(mapFolder: Instance)
 			pl.Parent = host
 		end
 		-- Internal lantern glow in the cell's own green (Shadows = false so the housing never occludes its own light!)
-		pl.Color = Color3.fromRGB(148, 222, 100)
-		pl.Brightness = 2.6
-		pl.Range = 9
+		pl.Color = Color3.fromRGB(212, 220, 96)
+		pl.Brightness = 1.9
+		pl.Range = 6.5
 		pl.Shadows = false
-
-		if workshopCenter and (host.Position - workshopCenter).Magnitude < 1 then
-			-- The same glow reaching the underside and legs of the workbench beside the cell
-			local benchHost = spawnLocalFxHost("RZ_FuseBenchBounceHost", host.Position + Vector3.new(-1.0, 0.3, -3.6))
-			local benchBounce = Instance.new("PointLight")
-			benchBounce.Name = "RZ_FuseBenchBounce"
-			benchBounce.Color = Color3.fromRGB(176, 204, 120)
-			benchBounce.Brightness = 0.35
-			benchBounce.Range = 7
-			benchBounce.Shadows = false
-			benchBounce.Parent = benchHost
-		end
 	end
 end
 
@@ -1308,9 +1391,13 @@ local function bindCoreRedAccents(coreChamber: Instance?, coreSystem: Instance?)
 						child.Face = Enum.NormalId.Bottom
 						child.Angle = 140
 						child.Range = 26
-						child.Enabled = child.Name ~= "BeaconBeamB"
+						if child.Name == "BeaconBeamB" then
+							retireLight(child)
+						else
+							child.Enabled = true
+						end
 					elseif child:IsA("PointLight") then
-						child.Enabled = false
+						retireLight(child)
 					end
 				end
 			end
@@ -1479,6 +1566,7 @@ local function clearFacilityLights()
 		end
 	end
 	table.clear(facilityLights)
+	table.clear(retiredLights)
 	table.clear(coreRedEntries)
 	coreRedWasAct3 = nil
 	for _, host in ipairs(localFxHosts) do
@@ -1530,6 +1618,7 @@ local function bindMapLights(mapFolder: Instance)
 	tuneWallSignsAndPosters(mapFolder)
 	setupSignageGrazeLights(mapFolder)
 	setupDepthLamps(mapFolder)
+	setupBounceLights()
 	boostFuseCellLanterns(mapFolder)
 	setupCoreCyanSpill(mapFolder)
 	setupSilhouetteRimLights(mapFolder)
@@ -1644,7 +1733,7 @@ local function bindMapLights(mapFolder: Instance)
 				-- which sat against the ceiling and mirrored as ovals
 				for _, child in ipairs(desc:GetChildren()) do
 					if child:IsA("PointLight") or child:IsA("SurfaceLight") then
-						child.Enabled = false
+						retireLight(child)
 					end
 				end
 
@@ -1669,7 +1758,7 @@ local function bindMapLights(mapFolder: Instance)
 				local poolSpot = Instance.new("SpotLight")
 				poolSpot.Name = "RZ_FixturePool"
 				poolSpot.Face = Enum.NormalId.Bottom
-				local poolB = if inWorkshop then 3.0 else 5.0
+				local poolB = if inWorkshop then 2.2 else 5.0
 				poolSpot.Brightness = poolB
 				poolSpot.Angle = if inWorkshop then 60 else 104
 				poolSpot.Range = if inWorkshop then 16 else 28
@@ -1906,8 +1995,8 @@ local function bindMapLights(mapFolder: Instance)
 				and workshopCenter ~= nil
 				and Vector3.new(bulb.Position.X - workshopCenter.X, 0, bulb.Position.Z - workshopCenter.Z).Magnitude < 5
 			local tunedSpotB = if isWorkshopKey
-				then 3.9
-				elseif inWorkshop then 3.4
+				then 2.9
+				elseif inWorkshop then 2.6
 				else math.clamp((rawSpotB :: number) * 2.8, 6.0, 7.5)
 			local tunedSpotCol = if isSpecialCol
 				then rawSpotCol
@@ -1934,6 +2023,11 @@ local function bindMapLights(mapFolder: Instance)
 			-- Rich warm sodium-amber bulb
 			local tunedBulbCol = if isSpecialCol then rawBulbCol else Color3.fromRGB(235, 96, 30)
 			bulb.Color = tunedBulbCol
+			local fitA: BasePart?, fitB: BasePart? = nil, nil
+			-- The alcove behind the 04 machine: its pendant is hidden from the room, only its light shows
+			if math.abs(bulb.Position.X) < 2 and math.abs(bulb.Position.Z - 118) < 3 then
+				fitA, fitB = buildScallopFittings(mapFolder, bulb.Position, tunedBulbCol)
+			end
 
 			table.insert(facilityLights, {
 				light = spot,
@@ -1947,6 +2041,8 @@ local function bindMapLights(mapFolder: Instance)
 				buzzSound = nil,
 				bulb = bulb,
 				bulbColor = tunedBulbCol,
+				bulb2 = fitA,
+				bulb3 = fitB,
 				shadeGlow = shadeGlow,
 				hazeTop = 1.1,
 				hazeWidth = 6.5,
@@ -2447,6 +2543,11 @@ function HorrorAtmosphereController.Init()
 				end
 			end
 
+			for _, l in ipairs(retiredLights) do
+				if l.Enabled then
+					l.Enabled = false
+				end
+			end
 			for _, e in ipairs(coreGlow) do
 				local at = e.Parent
 				if at and at:IsA("Attachment") then
@@ -2475,7 +2576,8 @@ function HorrorAtmosphereController.Init()
 						entry.shadeGlow.Enabled = wantGlow
 					end
 				end
-				local wantOn = distToPlayer < (if entry.light.Enabled then LIGHT_OFF_DIST else LIGHT_OFF_DIST - LIGHT_HOLD_DIST)
+				local offDist = entry.offDist or LIGHT_OFF_DIST
+				local wantOn = distToPlayer < (if entry.light.Enabled then offDist else offDist - LIGHT_HOLD_DIST)
 				if entry.light.Enabled ~= wantOn then
 					entry.light.Enabled = wantOn
 				end
@@ -2528,7 +2630,8 @@ function HorrorAtmosphereController.Init()
 								else (if math.random() < drain then 0 else targetB * (1 - drain))
 						end
 						-- Lamps on the far side of the Echo keep a faint pool, so its body reads as a silhouette against them
-						if distToPlayer > echoDist + 4 then
+						-- (bounce lights do not: they would light its body instead)
+						if entry.offDist == nil and distToPlayer > echoDist + 4 then
 							targetB = math.max(targetB, baseB * 0.3)
 						end
 					end
@@ -2552,6 +2655,9 @@ function HorrorAtmosphereController.Init()
 					entry.bulb.Color = Color3.fromRGB(26, 22, 18):Lerp(bulbCol, ratio)
 					if entry.bulb2 then
 						entry.bulb2.Color = entry.bulb.Color
+					end
+					if entry.bulb3 then
+						entry.bulb3.Color = entry.bulb.Color
 					end
 				end
 			end
