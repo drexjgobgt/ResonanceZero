@@ -99,6 +99,34 @@ v4.skin = {
 	echo_head = Color3.fromRGB(176, 157, 148), echo_jaw = Color3.fromRGB(152, 134, 126),
 } :: { [string]: Color3 }
 
+-- Bent knee: slide thigh and shin into each other, so the flat end of the thigh never shows.
+-- Hip and ankle stay exactly where they are; only the knee moves. Returns the new thigh and shin
+function v4.tuck(thigh: CFrame, shin: CFrame, hip: Vector3, knee: Vector3, ankle: Vector3): (CFrame, CFrame)
+	local from, to, k0 = thigh * hip, shin * ankle, thigh * knee
+	local a, b, d = (k0 - from).Magnitude, (to - k0).Magnitude, (to - from).Magnitude
+	local dir = (to - from) / math.max(d, 0.001)
+	local pole = (k0 - from) - dir * (k0 - from):Dot(dir)
+	if d < 0.1 or pole.Magnitude < 0.02 then
+		return thigh, shin -- straight leg: nothing is open
+	end
+	local rim, lo, hi = 0.075 * v4.scale, 0, 0.070 * v4.scale -- more than this and both joint domes stick out
+	for _ = 1, 10 do
+		local e = (lo + hi) * 0.5
+		local x, y = a - e, b - e
+		local bend = math.pi - math.acos(math.clamp((x * x + y * y - d * d) / (2 * x * y), -1, 1))
+		if rim * math.tan(math.min(bend, 2.8) * 0.5) > e then
+			lo = e
+		else
+			hi = e
+		end
+	end
+	local x, y = a - lo, b - lo
+	local along = (x * x - y * y + d * d) / (2 * d)
+	local k = from + dir * along + pole.Unit * math.sqrt(math.max(0, x * x - along * along))
+	return CFrame.new(from) * CFrame.fromRotationBetweenVectors(k0 - from, k - from) * CFrame.new(-from) * thigh,
+		CFrame.new(to) * CFrame.fromRotationBetweenVectors(k0 - to, k - to) * CFrame.new(-to) * shin
+end
+
 -- Where the reaching hands go, per state and arm: wrist from the root (X outward, Y from the floor), finger direction, `palm` =
 -- back of the hand (the claws curl away from it), elbow direction. Never fingers up with the palm at the player: that reads as a friendly wave
 v4.hands = {
@@ -2677,6 +2705,7 @@ local function stepEchoVisualLocomotion(dt: number)
 				local swivel = CFrame.new(from) * CFrame.fromAxisAngle(axis, if hip.X >= 0 then knob else -knob) * CFrame.new(-from)
 				legCF[s], shinCF[s] = swivel * legCF[s], swivel * shinCF[s]
 			end
+			legCF[s], shinCF[s] = v4.tuck(legCF[s], shinCF[s], hip, knee, ankle)
 		end
 	end
 

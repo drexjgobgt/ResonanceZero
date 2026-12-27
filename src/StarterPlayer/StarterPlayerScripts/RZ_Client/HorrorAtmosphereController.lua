@@ -60,6 +60,7 @@ type CoreRedEntry = {
 	strip: BasePart?,
 	light: PointLight?,
 	origBrightness: number?,
+	readout: boolean,
 }
 local coreRedEntries: { CoreRedEntry } = {}
 local coreRedConns: { RBXScriptConnection } = {}
@@ -822,6 +823,8 @@ local DEPTH_LAMPS: { DepthLamp } = {
 	{ from = Vector3.new(-8.2, -291.2, 5), dir = Vector3.zAxis, col = LAMP_COOL, b = 1.9, range = 10, dim = 0.85, off = 1.1 },
 	-- 00: over the noise warning, the first thing to read on the way out of the lift
 	{ from = Vector3.new(-5, -291.3, 2.8), dir = -Vector3.xAxis, col = LAMP_WARM, b = 4.8, range = 15, dim = 0.9 },
+	-- 00: over the writing on the hub pillar, the far end of the first corridor
+	{ from = Vector3.new(0.9, -289.2, 62), dir = Vector3.zAxis, col = LAMP_WARM, b = 9, range = 20 },
 	-- 02: on an arm over the storage shelf
 	{ from = Vector3.new(-34, -291.2, 17), dir = -Vector3.xAxis, col = LAMP_WARM, b = 4.6, range = 13, arm = 2.8 },
 	-- 04: far corner, far wall and right wall
@@ -938,12 +941,14 @@ end
 
 -- Fake indirect light: each one stands where a lit floor or wall would throw light back, and takes that surface's colour.
 -- They hang on the same tick as the lamps, so the Echo still drains them and Act 3 still turns them red.
-type Bounce = { pos: Vector3, col: Color3, b: number, range: number, up: boolean?, offDist: number? }
+type Bounce = { pos: Vector3, col: Color3, b: number, range: number, up: boolean?, down: number?, offDist: number? }
 local BOUNCES: { Bounce } = {
 	-- 00: spill of the corridor pendant, then the dim lift end around the player. It sits at the bulb because the concrete is
 	-- glossy: anywhere else its reflection shows as a warm spot with no lamp
 	{ pos = Vector3.new(-0.1, -289.3, 22.1), col = Color3.fromRGB(255, 190, 128), b = 0.8, range = 18 },
 	{ pos = Vector3.new(-1, -293, 5), col = Color3.fromRGB(122, 146, 170), b = 0.95, range = 15 },
+	-- 00: hot middle of the same pendant's pool, so the way on is the warmest floor in view
+	{ pos = Vector3.new(-0.1, -289, 22.1), col = Color3.fromRGB(255, 172, 96), b = 9, range = 18, down = 64 },
 	-- 02: lit floor plates back up under the bench
 	{ pos = Vector3.new(-33, -296.2, 13.4), col = Color3.fromRGB(226, 196, 156), b = 0.9, range = 13 },
 	-- 03: warm end of the way out, and the cyan floor under the far wall
@@ -963,6 +968,12 @@ local function setupBounceLights()
 			local spot = Instance.new("SpotLight")
 			spot.Face = Enum.NormalId.Top
 			spot.Angle = 170
+			spot.Range = spec.range
+			light = spot
+		elseif spec.down then
+			local spot = Instance.new("SpotLight")
+			spot.Face = Enum.NormalId.Bottom
+			spot.Angle = spec.down
 			spot.Range = spec.range
 			light = spot
 		else
@@ -1556,9 +1567,11 @@ local function bindCoreRedAccents(coreChamber: Instance?, coreSystem: Instance?)
 				end
 
 				-- Refine oversized glowing red console faces (03) into dark metal bezels with sleek recessed indicator strips + local spill
+				-- A panel with its own readout stays lit: the readout is cut out of the panel's own colour
+				local hasReadout = desc:FindFirstChild("RZ_L6_Screen") ~= nil
 				local stripPart: BasePart? = nil
 				local lightHost: BasePart = desc
-				if isRedNeon and not isBeacon and desc.Size.Magnitude >= 1.2 then
+				if isRedNeon and not isBeacon and not hasReadout and desc.Size.Magnitude >= 1.2 then
 					local sz = desc.Size
 					desc.Material = Enum.Material.Metal
 					desc.Color = Color3.fromRGB(26, 30, 34)
@@ -1645,6 +1658,7 @@ local function bindCoreRedAccents(coreChamber: Instance?, coreSystem: Instance?)
 					part = desc,
 					origColor = rawCol,
 					strip = stripPart,
+					readout = hasReadout,
 					light = pl,
 					origBrightness = rawPlB,
 				})
@@ -1665,7 +1679,9 @@ local function syncCoreRedAccents(isAct3: boolean)
 		end
 		local targetGlowPart = if item.strip and item.strip.Parent then item.strip else item.part
 		if isAct3 then
-			targetGlowPart.Color = item.origColor
+			if not item.readout then
+				targetGlowPart.Color = item.origColor
+			end
 			if item.light and item.light.Parent and item.origBrightness then
 				item.light.Brightness = item.origBrightness
 			end
@@ -1679,7 +1695,9 @@ local function syncCoreRedAccents(isAct3: boolean)
 				end
 				continue
 			end
-			targetGlowPart.Color = Color3.fromRGB(238, 42, 34)
+			if not item.readout then
+				targetGlowPart.Color = Color3.fromRGB(238, 42, 34)
+			end
 			if item.light and item.light.Parent and item.origBrightness then
 				item.light.Color = Color3.fromRGB(242, 42, 32)
 				if item.light.Name == "RZ_CoreRedBounce" then

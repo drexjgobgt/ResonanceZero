@@ -286,6 +286,87 @@ local function steelPlate(frame: GuiObject, radius: number, screwAt: { UDim2 }?)
 	return wear
 end
 
+-- Every key of the HUD, tool or movement, is the raised cap of the calibration panel: a steel cap over a dark
+-- side. The button is the side. Padding holds the cap and whatever is printed on it, so a press moves both down.
+local function raisedKey(btn: GuiButton, name: string)
+	local TRAVEL = 6
+	local face = P.Stroke:Lerp(P.Muted, 0.22)
+	for _, ch in ipairs(btn:GetChildren()) do
+		if ch:IsA("UIGradient") or ch.Name == "RZ_Steel" or ch.Name == "KeyTravel" then ch:Destroy() end
+	end
+	local function round(host: Instance)
+		local corner = host:FindFirstChildOfClass("UICorner") or Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0, 5)
+		corner.Parent = host
+	end
+	btn.BackgroundTransparency = 1
+	btn.BorderSizePixel = 0
+	round(btn)
+	local travel = Instance.new("UIPadding")
+	travel.Name = "KeyTravel"
+	travel.PaddingBottom = UDim.new(0, TRAVEL)
+	travel.Parent = btn
+	local function plate(plateName: string, color: Color3, z: number): Frame
+		local f = Instance.new("Frame")
+		f.Name = plateName
+		f.Size = UDim2.fromScale(1, 1)
+		f.BackgroundColor3 = color
+		f.BorderSizePixel = 0
+		f.Active = false
+		f.Interactable = false
+		f.ZIndex = z
+		round(f)
+		f.Parent = btn
+		return f
+	end
+	local side = plate(name .. "Side", face:Lerp(P.Bg, 0.62), btn.ZIndex)
+	side.Size = UDim2.new(1, 0, 1, TRAVEL)
+	local cap = plate(name, face, btn.ZIndex + 1)
+	local shade = Instance.new("UIGradient")
+	shade.Rotation = 90
+	shade.Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.new(0.7, 0.7, 0.7))
+	shade.Parent = cap
+	local rim = Instance.new("UIStroke")
+	rim.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	rim.Color = Color3.new(1, 1, 1)
+	rim.Parent = cap
+	local rimShade = Instance.new("UIGradient")
+	rimShade.Rotation = 90
+	rimShade.Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.new(0, 0, 0))
+	rimShade.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.3),
+		NumberSequenceKeypoint.new(0.4, 0.85),
+		NumberSequenceKeypoint.new(1, 0.4),
+	})
+	rimShade.Parent = rim
+
+	local function press(down: boolean)
+		local top = if down then TRAVEL - 1 else 0
+		travel.PaddingTop, travel.PaddingBottom = UDim.new(0, top), UDim.new(0, TRAVEL - top)
+		side.Position = UDim2.fromOffset(0, -top)
+	end
+	btn.MouseButton1Down:Connect(function() press(true) end)
+	local function up() press(false) end
+	btn.MouseButton1Up:Connect(up)
+	btn.MouseLeave:Connect(up)
+	btn:GetPropertyChangedSignal("Visible"):Connect(up) -- hidden under a thumb, it never sees the release
+end
+
+-- Red print is under 3:1 on the steel, so a key in trouble turns red itself and keeps bone print, like ABORT
+local function keyAlarm(btn: Instance, on: boolean)
+	local cap = btn:FindFirstChild("RZ_KeyCap")
+	if cap and cap:IsA("Frame") then
+		cap.BackgroundColor3 = if on then P.Danger:Lerp(P.Bg, 0.5) else P.Stroke:Lerp(P.Muted, 0.22)
+	end
+end
+
+-- The dark gap round a key. In use it lights up instead.
+local function keyEdge(rim: UIStroke, lit: Color3?)
+	rim.Thickness = 2
+	rim.Color = lit or Color3.new(0, 0, 0)
+	rim.Transparency = if lit then 0 else 0.25
+end
+
 local function isReducedMotion(): boolean
 	return reduceFlashing or GuiService.ReducedMotionEnabled or localPlayer:GetAttribute("ReduceFlashing") == true
 end
@@ -529,8 +610,8 @@ local function updateSubtitlePosition()
 	end
 
 	local lift = if isCutscene then (if isTouch then 68 else 76)
-		elseif isHidden or isSpec then (if isTouch then 154 else 162)
-		else 96
+		elseif isHidden or isSpec then (if isTouch then 164 else 172)
+		else 110
 	local free = screenW - 2 * meterRight
 	if meterShown and not isTouch and width > free then
 		if free >= 320 then
@@ -565,7 +646,7 @@ local function ensureSubtitleUi()
 	local card = Instance.new("Frame")
 	card.Name = "SubtitleCard"
 	card.AnchorPoint = Vector2.new(0.5, 1)
-	card.Position = UDim2.new(0.5, 0, 1, -96)
+	card.Position = UDim2.new(0.5, 0, 1, -110)
 	card.Size = UDim2.new(0.44, 0, 0, 0)
 	card.AutomaticSize = Enum.AutomaticSize.Y
 	card.Active = false
@@ -1204,24 +1285,24 @@ function HudController.UpdateFlashlight(isOn: boolean, battery: number)
 	end
 	local lit = math.clamp(math.ceil(battery / 100 * BATTERY_CELLS), 0, BATTERY_CELLS)
 	for i, cell in ipairs(batteryCells) do
-		cell.BackgroundColor3 = if i > lit then P.Bg elseif low then P.DangerText else P.Bone
+		cell.BackgroundColor3 = if i > lit then P.Bg else P.Bone
 		cell.BackgroundTransparency = if i > lit then 0.35 elseif isOn or low then 0 else 0.35
 	end
 	if ic then
 		ic.Image = getEquippedFlashlightIcon()
-		ic.ImageColor3 = if not isOn then P.Muted elseif low then P.DangerText else P.Signal
+		ic.ImageColor3 = if low then P.Bone elseif isOn then P.Signal else P.Bone:Lerp(P.Muted, 0.4)
 		ic.ImageTransparency = 0
 	end
-	-- Switched on: word, icon and outline all light up. LOW replaces the word in red, on or off.
+	-- Switched on: word, icon and edge all light up. LOW replaces the word and turns the key red, on or off.
+	if slot then keyAlarm(slot, low) end
 	local state = if slot then slot:FindFirstChild("PowerState") else nil
 	if state and state:IsA("TextLabel") then
 		state.Text = if low then "LOW" elseif isOn then "ON" else "OFF"
-		state.TextColor3 = if low then P.DangerText elseif isOn then P.Signal else P.Bone
+		state.TextColor3 = if isOn and not low then P.Signal else P.Bone
 	end
 	local rim = if slot then slot:FindFirstChild("RZ_ThemeStroke") else nil
 	if rim and rim:IsA("UIStroke") then
-		rim.Color = if not isOn then P.Muted elseif low then P.DangerText else P.Signal
-		rim.Transparency = if isOn or currentInputMode == "Touch" then 0 else 1
+		keyEdge(rim, if not isOn then nil elseif low then P.DangerText else P.Signal)
 	end
 end
 
@@ -1243,8 +1324,8 @@ local function refreshLureStockUi()
 			st.Text = string.format("x%d", stock)
 			st.TextColor3 = P.Signal
 		else
-			st.Text = "0"
-			st.TextColor3 = P.DangerText
+			st.Text = "x0"
+			st.TextColor3 = P.Bone
 		end
 	end
 	if ic then
@@ -1301,7 +1382,7 @@ function HudController.UpdateLureCooldown(seconds: number)
 		for s = math.ceil(seconds), 1, -1 do
 			if not st then break end
 			st.Text = string.format("%ds", s)
-			st.TextColor3 = P.Muted
+			st.TextColor3 = P.Bone
 			if ic then
 				ic.ImageColor3 = P.Muted
 				ic.ImageTransparency = 0.55
@@ -2168,8 +2249,6 @@ end
 
 -- === Flat Terminal Touch Buttons ===
 
--- The two movement keys are raised caps like the keys of the calibration panel: a steel cap over a dark side,
--- with the name printed on the cap. A touch pushes the cap down into the side.
 local function styleCasTouchButton(actionName: string, iconId: string, labelText: string, pos: UDim2): boolean
 	local ok, btn = pcall(function()
 		return ContextActionService:GetButton(actionName)
@@ -2183,53 +2262,15 @@ local function styleCasTouchButton(actionName: string, iconId: string, labelText
 	btn.Position = pos
 	if btn:FindFirstChild("RZ_CasCap") then return true end
 
-	local TRAVEL = 6
-	local face = P.Stroke:Lerp(P.Muted, 0.22)
-	btn.BackgroundTransparency = 0
-	btn.BackgroundColor3 = face:Lerp(P.Bg, 0.62)
-	btn.BorderSizePixel = 0
 	local defaultTitle = btn:FindFirstChild("ActionTitle")
 	if defaultTitle and defaultTitle:IsA("TextLabel") then
 		defaultTitle.Visible = false
 	end
-	local function round(host: Instance)
-		local c = Instance.new("UICorner")
-		c.CornerRadius = UDim.new(0, 5)
-		c.Parent = host
-	end
-	local function outline(host: Instance, color: Color3, thickness: number, transparency: number): UIStroke
-		local st = Instance.new("UIStroke")
-		st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-		st.Color, st.Thickness, st.Transparency = color, thickness, transparency
-		st.Parent = host
-		return st
-	end
-	round(btn)
-	outline(btn, Color3.new(0, 0, 0), 2, 0.25)
-
-	local cap = Instance.new("Frame")
-	cap.Name = "RZ_CasCap"
-	cap.Size = UDim2.new(1, 0, 1, -TRAVEL)
-	cap.BackgroundColor3 = face
-	cap.BorderSizePixel = 0
-	cap.Active = false
-	cap.Interactable = false
-	cap.ZIndex = btn.ZIndex + 1
-	cap.Parent = btn
-	round(cap)
-	local shade = Instance.new("UIGradient")
-	shade.Rotation = 90
-	shade.Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.new(0.7, 0.7, 0.7))
-	shade.Parent = cap
-	local rimShade = Instance.new("UIGradient")
-	rimShade.Rotation = 90
-	rimShade.Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.new(0, 0, 0))
-	rimShade.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.45),
-		NumberSequenceKeypoint.new(0.4, 0.88),
-		NumberSequenceKeypoint.new(1, 0.4),
-	})
-	rimShade.Parent = outline(cap, Color3.new(1, 1, 1), 1, 0)
+	raisedKey(btn, "RZ_CasCap")
+	local well = Instance.new("UIStroke")
+	well.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	keyEdge(well)
+	well.Parent = btn
 
 	local icon = Instance.new("ImageLabel")
 	icon.Name = "RZ_CasIcon"
@@ -2241,7 +2282,7 @@ local function styleCasTouchButton(actionName: string, iconId: string, labelText
 	icon.Image = iconId
 	icon.ImageColor3 = P.Bone
 	icon.ZIndex = btn.ZIndex + 2
-	icon.Parent = cap
+	icon.Parent = btn
 	local name = Instance.new("TextLabel")
 	name.Name = "RZ_CasLabel"
 	name.BackgroundTransparency = 1
@@ -2250,13 +2291,7 @@ local function styleCasTouchButton(actionName: string, iconId: string, labelText
 	name.Text = labelText
 	name.ZIndex = btn.ZIndex + 2
 	UiTheme.ApplyMono(name, 14, P.Bone)
-	name.Parent = cap
-
-	btn.MouseButton1Down:Connect(function() cap.Position = UDim2.fromOffset(0, TRAVEL - 1) end)
-	local function up() cap.Position = UDim2.new() end
-	btn.MouseButton1Up:Connect(up)
-	btn.MouseLeave:Connect(up)
-	btn:GetPropertyChangedSignal("Visible"):Connect(up) -- hidden under a thumb, it never sees the release
+	name.Parent = btn
 	return true
 end
 
@@ -2278,14 +2313,14 @@ local function syncCasTouchButtons()
 	end
 end
 
--- === Hotbar Slot Styling (icon, key letter and status; no box) ===
+-- === Hotbar Slot Styling: key letter and state on top, icon, then the name of the tool ===
 
-local function upgradeExistingSlotInPlace(slot: TextButton, indexText: string, iconId: string): ((boolean) -> (), TextLabel?)
+local function upgradeExistingSlotInPlace(slot: TextButton, indexText: string, iconId: string, keyName: string?): ((boolean) -> (), TextLabel?)
 	-- Restyles an existing static slot (e.g. Slot_Tuner) in place without destroying the slot or its
 	-- Icon/Status children (keeping NoiseMeterController refs intact).
 	slot.Text = ""
 	slot.AutoButtonColor = false
-	slot.Size = UDim2.fromOffset(72, 72)
+	slot.Size = UDim2.fromOffset(76, 86)
 	slot.BorderSizePixel = 0
 
 	for _, legacyName in ipairs({ "Title", "KeyHint", "RZ_ThemeGrunge", "RZ_ThemeScratches", "RZ_ThemeGradient", "UIAspectRatioConstraint" }) do
@@ -2302,8 +2337,7 @@ local function upgradeExistingSlotInPlace(slot: TextButton, indexText: string, i
 		corner.Name = "RZ_ThemeCorner"
 		corner.Parent = slot
 	end
-	corner.CornerRadius = UDim.new(0, 2)
-	steelPlate(slot, 4)
+	raisedKey(slot, "RZ_KeyCap")
 
 	local stroke = slot:FindFirstChild("RZ_ThemeStroke") :: UIStroke? or slot:FindFirstChildOfClass("UIStroke")
 	if not stroke then
@@ -2312,9 +2346,7 @@ local function upgradeExistingSlotInPlace(slot: TextButton, indexText: string, i
 		stroke.Parent = slot
 	end
 	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	stroke.Color = P.Stroke
-	stroke.Thickness = 1
-	stroke.Transparency = 1 -- NoiseMeterController lights the tuner's outline while it has news
+	keyEdge(stroke) -- NoiseMeterController lights the tuner's edge while it has news
 
 	local badge = slot:FindFirstChild("IndexBadge") :: Frame?
 	if not badge then
@@ -2322,7 +2354,7 @@ local function upgradeExistingSlotInPlace(slot: TextButton, indexText: string, i
 		badge.Name = "IndexBadge"
 		badge.Parent = slot
 	end
-	badge.Position = UDim2.fromOffset(2, 0)
+	badge.Position = UDim2.fromOffset(3, 1)
 	badge.Size = UDim2.fromOffset(24, 24)
 	badge.BackgroundTransparency = 1
 	badge.BorderSizePixel = 0
@@ -2355,8 +2387,8 @@ local function upgradeExistingSlotInPlace(slot: TextButton, indexText: string, i
 	end
 	icon.BackgroundTransparency = 1
 	icon.AnchorPoint = Vector2.new(0.5, 0.5)
-	icon.Position = UDim2.new(0.5, 0, 0.48, 0)
-	icon.Size = UDim2.fromScale(0.50, 0.50)
+	icon.Position = UDim2.new(0.5, 0, 0, 37)
+	icon.Size = UDim2.fromOffset(30, 30)
 	icon.ScaleType = Enum.ScaleType.Fit
 	icon.Image = iconId
 	icon.ImageColor3 = P.Bone
@@ -2382,6 +2414,28 @@ local function upgradeExistingSlotInPlace(slot: TextButton, indexText: string, i
 	status.Active = false
 	status.Interactable = false
 	status.ZIndex = slot.ZIndex + 3
+
+	-- A tool whose Status is a reading gets it beside the key letter, and its name where the others have theirs
+	if keyName then
+		status.AnchorPoint = Vector2.new(1, 0)
+		status.Position = UDim2.new(1, -5, 0, 2)
+		status.Size = UDim2.fromOffset(42, 20)
+		status.TextXAlignment = Enum.TextXAlignment.Right
+		local old = slot:FindFirstChild("KeyName")
+		if old then old:Destroy() end
+		local nameLbl = Instance.new("TextLabel")
+		nameLbl.Name = "KeyName"
+		nameLbl.BackgroundTransparency = 1
+		nameLbl.AnchorPoint = Vector2.new(0.5, 1)
+		nameLbl.Position = UDim2.new(0.5, 0, 1, -3)
+		nameLbl.Size = UDim2.new(1, -4, 0, 19)
+		nameLbl.Text = keyName
+		UiTheme.ApplyMono(nameLbl, 17, P.Bone)
+		nameLbl.Active = false
+		nameLbl.Interactable = false
+		nameLbl.ZIndex = slot.ZIndex + 3
+		nameLbl.Parent = slot
+	end
 
 	-- Kept hidden for NoiseMeterController compatibility; selected state uses full 1px Signal stroke
 	local activeBar = slot:FindFirstChild("ActiveBar") :: Frame?
@@ -2543,21 +2597,15 @@ local function applyInputModeLayout(mode: UiTheme.InputMode)
 	-- Hotbar slots: phones render this gui at >= 0.72 (UiScaleController touchFloor), so a
 	-- slot stays above the 44 px tap target.
 	if hotbarFrame then
-		-- 74 units is 53 px on a phone. Centred, except on the narrowest phones, where a fourth key would
-		-- reach under SPRINT.
-		local slotPx = if isTouch then 74 else 72
+		-- 82 x 88 units is 59 x 63 px on a phone, the size of SPRINT and CROUCH. Centred, except on the
+		-- narrowest phones, where a fourth key would reach under SPRINT.
 		local narrow = isTouch and hudGui ~= nil and hudGui.AbsoluteSize.X < 700
-		hotbarFrame.Position = UDim2.new(if narrow then 0.46 else 0.5, 0, 1, -16)
+		hotbarFrame.Position = UDim2.new(if narrow then 0.46 else 0.5, 0, 1, if isTouch then -14 else -16)
 		for _, ch in ipairs(hotbarFrame:GetChildren()) do
 			if ch:IsA("TextButton") then
-				ch.Size = UDim2.fromOffset(slotPx, slotPx)
-				for _, name in ipairs({ "Status", "PowerState" }) do
-					phoneSet(ch:FindFirstChild(name), { TextSize = 19, Size = UDim2.new(1, -8, 0, 20) }, isTouch)
-				end
-				local rim = ch:FindFirstChild("RZ_ThemeStroke")
-				if rim and rim:IsA("UIStroke") and ch.Name ~= "Slot_Tuner" then
-					rim.Color = P.Muted
-					rim.Transparency = if isTouch then 0 else 1
+				ch.Size = if isTouch then UDim2.fromOffset(82, 88) else UDim2.fromOffset(76, 86)
+				for _, name in ipairs({ "Status", "PowerState", "KeyName" }) do
+					phoneSet(ch:FindFirstChild(name), { TextSize = 19 }, isTouch)
 				end
 			end
 		end
@@ -3062,7 +3110,7 @@ local function ensureObjectiveHintAndControlsUi()
 		hb.Parent = hudGui
 		hb.AnchorPoint = Vector2.new(0.5, 1)
 		hb.Position = UDim2.new(0.5, 0, 1, -16)
-		hb.Size = UDim2.fromOffset(0, 72)
+		hb.Size = UDim2.fromOffset(0, 86)
 		hb.AutomaticSize = Enum.AutomaticSize.XY
 		hb.BackgroundTransparency = 1
 		hb.ZIndex = 5
@@ -3078,7 +3126,7 @@ local function ensureObjectiveHintAndControlsUi()
 		local fSlot = hb:FindFirstChild("Slot_Flashlight") :: TextButton?
 		if fSlot then
 			fSlot.LayoutOrder = 1
-			slotFlashlightSetSelected, slotFlashlightBadgeLbl = upgradeExistingSlotInPlace(fSlot, UiTheme.GetKeyLabel(Enum.KeyCode.F), getEquippedFlashlightIcon())
+			slotFlashlightSetSelected, slotFlashlightBadgeLbl = upgradeExistingSlotInPlace(fSlot, UiTheme.GetKeyLabel(Enum.KeyCode.F), getEquippedFlashlightIcon(), "LIGHT")
 		end
 		local tSlot = hb:FindFirstChild("Slot_Tuner") :: TextButton?
 		if tSlot then
@@ -3089,7 +3137,7 @@ local function ensureObjectiveHintAndControlsUi()
 		local lSlot = hb:FindFirstChild("Slot_Lure") :: TextButton?
 		if lSlot then
 			lSlot.LayoutOrder = 3
-			slotLureSetSelected, slotLureBadgeLbl = upgradeExistingSlotInPlace(lSlot, UiTheme.GetKeyLabel(Enum.KeyCode.G), Config.Icons.Lure)
+			slotLureSetSelected, slotLureBadgeLbl = upgradeExistingSlotInPlace(lSlot, UiTheme.GetKeyLabel(Enum.KeyCode.G), Config.Icons.Lure, "LURE")
 		end
 
 		local existingKeySlot = hb:FindFirstChild("Slot_KeyItem")
@@ -3115,7 +3163,7 @@ local function ensureObjectiveHintAndControlsUi()
 			local state = Instance.new("TextLabel")
 			state.Name = "PowerState"
 			state.AnchorPoint = Vector2.new(1, 0)
-			state.Position = UDim2.new(1, -4, 0, 2)
+			state.Position = UDim2.new(1, -5, 0, 2)
 			state.Size = UDim2.fromOffset(42, 20)
 			state.BackgroundTransparency = 1
 			state.Text = "OFF"
@@ -3127,8 +3175,8 @@ local function ensureObjectiveHintAndControlsUi()
 			local cells = Instance.new("Frame")
 			cells.Name = "BatteryCells"
 			cells.AnchorPoint = Vector2.new(0.5, 1)
-			cells.Position = UDim2.new(0.5, 0, 1, -5)
-			cells.Size = UDim2.fromOffset(BATTERY_CELLS * 12 - 3, 11)
+			cells.Position = UDim2.new(0.5, 0, 1, -23)
+			cells.Size = UDim2.fromOffset(BATTERY_CELLS * 12 - 3, 7)
 			cells.BackgroundTransparency = 1
 			cells.ZIndex = fSlot.ZIndex + 3
 			cells.Parent = fSlot
@@ -3137,7 +3185,7 @@ local function ensureObjectiveHintAndControlsUi()
 				local cell = Instance.new("Frame")
 				cell.Name = "Cell_" .. i
 				cell.Position = UDim2.fromOffset((i - 1) * 12, 0)
-				cell.Size = UDim2.fromOffset(9, 11)
+				cell.Size = UDim2.fromOffset(9, 7)
 				cell.BorderSizePixel = 0
 				cell.BackgroundColor3 = P.Bone
 				cell.ZIndex = fSlot.ZIndex + 3
@@ -3153,7 +3201,7 @@ local function ensureObjectiveHintAndControlsUi()
 		local ic = exitBtn:FindFirstChild("Icon")
 		if ic then ic:Destroy() end
 		exitBtn.AnchorPoint = Vector2.new(0.5, 1)
-		exitBtn.Position = UDim2.new(0.5, 0, 1, -104)
+		exitBtn.Position = UDim2.new(0.5, 0, 1, -114)
 		exitBtn.Size = UDim2.fromOffset(220, 46)
 		exitBtn.TextSize = 15
 		UiTheme.ApplyButton(exitBtn, nil, { variant = "primary", fontFace = UiTheme.FontFaces.Button })

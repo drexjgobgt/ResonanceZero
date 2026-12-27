@@ -841,7 +841,7 @@ function NoiseMeterController.Init()
 				end
 
 				if hudTunerIcon then
-					hudTunerIcon.ImageColor3 = if dangerSpike then P.Danger elseif pingActive or mimicAnomaly then P.Signal else P.Bone
+					hudTunerIcon.ImageColor3 = if dangerSpike then P.Bone elseif pingActive or mimicAnomaly then P.Signal else P.Bone
 					hudTunerIcon.ImageTransparency = if mimicAnomaly and not dangerSpike and driftFlicker then 0.35 else 0
 				end
 				if hudTunerActiveBar then
@@ -849,10 +849,16 @@ function NoiseMeterController.Init()
 					hudTunerActiveBar.Visible = false
 				end
 				if hudTunerStroke then
-					hudTunerStroke.Color = if dangerSpike then P.Danger elseif pingActive then P.Signal else P.Muted
-					hudTunerStroke.Thickness = 1
-					-- Outlined only while it has news, except on touch, where the outline is what makes it a button
-					hudTunerStroke.Transparency = if dangerSpike or pingActive or currentInputMode == "Touch" then 0 else 1
+					-- The dark gap round the key lights up while the tuner has news
+					local news = dangerSpike or pingActive
+					hudTunerStroke.Color = if dangerSpike then P.DangerText elseif pingActive then P.Signal else Color3.new(0, 0, 0)
+					hudTunerStroke.Thickness = 2
+					hudTunerStroke.Transparency = if news then 0 else 0.25
+					-- Red print does not read on steel: the key itself turns red and keeps its bone print
+					local cap = if hudTunerSlot then hudTunerSlot:FindFirstChild("RZ_KeyCap") else nil
+					if cap and cap:IsA("Frame") then
+						cap.BackgroundColor3 = if dangerSpike then P.Danger:Lerp(P.Bg, 0.5) else P.Stroke:Lerp(P.Muted, 0.22)
+					end
 				end
 
 				if hudNoiseLabel then
@@ -927,13 +933,13 @@ function NoiseMeterController.Init()
 					-- The frequency is read on the meter's own line; the key only says what it is, or what is wrong
 					if hudGlitchActive then
 						hudTunerStatus.Text = "ERR"
-						hudTunerStatus.TextColor3 = P.DangerText
+						hudTunerStatus.TextColor3 = P.Bone
 					elseif resonatorDistortion > 0.25 then
 						hudTunerStatus.Text = "ERR"
-						hudTunerStatus.TextColor3 = P.DangerText
+						hudTunerStatus.TextColor3 = P.Bone
 					elseif echoDanger then
 						hudTunerStatus.Text = "ECHO"
-						hudTunerStatus.TextColor3 = P.DangerText
+						hudTunerStatus.TextColor3 = P.Bone
 					elseif mimicAnomaly then
 						hudTunerStatus.Text = "DRIFT"
 						hudTunerStatus.TextColor3 = P.Signal

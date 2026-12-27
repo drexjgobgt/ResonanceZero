@@ -1087,6 +1087,38 @@ local function startMenuCamera()
 	end)
 end
 
+-- The old menu room (workspace.MenuScene) keeps its lamps, two of them with shadows, burning through a whole match.
+-- They go out for this client while it is in one and come back when it ends.
+local parkedLights: { [Light]: boolean } = {}
+local parkConn: RBXScriptConnection? = nil
+local function syncMenuSceneLights(): ()
+	local out = workspace:GetAttribute("RZ_ServerRole") == "Match" or localPlayer:GetAttribute("InMatch") == true
+	if parkConn then
+		parkConn:Disconnect()
+		parkConn = nil
+	end
+	if not out then
+		for l in pairs(parkedLights) do l.Enabled = true end
+		table.clear(parkedLights)
+		return
+	end
+	local scene = workspace:FindFirstChild("MenuScene")
+	if not scene then
+		parkConn = workspace.ChildAdded:Connect(function(c: Instance)
+			if c.Name == "MenuScene" then syncMenuSceneLights() end
+		end)
+		return
+	end
+	local function park(d: Instance)
+		if d:IsA("Light") and d.Enabled then
+			parkedLights[d] = true
+			d.Enabled = false
+		end
+	end
+	for _, d in ipairs(scene:GetDescendants()) do park(d) end
+	parkConn = scene.DescendantAdded:Connect(park) -- the room streams in part by part
+end
+
 -- The thumbstick has nothing to steer behind a full-screen menu or the shop, and it sits on top of the rows.
 local function syncTouchControls()
 	local pg = localPlayer:FindFirstChild("PlayerGui")
@@ -1827,7 +1859,10 @@ function MenuController.Init()
 		if isMatchServer() and active then
 			MenuController.SetActive(false)
 		end
+		syncMenuSceneLights()
 	end)
+	localPlayer:GetAttributeChangedSignal("InMatch"):Connect(syncMenuSceneLights)
+	syncMenuSceneLights()
 
 	localPlayer:GetAttributeChangedSignal("RZ_LiftConsoleOpen"):Connect(syncTouchControls)
 	task.spawn(function()

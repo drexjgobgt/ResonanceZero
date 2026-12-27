@@ -3249,8 +3249,8 @@ refreshAllQueueUi = function()
 			hudCountLabel.Text = string.format("%d/%d", count, maxPlayers)
 			hudCountLabel.TextColor3 = if count > 0 then UiTheme.Palette.Bone else UiTheme.Palette.Muted
 		end
-		-- A phone panel wide enough for everything lay over the player. There the timer takes the place of the crew
-		-- squares while it runs, and without one the line below already says what is happening.
+		-- A phone panel wide enough for everything lay over the player. There the state box takes the place of the crew
+		-- squares; "1/6" beside it already gives the crew.
 		local touch = UiTheme.GetPreferredInput() == "Touch"
 		-- Under the open SETUP console the strip shrinks to its leave button: the rest showed through behind the title
 		local leaveOnly = localPlayer:GetAttribute("RZ_LiftConsoleOpen") == true
@@ -3259,11 +3259,11 @@ refreshAllQueueUi = function()
 		end
 		local timed = countdown > 0 or state == "Launching" or state == "Teleporting"
 		local cdBox = if hudCountdownLabel then hudCountdownLabel.Parent else nil
-		if cdBox and cdBox:IsA("Frame") then cdBox.Visible = (not touch or timed) and not leaveOnly end
+		if cdBox and cdBox:IsA("Frame") then cdBox.Visible = (not touch or timed or not (mode == "Private" or difficulty == "Hardcore")) and not leaveOnly end
 		local limits = if hudPanel then hudPanel:FindFirstChildOfClass("UISizeConstraint") else nil
 		if limits then limits.MinSize = Vector2.new(if leaveOnly then 78 elseif touch then 270 else 310, 58) end
 		if hudPipsRow then
-			hudPipsRow.Visible = not leaveOnly and (not touch or not (timed or mode == "Private" or difficulty == "Hardcore"))
+			hudPipsRow.Visible = not leaveOnly and not touch
 			for i = 1, 8 do
 				local pip = hudPipsRow:FindFirstChild("Pip" .. i)
 				if pip and pip:IsA("Frame") then
