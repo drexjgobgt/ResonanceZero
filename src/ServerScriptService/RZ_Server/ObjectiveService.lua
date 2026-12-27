@@ -1777,6 +1777,38 @@ local function buildAct3RuntimeTactical(mapFolder: Instance)
 	end))
 end
 
+-- A blast door only becomes solid once it is down, so it must not close inside a player: anyone standing in
+-- the doorway is moved to the side they are nearer to (or are running towards).
+local BLAST_DOOR_CLOSE_SEC = 0.45
+local BLAST_DOOR_BODY_MARGIN = 1.3
+local BLAST_DOOR_CLEAR_MARGIN = 1.7
+
+local function clearPlayersFromBlastDoor(bd: BlastDoorState)
+	local size = bd.doorPart.Size
+	local thinIsX = size.X < size.Z
+	local halfThin = (if thinIsX then size.X else size.Z) / 2
+	local halfWide = (if thinIsX then size.Z else size.X) / 2
+	for _, player in ipairs(Players:GetPlayers()) do
+		local char = player.Character
+		local hrp = if char then char:FindFirstChild("HumanoidRootPart") else nil
+		if not (hrp and hrp:IsA("BasePart")) then continue end
+		local offset = hrp.Position - bd.closedPos
+		local thin = if thinIsX then offset.X else offset.Z
+		local wide = if thinIsX then offset.Z else offset.X
+		if math.abs(thin) >= halfThin + BLAST_DOOR_BODY_MARGIN
+			or math.abs(wide) > halfWide + 1
+			or math.abs(offset.Y) > size.Y / 2 + 3
+		then
+			continue
+		end
+		local velocity = hrp.AssemblyLinearVelocity
+		local thinVelocity = if thinIsX then velocity.X else velocity.Z
+		local side = if math.abs(thinVelocity) > 2 then math.sign(thinVelocity) elseif thin < 0 then -1 else 1
+		local shift = side * (halfThin + BLAST_DOOR_CLEAR_MARGIN) - thin
+		hrp.CFrame += if thinIsX then Vector3.new(shift, 0, 0) else Vector3.new(0, 0, shift)
+	end
+end
+
 function ObjectiveService.TriggerBlastDoor(player: Player, doorId: string): (boolean, string?)
 	if currentAct ~= 3 then return false, "WRONG_ACT" end
 	if player:GetAttribute("Alive") ~= true or player:GetAttribute("Hidden") == true then return false, "UNAVAILABLE" end
@@ -1798,10 +1830,9 @@ function ObjectiveService.TriggerBlastDoor(player: Player, doorId: string): (boo
 
 	local pfMod = bd.doorPart:FindFirstChildOfClass("PathfindingModifier")
 	if pfMod then pfMod.PassThrough = false end
-	bd.doorPart.CanCollide = true
 	if bd.statusLight then bd.statusLight.Color = Config.Colors.DangerRed end
 
-	TweenService:Create(bd.doorPart, TweenInfo.new(0.45, Enum.EasingStyle.Bounce, Enum.EasingDirection.Out), {
+	TweenService:Create(bd.doorPart, TweenInfo.new(BLAST_DOOR_CLOSE_SEC, Enum.EasingStyle.Bounce, Enum.EasingDirection.Out), {
 		Position = bd.closedPos,
 	}):Play()
 
@@ -1815,6 +1846,11 @@ function ObjectiveService.TriggerBlastDoor(player: Player, doorId: string): (boo
 	ObjectiveService.Broadcast(string.format("[TACTICAL] %s Blast Door SEALED for %ds!", doorId, math.floor(Config.BlastDoorSealDuration)))
 
 	local token = activeRunToken
+	task.delay(BLAST_DOOR_CLOSE_SEC, function()
+		if activeRunToken ~= token or not bd.sealed or not bd.doorPart.Parent then return end
+		clearPlayersFromBlastDoor(bd)
+		bd.doorPart.CanCollide = true
+	end)
 	task.delay(Config.BlastDoorSealDuration, function()
 		if activeRunToken ~= token or not bd.doorPart.Parent then return end
 		bd.sealed = false

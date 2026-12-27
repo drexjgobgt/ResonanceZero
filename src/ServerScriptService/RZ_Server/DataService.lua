@@ -545,6 +545,15 @@ function DataService.LoadPlayer(player: Player)
 	end
 end
 
+-- Whether a session may overwrite the stored document. Loading writes the session's token into the lease, so
+-- a document without that token was released, expired and taken over, or deleted since: this session's data is older.
+local function ownsStoredLease(oldData: any, token: string): boolean
+	if typeof(oldData) ~= "table" or typeof(oldData.Lease) ~= "table" then
+		return false
+	end
+	return token ~= "" and oldData.Lease.Token == token
+end
+
 local function saveSession(player: Player, releaseLease: boolean): boolean
 	local entry = sessions[player]
 	if not entry or not entry.writable then
@@ -580,6 +589,7 @@ local function saveSession(player: Player, releaseLease: boolean): boolean
 	local snapshot = clonePlainForSave(entry.data, nil)
 	entry.dirty = false -- anything changed while the save is in flight marks it dirty again
 	local leaseLost = false
+	local releaseWritten = false -- a releasing write was handed to the store in an earlier try of this same save
 
 	local ok, err = updateAsyncWithRetry(ds, key, function(oldData: any, keyInfo: DataStoreKeyInfo?)
 		local nowUnix = os.time()
@@ -589,14 +599,14 @@ local function saveSession(player: Player, releaseLease: boolean): boolean
 			table.insert(userIds, userId)
 		end
 
-		if typeof(oldData) == "table" and typeof(oldData.Lease) == "table" then
-			local ownerTok = tostring(oldData.Lease.Token or "")
-			if ownerTok ~= "" and ownerTok ~= token and (tonumber(oldData.Lease.ExpiresAt) or 0) > nowUnix then
-				leaseLost = true
-				return nil
-			end
+		leaseLost = false -- the store may run this again with newer data
+		if not ownsStoredLease(oldData, token) then
+			-- After a releasing write whose reply got lost, the missing token is this save's own work
+			leaseLost = not releaseWritten
+			return nil
 		end
 
+		releaseWritten = releaseLease
 		local nextLease: LeaseInfo? = nil
 		if not releaseLease then
 			nextLease = {
@@ -615,6 +625,7 @@ local function saveSession(player: Player, releaseLease: boolean): boolean
 		entry.writable = false
 		entry.status = "locked"
 		warn("[DataService] Lost session lease for", player.Name, "; fencing further writes.")
+		syncClient(player, entry)
 		return false
 	end
 

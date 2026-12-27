@@ -25,6 +25,7 @@ local EntityService = require(script.Parent:WaitForChild("EntityService"))
 local DataService = require(script.Parent:WaitForChild("DataService"))
 local PhantomScareService = require(script.Parent:WaitForChild("PhantomScareService"))
 local MonetizationService = require(script.Parent:WaitForChild("MonetizationService"))
+local ReturnTeleport = require(script.Parent:WaitForChild("ReturnTeleport"))
 
 local MatchService = {}
 
@@ -60,7 +61,7 @@ local rejectedMatchPlayers: { [Player]: boolean } = {}
 local matchWaitToken = 0
 local matchWaitCharConns: { [Player]: RBXScriptConnection } = {}
 local matchWaitHeldPlayers: { [Player]: boolean } = {}
-local pendingReturnTeleports: { [Player]: { retried: boolean } } = {}
+local returnTeleport = ReturnTeleport.NewForLobby()
 local releaseAllMatchWaitHolds: () -> ()
 
 local function isMatchServer(): boolean
@@ -73,7 +74,7 @@ end
 
 local function teleportPlayersToPublicLobby(playersToSend: { Player })
 	if RunService:IsStudio() then
-		-- Studio cannot call TeleportService; fall back to local lobby placement
+		-- Studio has one local server; place the player in its lobby instead
 		for _, p in ipairs(playersToSend) do
 			if p.Parent == Players then
 				MatchService.TeleportToLobby(p)
@@ -82,86 +83,7 @@ local function teleportPlayersToPublicLobby(playersToSend: { Player })
 		return
 	end
 
-	local valid: { Player } = {}
-	for _, p in ipairs(playersToSend) do
-		if p.Parent == Players and not pendingReturnTeleports[p] then
-			pendingReturnTeleports[p] = { retried = false }
-			table.insert(valid, p)
-		end
-	end
-	if #valid == 0 then return end
-
-	local placeId = game.PlaceId
-	task.spawn(function()
-		local ok, err = pcall(function()
-			-- No access code / no ReservedServerId -> public lobby server of this place
-			TeleportService:TeleportAsync(placeId, valid)
-		end)
-		if not ok then
-			warn("[MatchService] Return-to-lobby TeleportAsync failed: " .. tostring(err))
-			task.wait(1.5)
-			for _, p in ipairs(valid) do
-				local pending = pendingReturnTeleports[p]
-				if p.Parent == Players and pending and not pending.retried then
-					pending.retried = true
-					local rOk, rErr = pcall(function()
-						TeleportService:TeleportAsync(placeId, { p })
-					end)
-					if not rOk then
-						warn("[MatchService] Return-to-lobby retry failed for " .. p.Name .. ": " .. tostring(rErr))
-						pendingReturnTeleports[p] = nil
-					end
-				else
-					pendingReturnTeleports[p] = nil
-				end
-			end
-		end
-	end)
-end
-
-local function onReturnTeleportInitFailed(
-	player: Player,
-	teleportResult: Enum.TeleportResult,
-	errorMessage: string,
-	_placeId: number,
-	_teleportOptions: TeleportOptions
-)
-	local pending = pendingReturnTeleports[player]
-	if not pending then return end
-
-	warn(string.format(
-		"[MatchService] Return-to-lobby TeleportInitFailed for %s (%s): %s (retried=%s)",
-		player.Name,
-		tostring(teleportResult),
-		tostring(errorMessage),
-		tostring(pending.retried)
-	))
-
-	if player.Parent ~= Players then
-		pendingReturnTeleports[player] = nil
-		return
-	end
-
-	if not pending.retried then
-		pending.retried = true
-		local placeId = game.PlaceId
-		task.delay(1.5, function()
-			if pendingReturnTeleports[player] ~= pending then return end
-			if player.Parent ~= Players then
-				pendingReturnTeleports[player] = nil
-				return
-			end
-			local ok, err = pcall(function()
-				TeleportService:TeleportAsync(placeId, { player })
-			end)
-			if not ok then
-				warn("[MatchService] Return-to-lobby retry threw for " .. player.Name .. ": " .. tostring(err))
-				pendingReturnTeleports[player] = nil
-			end
-		end)
-	else
-		pendingReturnTeleports[player] = nil
-	end
+	returnTeleport.Send(playersToSend)
 end
 
 local function clearSpectateFocus(player: Player)
@@ -1489,7 +1411,7 @@ function MatchService.HandlePlayerLeaving(player: Player)
 	reviveOfferTokens[player] = nil
 	reviveOfferHardEnd[player] = nil
 	revealInvulnerable[player] = nil
-	pendingReturnTeleports[player] = nil
+	returnTeleport.Forget(player)
 	rejectedMatchPlayers[player] = nil
 	local accIdx = table.find(acceptedMatchPlayers, player)
 	if accIdx then
@@ -1649,7 +1571,7 @@ function MatchService.Init()
 		end)
 	end
 
-	TeleportService.TeleportInitFailed:Connect(onReturnTeleportInitFailed)
+	TeleportService.TeleportInitFailed:Connect(returnTeleport.OnInitFailed)
 end
 
 return MatchService

@@ -301,6 +301,13 @@ HudController.SetCallbacks(
 Shared:GetAttributeChangedSignal("MatchState"):Connect(applyClientViewState)
 workspace:GetAttributeChangedSignal("RZ_ServerRole"):Connect(applyClientViewState)
 localPlayer:GetAttributeChangedSignal("InMenu"):Connect(applyClientViewState)
+-- Match server only: the trip back to the lobby failed and is being retried
+localPlayer:GetAttributeChangedSignal("RZ_ReturnNoticeCount"):Connect(function()
+	local text = localPlayer:GetAttribute("RZ_ReturnNotice")
+	if typeof(text) == "string" and text ~= "" then
+		HudController.ShowRadioCaption(text, 5)
+	end
+end)
 localPlayer:GetAttributeChangedSignal("InMatch"):Connect(applyClientViewState)
 localPlayer:GetAttributeChangedSignal("InEndingScreen"):Connect(applyClientViewState)
 localPlayer:GetAttributeChangedSignal("Spectating"):Connect(applyClientViewState)
