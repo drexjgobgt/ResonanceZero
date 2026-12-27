@@ -776,12 +776,14 @@ local function placePanel()
 	local ar, prim, fold = actionRow, primaryBtn, foldBtn
 	local hud = if folded then queueHudBox() else nil
 	-- Folded, the strip hangs under the queue panel and takes its width: the line "Press START" sits right above START
-	local w = if hud then math.max(innerW, hud.w - 32) else innerW
+	-- (on a phone it may be narrower than the console, or the two of them cover the player)
+	local w = if hud then math.max(if touch then 238 else innerW, hud.w - 32) else innerW
+	local foldW = if hud and touch then 84 else FOLD_W
 	if ar and prim and fold then
 		ar.Size = UDim2.fromOffset(w, rowH)
-		prim.Size = UDim2.fromOffset(if fold.Visible then w - FOLD_W - 6 else w, rowH)
+		prim.Size = UDim2.fromOffset(if fold.Visible then w - foldW - 6 else w, rowH)
 		prim.TextSize = if folded then 24 else 20
-		fold.Size = UDim2.fromOffset(FOLD_W, rowH)
+		fold.Size = UDim2.fromOffset(foldW, rowH)
 	end
 	if not columnsOn then
 		p.Size = UDim2.fromOffset(w + 32, 0)
@@ -791,8 +793,10 @@ local function placePanel()
 		p.Position = UDim2.fromOffset(hud.x + hud.w / 2, hud.y + hud.h + 6)
 	elseif touch and not folded then
 		-- Thumbstick (left) and jump/crouch (right) own the lower corners on phones.
-		p.AnchorPoint = Vector2.new(0.5, 0.5)
-		p.Position = UDim2.new(0.5, 0, 0.5, 0)
+		-- A host's console keeps right: the queue strip, down to its leave button, needs the left edge.
+		local hosting = c ~= nil and c.kind == "Host"
+		p.AnchorPoint = Vector2.new(if hosting then 1 else 0.5, 0.5)
+		p.Position = if hosting then UDim2.new(1, -4, 0.5, 0) else UDim2.new(0.5, 0, 0.5, 0)
 	else
 		local rightOff = if UiTheme.GetPreferredInput() == "Gamepad" then -72 else -24
 		p.AnchorPoint = Vector2.new(1, 0.5)

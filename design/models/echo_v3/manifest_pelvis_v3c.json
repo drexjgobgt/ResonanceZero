@@ -1,0 +1,47 @@
+{
+ "name": "echo_pelvis",
+ "triangles": 1500,
+ "triangles_v2": 1300,
+ "size": [
+  1.2248,
+  1.3491,
+  0.6651
+ ],
+ "size_v2": [
+  1.1831,
+  1.1891,
+  0.6237
+ ],
+ "center_hrp": [
+  -0.001,
+  0.0052,
+  0.0623
+ ],
+ "center_hrp_v2": [
+  -0.0029,
+  -0.0215,
+  0.0621
+ ],
+ "pivot_hrp": [
+  0.0,
+  -0.45,
+  0.02
+ ],
+ "origin_in_blend": [
+  0.0,
+  -0.45,
+  0.02
+ ],
+ "controller_restAt": {
+  "center": [
+   -0.001,
+   0.3452,
+   0.0623
+  ],
+  "height": 1.349
+ },
+ "open_or_nonmanifold_edges": 0,
+ "volume": 0.4937,
+ "uv_layers": 1,
+ "textures": "own set: textures/echo_pelvis_color, _normal, _roughness.png (512 px)"
+}

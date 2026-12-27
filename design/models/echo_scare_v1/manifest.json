@@ -1,0 +1,99 @@
+{
+ "asset": "Echo scare head v1 (scare model only: echo_head and echo_jaw)",
+ "status": "NOT UPLOADED, waiting for the owner",
+ "units": "studs",
+ "axes": "Roblox: +Y up, front = -Z",
+ "hrp_origin": "HumanoidRootPart centre, same as echo_v2",
+ "total_triangles": 17976,
+ "notes": "Same joints and rest position as echo_v2. The part centres differ, so the rest CFrame of each part is CFrame.new(center_hrp) plus the lift of the live scare model (0.34 on Y).",
+ "textures": {
+  "ColorMap": "textures/echo_scare_color.png",
+  "NormalMap": "textures/echo_scare_normal.png (OpenGL, +Y)",
+  "RoughnessMap": "textures/echo_scare_roughness.png",
+  "MetalnessMap": null
+ },
+ "parts": [
+  {
+   "name": "echo_head",
+   "triangles": 11216,
+   "size": [
+    0.9571,
+    1.2972,
+    1.1439
+   ],
+   "center_hrp": [
+    0.0131,
+    3.4989,
+    -0.8162
+   ],
+   "pivot_hrp": [
+    0.0,
+    3.18,
+    -0.68
+   ],
+   "open_or_nonmanifold_edges": 0,
+   "degenerate_faces": 0,
+   "volume": 0.4597,
+   "uv_in_0_1": true,
+   "v2": {
+    "triangles": 5600,
+    "size": [
+     1.1064,
+     1.4199,
+     1.1426
+    ],
+    "center_hrp": [
+     0.0366,
+     3.4382,
+     -0.8157
+    ],
+    "pivot_hrp": [
+     0.0,
+     3.18,
+     -0.68
+    ]
+   }
+  },
+  {
+   "name": "echo_jaw",
+   "triangles": 6760,
+   "size": [
+    0.5344,
+    0.7006,
+    0.6123
+   ],
+   "center_hrp": [
+    0.0014,
+    3.2209,
+    -1.0431
+   ],
+   "pivot_hrp": [
+    0.0,
+    3.28,
+    -0.84
+   ],
+   "open_or_nonmanifold_edges": 0,
+   "degenerate_faces": 0,
+   "volume": 0.0286,
+   "uv_in_0_1": true,
+   "v2": {
+    "triangles": 2300,
+    "size": [
+     0.537,
+     0.7138,
+     0.6266
+    ],
+    "center_hrp": [
+     0.0015,
+     3.2151,
+     -1.0666
+    ],
+    "pivot_hrp": [
+     0.0,
+     3.28,
+     -0.84
+    ]
+   }
+  }
+ ]
+}

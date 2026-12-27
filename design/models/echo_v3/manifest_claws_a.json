@@ -1,0 +1,78 @@
+[
+ {
+  "name": "echo_clawsL",
+  "triangles": 2500,
+  "size": [
+   0.4638,
+   1.3764,
+   0.4746
+  ],
+  "size_v2": [
+   0.485,
+   1.3699,
+   0.446
+  ],
+  "center_hrp": [
+   1.3669,
+   -2.2246,
+   0.1179
+  ],
+  "center_hrp_v2": [
+   1.3668,
+   -2.2213,
+   0.0994
+  ],
+  "pivot_hrp": [
+   1.36,
+   -1.59,
+   -0.04
+  ],
+  "open_or_nonmanifold_edges": 0,
+  "degenerate": 0,
+  "volume": 0.01577,
+  "raw": [
+   0.0001,
+   -0.0033,
+   0.0185
+  ],
+  "textures": "live echo_v2 atlas, unchanged"
+ },
+ {
+  "name": "echo_clawsR",
+  "triangles": 2500,
+  "size": [
+   0.507,
+   1.5419,
+   0.5736
+  ],
+  "size_v2": [
+   0.5315,
+   1.5341,
+   0.563
+  ],
+  "center_hrp": [
+   -1.3856,
+   -2.6154,
+   0.0898
+  ],
+  "center_hrp_v2": [
+   -1.3868,
+   -2.6115,
+   0.0717
+  ],
+  "pivot_hrp": [
+   -1.38,
+   -1.9,
+   -0.06
+  ],
+  "open_or_nonmanifold_edges": 0,
+  "degenerate": 0,
+  "volume": 0.01959,
+  "raw": [
+   0.0012,
+   -0.0039,
+   0.0181
+  ],
+  "textures": "live echo_v2 atlas, unchanged"
+ }
+]

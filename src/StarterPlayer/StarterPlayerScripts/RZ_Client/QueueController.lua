@@ -356,15 +356,17 @@ local function formatHudCountdown(state: string, countdown: number, count: numbe
 end
 
 -- One plain sentence under the queue row: what happens next, and who has to act
-local function getQueueHelpText(state: string, countdown: number, isHost: boolean): string
+local function getQueueHelpText(state: string, countdown: number, isHost: boolean, short: boolean): string
 	if state == "Launching" then
 		return "Doors are sealing. Last chance to leave."
 	elseif state == "Filling" and countdown > 0 then
 		return "The lift drops when the timer hits zero."
+	elseif isHost and short then
+		return "You host. START when ready."
 	elseif isHost then
 		return "You are the host. Press START, alone or with a crew."
 	end
-	return "Waiting for the host to start the descent."
+	return if short then "Waiting for the host." else "Waiting for the host to start the descent."
 end
 
 local function getModeTagVisuals(mode: string, difficulty: string): (string, Color3, Color3, Color3, boolean)
@@ -3247,7 +3249,21 @@ refreshAllQueueUi = function()
 			hudCountLabel.Text = string.format("%d/%d", count, maxPlayers)
 			hudCountLabel.TextColor3 = if count > 0 then UiTheme.Palette.Bone else UiTheme.Palette.Muted
 		end
+		-- A phone panel wide enough for everything lay over the player. There the timer takes the place of the crew
+		-- squares while it runs, and without one the line below already says what is happening.
+		local touch = UiTheme.GetPreferredInput() == "Touch"
+		-- Under the open SETUP console the strip shrinks to its leave button: the rest showed through behind the title
+		local leaveOnly = localPlayer:GetAttribute("RZ_LiftConsoleOpen") == true
+		for _, it in ipairs({ hudDot, hudInfoLabel, hudCountLabel, hudHelpLabel }) do
+			(it :: GuiObject).Visible = not leaveOnly
+		end
+		local timed = countdown > 0 or state == "Launching" or state == "Teleporting"
+		local cdBox = if hudCountdownLabel then hudCountdownLabel.Parent else nil
+		if cdBox and cdBox:IsA("Frame") then cdBox.Visible = (not touch or timed) and not leaveOnly end
+		local limits = if hudPanel then hudPanel:FindFirstChildOfClass("UISizeConstraint") else nil
+		if limits then limits.MinSize = Vector2.new(if leaveOnly then 78 elseif touch then 270 else 310, 58) end
 		if hudPipsRow then
+			hudPipsRow.Visible = not leaveOnly and (not touch or not (timed or mode == "Private" or difficulty == "Hardcore"))
 			for i = 1, 8 do
 				local pip = hudPipsRow:FindFirstChild("Pip" .. i)
 				if pip and pip:IsA("Frame") then
@@ -3258,7 +3274,7 @@ refreshAllQueueUi = function()
 		end
 		if hudHelpLabel then
 			local hosting = hostUserId ~= 0 and hostUserId == localPlayer.UserId
-			hudHelpLabel.Text = getQueueHelpText(state, countdown, hosting)
+			hudHelpLabel.Text = getQueueHelpText(state, countdown, hosting, touch)
 			hudHelpLabel.TextColor3 = if critical then UiTheme.Palette.DangerText else UiTheme.Palette.Bone
 		end
 		if hudCountdownLabel then
@@ -3959,7 +3975,10 @@ function QueueController.Init()
 	watchQueueHall(playerGui)
 
 	-- The lift console (touch) covers the bottom strip; the tips toggle steps aside meanwhile
-	localPlayer:GetAttributeChangedSignal("RZ_LiftConsoleOpen"):Connect(refreshLobbyBottomHint)
+	localPlayer:GetAttributeChangedSignal("RZ_LiftConsoleOpen"):Connect(function()
+		refreshAllQueueUi()
+		refreshLobbyBottomHint()
+	end)
 
 	-- Adaptive input hints via PreferredInput (never TouchEnabled)
 	UiTheme.OnPreferredInputChanged(function()

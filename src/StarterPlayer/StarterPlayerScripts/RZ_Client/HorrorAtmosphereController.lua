@@ -555,6 +555,45 @@ local function buildTubeFixture(strip: BasePart, tubeCol: Color3): (BasePart, Ba
 		tube.Shape = Enum.PartType.Cylinder
 		table.insert(tubes, tube)
 	end
+	-- Hung from the ceiling, not floating under it: two steel straps with ceiling plates, and a feed conduit off one end
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { strip, ensureLocalFxFolder() }
+	local steel = Color3.fromRGB(104, 110, 112)
+	for i = -1, 1, 2 do
+		local foot = (frame * CFrame.new(i * long.s * 0.34, up.s * 0.5, 0)).Position
+		local hit = workspace:Raycast(foot, Vector3.new(0, 5, 0), params)
+		if hit and hit.Distance > 0.08 then
+			local mid = CFrame.new((foot + hit.Position) * 0.5) * CFrame.Angles(0, math.atan2(-long.v.Z, long.v.X), 0)
+			spawnFixturePart("RZ_TubeStrap", Vector3.new(0.16, hit.Distance + 0.1, 0.06), mid, steel, false)
+			spawnFixturePart(
+				"RZ_TubePlate",
+				Vector3.new(0.5, 0.07, 0.5),
+				mid.Rotation + hit.Position - Vector3.new(0, 0.035, 0),
+				steel,
+				false
+			)
+			if i == 1 then
+				local flat = Vector3.new(long.v.X, 0, long.v.Z)
+				local run = if flat.Magnitude > 0.1 then flat.Unit * 3.4 else Vector3.xAxis * 3.4
+				local y = Vector3.new(0, -0.1, 0)
+				spawnFixturePart(
+					"RZ_TubeConduit",
+					Vector3.new(0.13, 0.13, 3.4),
+					CFrame.lookAt(hit.Position + y + run * 0.5, hit.Position + y + run),
+					Color3.fromRGB(70, 75, 78),
+					false
+				)
+				spawnFixturePart(
+					"RZ_TubeJunction",
+					Vector3.new(0.5, 0.24, 0.5),
+					mid.Rotation + hit.Position + run - Vector3.new(0, 0.12, 0),
+					Color3.fromRGB(70, 75, 78),
+					false
+				)
+			end
+		end
+	end
 	return tubes[1], tubes[2]
 end
 
@@ -774,13 +813,15 @@ end
 
 -- Bulkhead lamps on far walls, corners and exits: each lights a scallop on its own wall, so the room keeps its depth
 -- without fill. The wall is found by a ray from a point inside the room, so a lamp always sits flush on it.
-type DepthLamp = { from: Vector3, dir: Vector3, col: Color3, b: number, range: number, arm: number?, dim: number? }
+type DepthLamp = { from: Vector3, dir: Vector3, col: Color3, b: number, range: number, arm: number?, dim: number?, off: number? }
 local LAMP_COOL = Color3.fromRGB(120, 184, 222)
 local LAMP_WARM = Color3.fromRGB(255, 176, 104)
 local LAMP_CYAN = Color3.fromRGB(70, 190, 224)
 local DEPTH_LAMPS: { DepthLamp } = {
 	-- 00: right-hand wall of the lift arrival
-	{ from = Vector3.new(-8.2, -291.2, 5), dir = Vector3.zAxis, col = LAMP_COOL, b = 1.5, range = 14, dim = 0.6 },
+	{ from = Vector3.new(-8.2, -291.2, 5), dir = Vector3.zAxis, col = LAMP_COOL, b = 1.9, range = 10, dim = 0.85, off = 1.1 },
+	-- 00: over the noise warning, the first thing to read on the way out of the lift
+	{ from = Vector3.new(-5, -291.3, 2.8), dir = -Vector3.xAxis, col = LAMP_WARM, b = 4.8, range = 15, dim = 0.9 },
 	-- 02: on an arm over the storage shelf
 	{ from = Vector3.new(-34, -291.2, 17), dir = -Vector3.xAxis, col = LAMP_WARM, b = 4.6, range = 13, arm = 2.8 },
 	-- 04: far corner, far wall and right wall
@@ -829,13 +870,42 @@ local function setupDepthLamps(mapFolder: Instance)
 		local lensCol = Color3.new(0, 0, 0):Lerp(spec.col:Lerp(Color3.new(1, 1, 1), 0.15), spec.dim or 1)
 		local lens = spawnFixturePart(
 			"RZ_BulkheadLens",
-			Vector3.new(0.8, 0.13, 0.2),
-			face * CFrame.new(0, -0.08, -0.28),
+			Vector3.new(0.76, 0.09, 0.06),
+			face * CFrame.new(0, -0.08, -0.36),
 			lensCol,
 			true
 		)
+		-- Smoked cover behind the hot tube: the lamp has a bright core and a dim edge, not one flat colour
+		spawnFixturePart(
+			"RZ_BulkheadCover",
+			Vector3.new(0.92, 0.24, 0.1),
+			face * CFrame.new(0, -0.07, -0.28),
+			Color3.new(0, 0, 0):Lerp(spec.col, 0.16),
+			true
+		)
+		-- Wire guard over the lens and a conduit up the wall, so the lamp reads as a fitting and not a lit bar
+		for g = -1, 1, 2 do
+			spawnFixturePart(
+				"RZ_BulkheadGuard",
+				Vector3.new(0.05, 0.34, 0.05),
+				face * CFrame.new(g * 0.42, -0.06, -0.42),
+				Color3.fromRGB(30, 33, 35),
+				false
+			)
+		end
+		if arm == 0 then
+			local top = workspace:Raycast(hit.Position + hit.Normal * 0.1, Vector3.new(0, 9, 0), params)
+			local rise = if top then top.Distance else 5
+			spawnFixturePart(
+				"RZ_BulkheadConduit",
+				Vector3.new(0.13, rise, 0.13),
+				face * CFrame.new(0.42, 0.2 + rise * 0.5, -0.07),
+				Color3.fromRGB(58, 62, 64),
+				false
+			)
+		end
 		-- The light stands off the wall and looks back at it, so the wall, not the floor, takes the scallop
-		local lightPos = lens.Position + hit.Normal * (if arm > 0 then 0.3 else 1.6) + Vector3.new(0, 0.1, 0)
+		local lightPos = lens.Position + hit.Normal * (if arm > 0 then 0.3 else spec.off or 1.6) + Vector3.new(0, 0.1, 0)
 		local host = spawnLocalFxHost("RZ_BulkheadHost", lightPos)
 		host.CFrame = CFrame.lookAt(
 			lightPos,
@@ -870,14 +940,18 @@ end
 -- They hang on the same tick as the lamps, so the Echo still drains them and Act 3 still turns them red.
 type Bounce = { pos: Vector3, col: Color3, b: number, range: number, up: boolean?, offDist: number? }
 local BOUNCES: { Bounce } = {
-	-- 00: warm floor of the corridor ahead, then the dim lift end around the player
-	{ pos = Vector3.new(0, -293.5, 30), col = Color3.fromRGB(255, 190, 128), b = 0.9, range = 18 },
+	-- 00: spill of the corridor pendant, then the dim lift end around the player. It sits at the bulb because the concrete is
+	-- glossy: anywhere else its reflection shows as a warm spot with no lamp
+	{ pos = Vector3.new(-0.1, -289.3, 22.1), col = Color3.fromRGB(255, 190, 128), b = 0.8, range = 18 },
 	{ pos = Vector3.new(-1, -293, 5), col = Color3.fromRGB(122, 146, 170), b = 0.95, range = 15 },
 	-- 02: lit floor plates back up under the bench
 	{ pos = Vector3.new(-33, -296.2, 13.4), col = Color3.fromRGB(226, 196, 156), b = 0.9, range = 13 },
 	-- 03: warm end of the way out, and the cyan floor under the far wall
 	{ pos = Vector3.new(-37, -293.5, 226), col = Color3.fromRGB(255, 188, 122), b = 3.6, range = 13, offDist = 74 },
 	{ pos = Vector3.new(-18, -293, 226), col = Color3.fromRGB(84, 150, 172), b = 1.2, range = 22 },
+	-- 03: cyan floor back up the walls, and a low light past the consoles so their far edges stand off the dark
+	{ pos = Vector3.new(4, -298.6, 219), col = Color3.fromRGB(84, 150, 172), b = 5, range = 28, up = true },
+	{ pos = Vector3.new(-14, -298, 236), col = Color3.fromRGB(96, 146, 166), b = 2.8, range = 22 },
 	-- 04: lit floor back up to the ceiling round the tube
 	{ pos = Vector3.new(-5, -295.5, 146), col = Color3.fromRGB(196, 190, 178), b = 5, range = 20, up = true },
 }
@@ -916,6 +990,63 @@ local function setupBounceLights()
 	end
 end
 
+-- Soft dark pads where furniture and machines stand on the floor or against a wall: the contact shade the few shadowed
+-- lights cannot give
+local CONTACT_SPRITE = "rbxasset://textures/glow.png"
+local function spawnContactPad(at: Vector3, normal: Vector3, along: Vector3, width: number, height: number)
+	local pad = spawnLocalFxHost("RZ_ContactPad", at)
+	pad.Size = Vector3.new(width, height, 0.05)
+	pad.CFrame = CFrame.lookAlong(at + normal * 0.02, normal, along)
+	local shade = Instance.new("Decal")
+	shade.Face = Enum.NormalId.Front
+	shade.Texture = CONTACT_SPRITE
+	shade.Color3 = Color3.new(0, 0, 0)
+	shade.Transparency = 0
+	shade.Parent = pad
+end
+
+local function setupContactPads(mapFolder: Instance, arch: Instance)
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Include
+	params.FilterDescendantsInstances = { arch }
+	local function ground(cf: CFrame, size: Vector3)
+		if cf.UpVector.Y < 0.98 then
+			return
+		end
+		local floor = workspace:Raycast(cf.Position, Vector3.new(0, -size.Y * 0.5 - 1.2, 0), params)
+		if floor and floor.Normal.Y > 0.9 then
+			spawnContactPad(floor.Position, floor.Normal, cf.LookVector, size.X * 1.4 + 1.8, size.Z * 1.4 + 1.8)
+		end
+		for _, side in ipairs({ { cf.RightVector, size.X, size.Z }, { cf.LookVector, size.Z, size.X } }) do
+			local axis, depth, width = side[1] :: Vector3, side[2] :: number, side[3] :: number
+			for sign = -1, 1, 2 do
+				local wall = workspace:Raycast(cf.Position, axis * sign * (depth * 0.5 + 0.8), params)
+				if wall and math.abs(wall.Normal.Y) < 0.2 and wall.Instance.Transparency < 0.5 then
+					spawnContactPad(wall.Position, wall.Normal, Vector3.yAxis, width * 1.25 + 1, size.Y * 1.25 + 1)
+				end
+			end
+		end
+	end
+	local visuals = mapFolder:FindFirstChild("RZ_PropVisuals")
+	if visuals then
+		for _, model in ipairs(visuals:GetChildren()) do
+			if model:IsA("Model") then
+				ground(model:GetBoundingBox())
+			end
+		end
+	end
+	local inter = mapFolder:FindFirstChild("Interactive")
+	for _, name in ipairs({ "Dampeners", "FuseCells", "CoreSystem", "HideSpots" }) do
+		local group = inter and inter:FindFirstChild(name)
+		for _, model in ipairs(if group then group:GetChildren() else {}) do
+			local primary = model:IsA("Model") and model.PrimaryPart
+			if primary then
+				ground(primary.CFrame, primary.Size)
+			end
+		end
+	end
+end
+
 -- Two shallow wall fittings where a corridor pendant leaves its warm scallops, so the light has something to come from
 local function buildScallopFittings(mapFolder: Instance, at: Vector3, col: Color3): (BasePart?, BasePart?)
 	local params = RaycastParams.new()
@@ -942,6 +1073,7 @@ local function buildScallopFittings(mapFolder: Instance, at: Vector3, col: Color
 	return lenses[1], lenses[2]
 end
 
+local LED_STEPS = { 0.9, 0.62, 0.4, 0.22 }
 -- A small panel light on the side players repair from. It copies the dampener's own status colour
 local function setupDampenerIndicators(dampeners: Instance)
 	table.clear(repairGlows)
@@ -983,9 +1115,24 @@ local function setupDampenerIndicators(dampeners: Instance)
 				Color3.fromRGB(34, 37, 40),
 				false
 			)
-			local led =
-				spawnFixturePart("RZ_RepairLed", Vector3.new(0.36, 0.11, 0.1), face * CFrame.new(0, 0, -0.1), core.Color, true)
-			table.insert(leds, led)
+			-- Four small cells under a lip, stepping down in brightness: one lit bar read as a flat slab up close
+			for cell = 0, 3 do
+				local led = spawnFixturePart(
+					"RZ_RepairLed",
+					Vector3.new(0.065, 0.12, 0.05),
+					face * CFrame.new(-0.15 + cell * 0.1, -0.02, -0.1),
+					Color3.new(0, 0, 0):Lerp(core.Color, LED_STEPS[cell + 1]),
+					true
+				)
+				table.insert(leds, led)
+			end
+			spawnFixturePart(
+				"RZ_RepairLip",
+				Vector3.new(0.66, 0.05, 0.24),
+				face * CFrame.new(0, 0.17, -0.12),
+				Color3.fromRGB(62, 67, 70),
+				false
+			)
 			-- Stood off the casing: flush with it, the light only skimmed the metal and the window looked pasted on
 			local pl = Instance.new("PointLight")
 			pl.Name = "RZ_RepairGlow"
@@ -1009,8 +1156,8 @@ local function setupDampenerIndicators(dampeners: Instance)
 		table.insert(
 			indicatorConns,
 			core:GetPropertyChangedSignal("Color"):Connect(function()
-				for _, led in ipairs(leds) do
-					led.Color = core.Color
+				for i, led in ipairs(leds) do
+					led.Color = Color3.new(0, 0, 0):Lerp(core.Color, LED_STEPS[(i - 1) % 4 + 1])
 				end
 				for _, pl in ipairs(glows) do
 					pl.Color = core.Color
@@ -1619,6 +1766,7 @@ local function bindMapLights(mapFolder: Instance)
 	setupSignageGrazeLights(mapFolder)
 	setupDepthLamps(mapFolder)
 	setupBounceLights()
+	setupContactPads(mapFolder, arch)
 	boostFuseCellLanterns(mapFolder)
 	setupCoreCyanSpill(mapFolder)
 	setupSilhouetteRimLights(mapFolder)

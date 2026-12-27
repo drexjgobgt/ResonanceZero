@@ -2168,7 +2168,9 @@ end
 
 -- === Flat Terminal Touch Buttons ===
 
-local function styleCasTouchButton(actionName: string, iconId: string, labelText: string, pos: UDim2, sizePx: number, isSignal: boolean): boolean
+-- The two movement keys are raised caps like the keys of the calibration panel: a steel cap over a dark side,
+-- with the name printed on the cap. A touch pushes the cap down into the side.
+local function styleCasTouchButton(actionName: string, iconId: string, labelText: string, pos: UDim2): boolean
 	local ok, btn = pcall(function()
 		return ContextActionService:GetButton(actionName)
 	end)
@@ -2177,75 +2179,91 @@ local function styleCasTouchButton(actionName: string, iconId: string, labelText
 	end
 	btn.Image = ""
 	btn.ImageTransparency = 1
-	btn.BackgroundTransparency = 0.12
-	btn.BackgroundColor3 = P.Panel
-	btn.Size = UDim2.fromOffset(sizePx, sizePx)
+	btn.Size = UDim2.fromOffset(60, 64)
 	btn.Position = pos
+	if btn:FindFirstChild("RZ_CasCap") then return true end
+
+	local TRAVEL = 6
+	local face = P.Stroke:Lerp(P.Muted, 0.22)
+	btn.BackgroundTransparency = 0
+	btn.BackgroundColor3 = face:Lerp(P.Bg, 0.62)
 	btn.BorderSizePixel = 0
-
-	local oldGrad = btn:FindFirstChild("RZ_CasGrad")
-	if oldGrad then oldGrad:Destroy() end
-
-	local corner = btn:FindFirstChild("RZ_CasCorner") :: UICorner?
-	if not corner then
-		corner = Instance.new("UICorner")
-		corner.Name = "RZ_CasCorner"
-		corner.Parent = btn
-	end
-	corner.CornerRadius = UDim.new(0, 2)
-
-	local stroke = btn:FindFirstChild("RZ_CasStroke") :: UIStroke?
-	if not stroke then
-		stroke = Instance.new("UIStroke")
-		stroke.Name = "RZ_CasStroke"
-		stroke.Parent = btn
-	end
-	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	stroke.Color = if isSignal then P.Signal else P.Stroke
-	stroke.Thickness = 1
-
 	local defaultTitle = btn:FindFirstChild("ActionTitle")
 	if defaultTitle and defaultTitle:IsA("TextLabel") then
 		defaultTitle.Visible = false
 	end
-
-	local icon = btn:FindFirstChild("RZ_CasIcon") :: ImageLabel?
-	if not icon then
-		icon = Instance.new("ImageLabel")
-		icon.Name = "RZ_CasIcon"
-		icon.BackgroundTransparency = 1
-		icon.AnchorPoint = Vector2.new(0.5, 0.5)
-		icon.Position = UDim2.fromScale(0.5, 0.5)
-		icon.Size = UDim2.fromScale(0.52, 0.52)
-		icon.ScaleType = Enum.ScaleType.Fit
-		icon.Active = false
-		icon.Interactable = false
-		icon.Parent = btn
+	local function round(host: Instance)
+		local c = Instance.new("UICorner")
+		c.CornerRadius = UDim.new(0, 5)
+		c.Parent = host
 	end
+	local function outline(host: Instance, color: Color3, thickness: number, transparency: number): UIStroke
+		local st = Instance.new("UIStroke")
+		st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		st.Color, st.Thickness, st.Transparency = color, thickness, transparency
+		st.Parent = host
+		return st
+	end
+	round(btn)
+	outline(btn, Color3.new(0, 0, 0), 2, 0.25)
+
+	local cap = Instance.new("Frame")
+	cap.Name = "RZ_CasCap"
+	cap.Size = UDim2.new(1, 0, 1, -TRAVEL)
+	cap.BackgroundColor3 = face
+	cap.BorderSizePixel = 0
+	cap.Active = false
+	cap.Interactable = false
+	cap.ZIndex = btn.ZIndex + 1
+	cap.Parent = btn
+	round(cap)
+	local shade = Instance.new("UIGradient")
+	shade.Rotation = 90
+	shade.Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.new(0.7, 0.7, 0.7))
+	shade.Parent = cap
+	local rimShade = Instance.new("UIGradient")
+	rimShade.Rotation = 90
+	rimShade.Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.new(0, 0, 0))
+	rimShade.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.45),
+		NumberSequenceKeypoint.new(0.4, 0.88),
+		NumberSequenceKeypoint.new(1, 0.4),
+	})
+	rimShade.Parent = outline(cap, Color3.new(1, 1, 1), 1, 0)
+
+	local icon = Instance.new("ImageLabel")
+	icon.Name = "RZ_CasIcon"
+	icon.BackgroundTransparency = 1
+	icon.AnchorPoint = Vector2.new(0.5, 0)
+	icon.Position = UDim2.new(0.5, 0, 0, 6)
+	icon.Size = UDim2.fromOffset(28, 28)
+	icon.ScaleType = Enum.ScaleType.Fit
 	icon.Image = iconId
-	icon.ImageColor3 = if isSignal then P.Signal else P.Bone
+	icon.ImageColor3 = P.Bone
+	icon.ZIndex = btn.ZIndex + 2
+	icon.Parent = cap
+	local name = Instance.new("TextLabel")
+	name.Name = "RZ_CasLabel"
+	name.BackgroundTransparency = 1
+	name.Position = UDim2.new(0, 0, 1, -21)
+	name.Size = UDim2.new(1, 0, 0, 16)
+	name.Text = labelText
+	name.ZIndex = btn.ZIndex + 2
+	UiTheme.ApplyMono(name, 14, P.Bone)
+	name.Parent = cap
 
-	local cap = btn:FindFirstChild("RZ_CasLabel") :: TextLabel?
-	if not cap then
-		cap = Instance.new("TextLabel")
-		cap.Name = "RZ_CasLabel"
-		cap.BackgroundTransparency = 1
-		cap.AnchorPoint = Vector2.new(0.5, 0)
-		cap.Position = UDim2.new(0.5, 0, 1, 4)
-		cap.Size = UDim2.fromOffset(sizePx + 24, 16)
-		cap.Active = false
-		cap.Interactable = false
-		cap.Parent = btn
-	end
-	cap.Text = labelText
-	UiTheme.ApplyMono(cap, 14, if isSignal then P.Signal else P.Bone)
+	btn.MouseButton1Down:Connect(function() cap.Position = UDim2.fromOffset(0, TRAVEL - 1) end)
+	local function up() cap.Position = UDim2.new() end
+	btn.MouseButton1Up:Connect(up)
+	btn.MouseLeave:Connect(up)
+	btn:GetPropertyChangedSignal("Visible"):Connect(up) -- hidden under a thumb, it never sees the release
 	return true
 end
 
 local function syncCasTouchButtons()
 	if currentInputMode ~= "Touch" then return end
-	local crouchStyled = styleCasTouchButton("RZ_Crouch", UiTheme.Icons.crouch, "CROUCH", UDim2.new(1, -148, 1, -78), 52, false)
-	styleCasTouchButton("RZ_Sprint", Config.Icons.Sprint, "SPRINT", UDim2.new(1, -214, 1, -78), 48, false)
+	local crouchStyled = styleCasTouchButton("RZ_Crouch", UiTheme.Icons.crouch, "CROUCH", UDim2.new(1, -152, 1, -74))
+	styleCasTouchButton("RZ_Sprint", Config.Icons.Sprint, "SPRINT", UDim2.new(1, -220, 1, -74))
 	-- Hide redundant CAS Flashlight/Lure buttons on Touch since the hotbar slots are >= 44px tap targets
 	for _, redundant in ipairs({ "RZ_Flashlight", "RZ_NoiseLure" }) do
 		pcall(function()

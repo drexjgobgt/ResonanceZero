@@ -1100,15 +1100,32 @@ local function isMatchServer(): boolean
 end
 
 -- The server spreads arrivals along the pad, so the view turns to the lift hall doorway from wherever this player
--- stands. The tilt puts the departures board above their own head. Set once as the menu closes; the player steers from there.
+-- stands. The tilt eases off until the whole DESCENT LIFTS sign over that doorway is inside the view. Set once as the
+-- menu closes; the player steers from there.
 local HALL_DOOR = Vector3.new(0, 0, 60)
+local HALL_SIGN = { Vector3.new(-7.3, 19, 27.4), Vector3.new(7.3, 19, 27.4), Vector3.new(-7.3, 13.9, 27.4), Vector3.new(7.3, 13.9, 27.4) }
+local function signInView(cam: Camera, cf: CFrame): boolean
+	local tanY = math.tan(math.rad(cam.FieldOfView / 2))
+	local tanX = tanY * cam.ViewportSize.X / math.max(cam.ViewportSize.Y, 1)
+	for _, corner in ipairs(HALL_SIGN) do
+		local p = cf:PointToObjectSpace(corner)
+		if p.Z > -1 or p.Y / -p.Z > tanY * 0.95 or math.abs(p.X / -p.Z) > tanX * 0.95 then return false end
+	end
+	return true
+end
 local function faceLiftHall(cam: Camera, root: BasePart?)
 	if not root or isMatchServer() or localPlayer:GetAttribute("InMatch") == true then return end
 	local from = root.Position
-	local view = CFrame.lookAt(from, Vector3.new(HALL_DOOR.X, from.Y, HALL_DOOR.Z)) * CFrame.Angles(math.rad(-13), 0, 0)
+	local ahead = CFrame.lookAt(from, Vector3.new(HALL_DOOR.X, from.Y, HALL_DOOR.Z))
+	local back = CFrame.new(0, 1.5, math.clamp(from.Z - 2, 13, 19))
+	local best = ahead * CFrame.Angles(math.rad(-13), 0, 0) * back
+	for tilt = -13, 0 do
+		best = ahead * CFrame.Angles(math.rad(tilt), 0, 0) * back
+		if signInView(cam, best) then break end
+	end
 	cam.CameraType = Enum.CameraType.Scriptable
 	-- However deep they arrive, the camera stands at the same depth, or the sign over the door leaves the top of the view
-	cam.CFrame = view * CFrame.new(0, 1.5, math.clamp(from.Z - 2, 13, 19))
+	cam.CFrame = best
 	task.spawn(function()
 		RunService.Heartbeat:Wait() -- the camera script adopts the view it finds when it takes over from Scriptable
 		if not active and cam.CameraType == Enum.CameraType.Scriptable then cam.CameraType = Enum.CameraType.Custom end

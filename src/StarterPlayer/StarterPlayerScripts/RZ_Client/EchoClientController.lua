@@ -80,6 +80,7 @@ local v4 = {
 	prey = nil :: Vector3?, aim = 0, look = 0, -- chase and capture: chest and head turn at the prey
 	drive = 0, grab = 0, wideL = 0, wideR = 0, hipRoll = 0, kneeL = 0, kneeR = 0, ikL = 0, ikR = 0, -- weight, stride and reach blends
 	shades = {} :: { BasePart },
+	craneUp = 0.62, shift = 0, flat = 0, -- head carried up (chase) or low (hunched); slow weight shift; exact planted feet (0 in a chase)
 	crane = 0, clear = 99, probe = false, wall = { L = 0, R = 0 }, arm = {}, -- head carried ahead of the chest; free height; reach blocked by walls
 	handLight = nil :: PointLight?, footLight = nil :: PointLight?, handPos = Vector3.new(0, 2, -2),
 	wallParams = RaycastParams.new(), room = 1, roomGoal = 1, -- free space ahead, 0 to 1
@@ -110,19 +111,20 @@ v4.hands = {
 		R = { at = Vector3.new(1.95, 4.75, -5.00), hand = Vector3.new(-0.15, -0.20, -0.97), palm = Vector3.new(0.20, 0.95, -0.20), pole = Vector3.new(1, -0.50, 0.3) },
 	},
 	listen = {
-		R = { at = Vector3.new(1.35, 5.10, -4.20), hand = Vector3.new(-0.10, -0.45, -0.89), palm = Vector3.new(0.15, 0.88, -0.45), pole = Vector3.new(0.9, -1, 0.1) },
+		R = { at = Vector3.new(1.45, 3.60, -3.60), hand = Vector3.new(-0.10, -0.55, -0.83), palm = Vector3.new(0.15, 0.80, -0.55), pole = Vector3.new(1, -0.50, 0.2) },
 	},
 } :: { [string]: { [string]: any } }
 
--- Rest position of each v4 part from the HRP, and its height. Measuring it live is a race: parts and root can arrive in
+-- Rest position of each v4 part from the HRP, its height, and its width where a newer mesh (`_alt`) exists: the closer size wins. Measuring it live is a race: parts and root can arrive in
 -- different frames while the Echo moves, and the whole body then stays offset for good (seen 28 studs away from its root)
 v4.restAt = {
 	echo_head = { Vector3.new(0.0366, 3.7782, -0.8157), 1.420 }, echo_jaw = { Vector3.new(0.0015, 3.5551, -1.0666), 0.714 },
-	echo_torso = { Vector3.new(-0.0033, 2.0826, 0.0036), 3.194 }, echo_pelvis = { Vector3.new(-0.0029, 0.3185, 0.0621), 1.189 },
-	echo_pelvis_alt = { Vector3.new(-0.0009, 0.2929, 0.0513), 1.244 }, -- the closed hip mesh (echo_v3), told apart by its height
+	echo_torso = { Vector3.new(-0.0033, 2.0826, 0.0036), 3.194 }, echo_pelvis = { Vector3.new(-0.0029, 0.3185, 0.0621), 1.189, 1.183 },
+	echo_pelvis_alt = { Vector3.new(-0.0010, 0.3452, 0.0623), 1.349, 1.225 }, -- echo_v3c hips
+	echo_clawsL_alt = { Vector3.new(1.3669, -1.8846, 0.1179), 1.376, 0.464 }, echo_clawsR_alt = { Vector3.new(-1.3856, -2.2754, 0.0898), 1.542, 0.507 }, -- slim fingers
 	echo_uarmL = { Vector3.new(1.0918, 1.9967, -0.0399), 2.053 }, echo_uarmR = { Vector3.new(-1.0916, 1.8940, -0.0624), 2.047 },
 	echo_farmL = { Vector3.new(1.3105, -0.0792, 0.0518), 2.451 }, echo_farmR = { Vector3.new(-1.3135, -0.2852, 0.0288), 2.661 },
-	echo_clawsL = { Vector3.new(1.3668, -1.8813, 0.0994), 1.370 }, echo_clawsR = { Vector3.new(-1.3868, -2.2715, 0.0717), 1.534 },
+	echo_clawsL = { Vector3.new(1.3668, -1.8813, 0.0994), 1.370, 0.485 }, echo_clawsR = { Vector3.new(-1.3868, -2.2715, 0.0717), 1.534, 0.532 },
 	echo_thighL = { Vector3.new(0.3883, -1.0382, 0.0193), 2.176 }, echo_thighR = { Vector3.new(-0.3877, -1.0378, 0.0122), 2.179 },
 	echo_shinL = { Vector3.new(0.4190, -2.9653, 0.0345), 2.089 }, echo_shinR = { Vector3.new(-0.4259, -2.9655, 0.0337), 2.093 },
 	echo_footL = { Vector3.new(0.4690, -4.0834, -0.3818), 0.427 }, echo_footR = { Vector3.new(-0.4650, -4.0831, -0.3793), 0.426 },
@@ -1275,8 +1277,12 @@ function rigEchoVisual(echoModel: Model)
 				local restLocal = root.CFrame:ToObjectSpace(desc.CFrame)
 				local known = if organicRig then v4.rest[desc] else nil
 				local fixed = if organicRig then v4.restAt[desc.Name] else nil
-				if fixed and math.abs(desc.Size.Y / fixed[2] - 1) >= 0.02 then
-					fixed = v4.restAt[desc.Name .. "_alt"]
+				local alt = if organicRig then v4.restAt[desc.Name .. "_alt"] else nil
+				if fixed and alt then
+					local function off(e: { any }): number
+						return math.abs(desc.Size.Y / e[2] - 1) + math.abs(desc.Size.X / e[3] - 1)
+					end
+					fixed = if off(alt) < off(fixed) then alt else fixed
 				end
 				if fixed and math.abs(desc.Size.Y / fixed[2] - 1) < 0.03 then
 					restLocal = CFrame.new(fixed[1]) * CFrame.Angles(0, math.pi, 0)
@@ -2215,6 +2221,8 @@ local function stepEchoVisualLocomotion(dt: number)
 	-- Rig v4 extras: jaw, wrist, and arm targets for its longer forearms (claws must not mask the face up close)
 	local tJaw, tWrist = 0.03 + smoothHeardNoise * 0.22, -0.18
 	local wideL, wideR, hipRoll, kneeL, kneeR, drive, ikL, ikR, crane, grab = 0, 0, 0, 0, 0, 0, 0, 0, 0.10, 0
+	local calm = organicRig and not isChase and not isCapture -- patrol, listening, searching: hunched, uneven, slow
+	local slump = 0 -- how far one shoulder hangs below the other (radians, after the hips have shifted)
 	if organicRig then
 		v4.shrugTarget = 0.12
 		wideL, wideR = 0.05, 0.05
@@ -2240,21 +2248,26 @@ local function stepEchoVisualLocomotion(dt: number)
 			wideL, wideR, kneeL, kneeR = 0.14, 0.14, 0.20, 0.20
 			drive, ikL, ikR = 1, 1, 1
 		elseif isInvestigate then
-			tCrouch, tLean, tHeadPitch, tArmOutR = 0.46, 0.42, 0.04, 0.08
+			tCrouch, tLean, tHeadPitch, tArmOutR = 0.72, 0.70, -0.08, 0.08
 			tReachR, tWrist = 0.55, -0.50
 			tJaw += 0.10
+			slump, kneeL, kneeR, wideR = 0.20, 0.18, 0.28, 0.12
 			if not moving then
-				tStanceL, tStanceR, tSway, tTorsoRoll = -0.06, 0.20, 0.18, 0.12
-				wideR, hipRoll, kneeR = 0.20, -0.10, 0.25
+				tStanceL, tStanceR, tSway = -0.06, 0.20, 0.18
+				wideR, hipRoll, kneeR = 0.24, -0.13, 0.40
 			end
 		elseif moving then
-			tCrouch, tLean, tHeadPitch = 0.42, 0.36, 0.02
-			kneeL, kneeR = 0.08, 0.08
+			-- back bent, head hung low ahead of it, one long arm trailing near the floor and the other half drawn up
+			tCrouch, tLean, tHeadPitch, tTorsoYaw = 0.72, 0.74, -0.14, -0.12
+			slump, kneeL, kneeR, wideL, wideR = 0.22, 0.20, 0.32, 0.08, 0.15
+			tArmFwd, tArmOutL, tArmOutR = 0.10, 0.08, 0.12
+			tArmR, tElbR, tElbRollR = 0.18, 0.50, 0.18
 		else
 			-- weight sunk into one hip, the other foot forward and turned out, one hand held tense in mid-air
-			tCrouch, tLean, tHeadPitch = 0.52, 0.42, 0.06
-			tStanceL, tStanceR, tSway, tTorsoRoll = -0.045, 0.24, 0.24, 0.16
-			wideL, wideR, hipRoll, kneeL, kneeR = -0.08, 0.24, -0.13, 0.12, 0.35
+			tCrouch, tLean, tHeadPitch = 0.80, 0.80, -0.14
+			tStanceL, tStanceR, tSway, slump = -0.045, 0.26, 0.20, 0.27
+			wideL, wideR, hipRoll, kneeL, kneeR = -0.04, 0.30, -0.16, 0.22, 0.50
+			tArmOutL, tElbow = 0.10, 0.55
 			tReachR, tWrist, tArmOutR, tElbRollR = 0.40, -0.58, 0.40, 0.14
 			ikR = 1 -- the free hand hangs out ahead of it, claw hooked (arm targets below)
 		end
@@ -2284,6 +2297,9 @@ local function stepEchoVisualLocomotion(dt: number)
 		tTorsoYaw = a.torsoYaw
 		tSway = a.sway
 		if organicRig then
+			if a.headPitch and idleAct ~= "Crouch" then
+				tHeadPitch = a.headPitch - 0.20
+			end
 			if idleAct ~= "Still" then
 				ikR = 0
 				tReachR, tWrist = 0, -0.18
@@ -2303,6 +2319,13 @@ local function stepEchoVisualLocomotion(dt: number)
 			lastDigBeat = beat
 			AudioController.Play3DOnPart("EchoFootstep", root, 6, 40, 0.22, 1.5 + math.random() * 0.3)
 		end
+	end
+
+	-- The slump is measured against level hips, so cancel the lean-back that every hip shift adds
+	local shift = 0
+	if calm then
+		tTorsoRoll = slump + tSway * 0.6
+		shift = if moving then 0 else 0.10 * math.sin(idleClock * 0.55)
 	end
 
 	-- Blind hunter acoustic head cock toward nearby player noise
@@ -2329,12 +2352,12 @@ local function stepEchoVisualLocomotion(dt: number)
 				local ear = if listenTargetYaw >= 0 then 1 else -1
 				v4.sacYaw = math.clamp(listenTargetYaw - ear * 1.15, -0.95, 0.95) + jitter * 0.09
 				v4.sacRoll = ear * 0.42 + jitter * 0.06
-				v4.sacPitch = 0.02 + math.random() * 0.10
+				v4.sacPitch = -0.08 + math.random() * 0.10 -- a sound lifts the hanging head a little
 				v4.sacT = 0.45 + math.random() * 0.75
 			else
 				v4.sacYaw = (if moving then 0.35 else 0.50) * jitter
 				v4.sacRoll = (if jitter >= 0 then 1 else -1) * (if moving then 0.16 + math.random() * 0.14 else 0.36 + math.random() * 0.14)
-				v4.sacPitch = -0.02 + math.random() * 0.12
+				v4.sacPitch = -0.22 + math.random() * 0.12
 				v4.sacT = 1.2 + math.random() * 1.9
 			end
 			v4.sacHand = (math.random() * 2 - 1) * (if reduced then 0.04 else 0.11)
@@ -2343,12 +2366,12 @@ local function stepEchoVisualLocomotion(dt: number)
 		tArmR += v4.sacHand
 	end
 
-	local bodyRate = if isCapture then 14 elseif act then act.bodyRate else 6
+	local bodyRate = if isCapture then 14 elseif act then act.bodyRate elseif calm then 3.5 else 6
 	local headRate = if organicRig and (frozen or listeningToSound) then (if reduced then 8 else 24)
-		elseif listeningToSound then (if reduced then 8 else 15) elseif act then act.headRate else bodyRate
+		elseif listeningToSound then (if reduced then 8 else 15) elseif act then act.headRate elseif calm then 6 else bodyRate
 	local poseAlpha = 1 - math.exp(-bodyRate * dt)
 	local headAlpha = 1 - math.exp(-headRate * dt)
-	local limbAlpha = 1 - math.exp(-(if act then math.max(bodyRate, 9) else 6) * dt)
+	local limbAlpha = 1 - math.exp(-(if act then math.max(bodyRate, 9) else math.min(bodyRate, 6)) * dt)
 	local poseAny = pose :: any
 	local function blendLimb(key: string, target: number)
 		poseAny[key] += (target - poseAny[key]) * limbAlpha
@@ -2367,6 +2390,7 @@ local function stepEchoVisualLocomotion(dt: number)
 	blendLimb("torsoRoll", tTorsoRoll)
 	blendLimb("sway", tSway)
 	blendLimb("wrist", tWrist)
+	v4.shift += (shift - v4.shift) * (1 - math.exp(-3 * dt))
 	pose.jaw += (tJaw - pose.jaw) * (1 - math.exp(-(if isCapture then 22 elseif isChase then 12 else 5) * dt))
 	pose.breathAmt += ((if act then act.breathAmt elseif frozen then 0.25 else 1) - pose.breathAmt) * poseAlpha
 	if organicRig then
@@ -2399,9 +2423,12 @@ local function stepEchoVisualLocomotion(dt: number)
 		tLean *= v4.room ^ (if isChase then 2.5 else 1) -- the deep lunge has to give way sooner
 		tLunge *= v4.room
 		tArmFwd *= v4.room
-		crane *= v4.room
+		if calm then -- close to a wall the long arms hang straight down instead of through it
+			tElbow *= v4.room * v4.room
+		end
+		crane = (if calm then 0.24 else crane) * v4.room
 		v4.shrug += (v4.shrugTarget - v4.shrug) * poseAlpha
-		for key, target in pairs({ wideL = wideL, wideR = wideR, hipRoll = hipRoll, kneeL = kneeL, kneeR = kneeR, drive = drive, ikL = ikL, ikR = ikR, crane = crane, grab = grab }) do
+		for key, target in pairs({ wideL = wideL, wideR = wideR, hipRoll = hipRoll, kneeL = kneeL, kneeR = kneeR, drive = drive, ikL = ikL, ikR = ikR, crane = crane, craneUp = if calm then 0.15 else 0.62, flat = if calm then 1 else 0, grab = grab }) do
 			v4[key] += (target - v4[key]) * poseAlpha
 		end
 		-- Face the prey: the chest turns as far as a spine can, the head takes the rest
@@ -2435,7 +2462,7 @@ local function stepEchoVisualLocomotion(dt: number)
 	gaitWeight += ((if moving then 1 else 0) - gaitWeight) * (1 - math.exp(-8 * dt))
 	local legLen = math.max(2, (joints.HipL - joints.KneeL).Magnitude * 2)
 	local tGaitAmp = if organicRig then 0.36 + speedNorm * 0.62 else 0.32 + speedNorm * 0.38
-	pose.gaitAmp += (tGaitAmp - pose.gaitAmp) * poseAlpha
+	pose.gaitAmp += (tGaitAmp - pose.gaitAmp) * (if calm and act == nil then 1 - math.exp(-6 * dt) else poseAlpha)
 	local cycleLen = math.max(2, 4 * legLen * math.sin(pose.gaitAmp) * 0.85)
 	-- Rig v4: half-stride the leg can really reach from the current hip height, so ground speed and feet agree exactly
 	local organicStep = 0
@@ -2443,7 +2470,7 @@ local function stepEchoVisualLocomotion(dt: number)
 		legLen = (joints.HipL.Y - joints.AnkleL.Y)
 		local hipH = legLen - pose.crouch - v4.duck - 0.12
 		local reachMax = math.sqrt(math.max(0.2, (legLen * 0.99) ^ 2 - hipH * hipH))
-		organicStep = math.min(legLen * math.sin(pose.gaitAmp), reachMax - 0.45 * v4.drive)
+		organicStep = math.min(legLen * math.sin(pose.gaitAmp), reachMax - 0.45 * v4.drive - 0.35 * v4.flat)
 		cycleLen = math.max(2, 4 * organicStep)
 	end
 	if moving then
@@ -2516,14 +2543,14 @@ local function stepEchoVisualLocomotion(dt: number)
 	end
 
 	local crouch = if organicRig then pose.crouch + v4.duck else pose.crouch
-	local base = CFrame.new(swayX + pose.sway, bobY - crouch, -pose.lunge) * CFrame.Angles(0, relYaw, 0)
+	local base = CFrame.new(swayX + pose.sway + v4.shift, bobY - crouch, -pose.lunge) * CFrame.Angles(0, relYaw, 0)
 	local aimCF = if organicRig then base * pivot(joints.Pelvis, CFrame.Angles(0, v4.aim, 0)) else base
-	local torsoCF = aimCF * pivot(joints.Pelvis, CFrame.Angles(-pose.lean - breath * 0.025, twist + pose.torsoYaw, rollZ + pose.torsoRoll - pose.sway * 0.6))
+	local torsoCF = aimCF * pivot(joints.Pelvis, CFrame.Angles(-pose.lean - breath * 0.025, twist + pose.torsoYaw, rollZ + pose.torsoRoll - pose.sway * 0.6 + v4.shift * 0.8))
 	-- Subtle forward neck crane when hunched/listening while staying seated on RZ_EchoNeckMass
 	local headCrane = CFrame.new(0, -0.03 * pose.lean, -0.12 * pose.lean)
 	if organicRig and v4.crane > 0.001 then
 		-- carried forward and up out of the ribs, level with the floor, so brow and jaw read apart from the chest
-		headCrane = torsoCF:Inverse() * CFrame.new(CFrame.Angles(0, relYaw + v4.aim, 0) * Vector3.new(0, 0.62, -1) * v4.crane) * torsoCF * headCrane
+		headCrane = torsoCF:Inverse() * CFrame.new(CFrame.Angles(0, relYaw + v4.aim, 0) * Vector3.new(0, v4.craneUp, -1) * v4.crane) * torsoCF * headCrane
 	end
 	local headCF = torsoCF
 		* headCrane
@@ -2550,7 +2577,7 @@ local function stepEchoVisualLocomotion(dt: number)
 		local thighPitch = crouchFlex + stance + gaitWeight * pose.gaitAmp * math.sin(phiS) + lift
 		local kneeBend = 2 * crouchFlex + gaitWeight * (0.25 + pose.gaitAmp * 1.3) * swingFwd + lift * 1.7
 		local splay = (if hip.X >= 0 then 1 else -1) * math.rad(2.5)
-		local footPitch = 0
+		local footPitch, legBell, legGoal = 0, 0, Vector3.zero
 		if organicRig then
 			-- Planted-foot IK: linear heel-to-toe travel while the foot is down, eased lifted return while it is up
 			local cyc = (phiS - math.pi / 2) % (2 * math.pi)
@@ -2564,7 +2591,7 @@ local function stepEchoVisualLocomotion(dt: number)
 				bell = math.sin(math.pi * u ^ (1 + 0.35 * v4.drive))
 			end
 			local len = joints.HipL.Y - joints.AnkleL.Y
-			local side0 = splay * len + (if hip.X >= 0 then v4.wideL else -v4.wideR)
+			local side0 = splay * len + (if hip.X >= 0 then v4.wideL else -v4.wideR) - v4.shift -- the hips move, the feet stay
 			local proc = gaitWeight * (organicStep * travel + 0.45 * v4.drive) + (1 - gaitWeight) * len * math.sin(stance) * 0.8
 			-- World-space foot lock: a planted foot keeps its exact spot on the floor until its next swing
 			local f, other = v4.foot[s], v4.foot[if s == "L" then "R" else "L"]
@@ -2621,16 +2648,31 @@ local function stepEchoVisualLocomotion(dt: number)
 			kneeBend = 2 * flex
 			splay = math.asin(math.clamp(sideways / (len * 0.5 * (1 + math.cos(kneeBend))), -0.6, 0.6))
 			footPitch = kneeBend - thighPitch - gaitWeight * bell * 0.32
+			legBell, legGoal = bell, Vector3.new(sideways, -h, -fwd)
 		end
 		local thigh = base * pivot(hip, CFrame.Angles(thighPitch, 0, splay))
 		legCF[s] = thigh
 		shinCF[s] = thigh * pivot(knee, CFrame.Angles(-kneeBend, 0, 0))
 		if organicRig then
-			footCF[s] = shinCF[s] * pivot(joints["Ankle" .. s], CFrame.Angles(footPitch, 0, -splay))
+			local ankle = joints["Ankle" .. s]
+			footCF[s] = shinCF[s] * pivot(ankle, CFrame.Angles(footPitch, 0, -splay))
+			if v4.flat > 0.01 then
+				-- Deep crouch and wide stance: turn the leg onto its exact target and keep the sole level, or the planted foot creeps
+				local from = thigh * hip
+				local have, want = shinCF[s] * ankle - from, base * (hip + legGoal) - from
+				local axis = have:Cross(want)
+				if axis.Magnitude > 0.0001 then
+					local angle = math.asin(math.clamp(axis.Magnitude / (have.Magnitude * want.Magnitude), 0, 1)) * v4.flat
+					local fix = CFrame.new(from) * CFrame.fromAxisAngle(axis.Unit, angle) * CFrame.new(-from)
+					legCF[s], shinCF[s], footCF[s] = fix * legCF[s], fix * shinCF[s], fix * footCF[s]
+				end
+				local level = CFrame.new(shinCF[s] * ankle) * base.Rotation * CFrame.Angles(-gaitWeight * legBell * 0.32, 0, 0) * CFrame.new(-ankle)
+				footCF[s] = footCF[s]:Lerp(level, v4.flat)
+			end
 			-- Turn the knee out about the hip-ankle line; the planted foot does not move
 			local knob = if s == "L" then v4.kneeL else v4.kneeR
 			if math.abs(knob) > 0.01 then
-				local from, to = thigh * hip, footCF[s] * joints["Ankle" .. s]
+				local from, to = legCF[s] * hip, footCF[s] * joints["Ankle" .. s]
 				local axis = (to - from).Unit
 				local swivel = CFrame.new(from) * CFrame.fromAxisAngle(axis, if hip.X >= 0 then knob else -knob) * CFrame.new(-from)
 				legCF[s], shinCF[s] = swivel * legCF[s], swivel * shinCF[s]
