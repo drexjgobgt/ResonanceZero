@@ -1710,8 +1710,8 @@ local CREATURE_TRACKS: { [string]: CreatureTrack } = {
 		bite = 0.98,
 		keyColor = WARM_KEY,
 		keys = {
-			{ 0.000, "cut", 0.04, 0.04, 1.42, 8, -10, 2, 0.02, 62, 0.00, 1.00, 0.00, -0.40, 0.00 },
-			{ 0.040, "cut", 0.03, 0.06, 1.30, 6, -8, 4, 0.06, 62, 5.00, 1.00, 0.30, -0.40, 0.00 },
+			{ 0.000, "cut", 0.03, 0.06, 1.34, 6, -8, 4, 0.04, 62, 5.00, 1.00, 0.30, -0.40, 0.00 },
+			{ 0.040, "linear", 0.03, 0.06, 1.30, 6, -8, 4, 0.06, 62, 5.00, 1.00, 0.30, -0.40, 0.00 },
 			{ 0.130, "linear", 0.03, 0.07, 1.24, 6, -7, 5, 0.08, 62, 5.00, 1.00, 0.30, -0.40, 0.00 },
 			{ 0.165, "out", 0.05, 0.17, 0.94, -6, -20, 30, 0.80, 68, 5.00, 1.00, 1.20, -0.20, 0.00 },
 			{ 0.220, "linear", 0.05, 0.18, 0.91, -8, -20, 32, 0.88, 68, 5.00, 1.00, 1.20, -0.10, 0.00 },
@@ -1743,8 +1743,8 @@ local CREATURE_TRACKS: { [string]: CreatureTrack } = {
 		bite = 0.96,
 		keyColor = COLD_KEY,
 		keys = {
-			{ 0.000, "cut", 0.00, 0.05, 1.50, 6, 0, 0, 0.00, 56, 0.00, 0.80, 0.00, -0.40, 0.00 },
-			{ 0.050, "out", 0.00, 0.05, 1.50, 6, 0, 0, 0.00, 56, 3.40, 1.00, 0.00, -0.40, 0.00 },
+			{ 0.000, "cut", 0.00, 0.05, 1.50, 6, 0, 0, 0.00, 56, 3.40, 1.00, 0.00, -0.40, 0.00 },
+			{ 0.050, "linear", 0.00, 0.05, 1.50, 6, 0, 0, 0.00, 56, 3.40, 1.00, 0.00, -0.40, 0.00 },
 			{ 0.320, "linear", 0.00, 0.05, 1.44, 6, 2, 0, 0.00, 56, 3.40, 1.00, 0.00, -0.40, 0.00 },
 			{ 0.380, "out", -0.02, 0.08, 1.30, 2, 8, -34, 0.18, 60, 4.20, 1.00, 0.40, 0.00, 0.00 },
 			{ 0.460, "out", 0.00, 0.20, 0.97, -10, 18, -32, 1.12, 68, 5.00, 1.00, 1.20, 0.50, 0.00 },
@@ -1769,8 +1769,8 @@ local CREATURE_TRACKS: { [string]: CreatureTrack } = {
 		bite = 0.55,
 		keyColor = COLD_KEY,
 		keys = {
-			{ 0.000, "cut", 0.00, 0.10, 1.30, 4, 14, -10, 0.10, 64, 0.00, 1.00, 0.00, 0.00, 0.00 },
-			{ 0.040, "cut", 0.00, 0.10, 1.00, -4, 16, -16, 0.60, 68, 4.60, 1.00, 0.80, 0.30, 0.00 },
+			{ 0.000, "cut", 0.00, 0.10, 1.10, 0, 15, -13, 0.40, 66, 4.60, 1.00, 0.60, 0.10, 0.00 },
+			{ 0.040, "out", 0.00, 0.10, 1.00, -4, 16, -16, 0.60, 68, 4.60, 1.00, 0.80, 0.30, 0.00 },
 			{ 0.100, "out", 0.00, 0.21, 0.86, -11, 19, -34, 1.10, 72, 5.00, 1.00, 1.20, 0.90, 0.00 },
 			{ 0.240, "linear", 0.00, 0.23, 0.78, -12, 19, -31, 1.20, 72, 5.00, 1.00, 1.40, 1.05, 0.00 },
 			{ 0.350, "push", -0.08, 0.29, 0.60, -22, -25, 13, 1.20, 75, 5.00, 0.70, 1.70, 1.05, 0.00 },
@@ -1826,6 +1826,10 @@ local CREATURE_PARTS = {
 }
 local STAGE_CF = CFrame.new(3000, 1200, 3000) -- far outside the map; a black box shuts out sky and moonlight
 local FILL_SHARE = 0.4 -- of the key light
+local KEY_NEAR = Vector3.new(-0.66, 0.42, 0.22)
+local KEY_FAR = Vector3.new(-1.0, -0.35, -0.15)
+local WET_AT = CFrame.new(0, 3.44, -0.92) -- in front of the throat: red folds, black beyond
+local WET_SHARE = 1.1
 local FACE_CENTER = Vector3.new(0, 3.72, -1.2) -- rig space, front = -Z
 
 local function clawRotation(pitch: number, yaw: number, roll: number): CFrame
@@ -1945,7 +1949,7 @@ function CreatureStage.Build(): CreatureRig?
 	local keyHost = makeBox("KeyLight", Vector3.one * 0.05, Vector3.zero, 1)
 	local key = Instance.new("SpotLight")
 	key.Face = Enum.NormalId.Front
-	key.Angle = 110 -- the face; the hands only catch its edge
+	key.Angle = 78 -- the face; past its edge the lower jaw and chest are left to the wet light and the fill
 	key.Range = 4
 	key.Shadows = true
 	key.Brightness = 0
@@ -2221,16 +2225,17 @@ function CreatureStage.Render(rig: CreatureRig, cam: Camera, t: number, tremor: 
 		place("echo_claws" .. side, arm) -- rigid: bending the wrist opens the seam between the two meshes
 	end
 
-	-- Hard key from below left; it slides toward the lens as the face comes closer so the mouth never drowns
+	-- Hard key from the left. Up close it rises to brow height: the upper jaw then shades the mouth, so the wet black
+	-- throat throws no white glints, and brow and sockets stay readable
 	local near = math.clamp((dist - 0.5) / 0.48, 0, 1)
-	local keyPos = Vector3.new(-0.4, -0.3, 0.35):Lerp(Vector3.new(-0.9, -0.75, -0.15), near)
+	local keyPos = KEY_NEAR:Lerp(KEY_FAR, near)
 	rig.keyHost.CFrame = CFrame.lookAt(STAGE_CF * keyPos, STAGE_CF * face.Position)
 	rig.key.Brightness = pose[9]
 	rig.key.Color = rig.keyColor:Lerp(IMPACT_RED, pose[13])
 	rig.rimHost.CFrame = CFrame.lookAt(STAGE_CF * Vector3.new(1.35, 1.15, -(dist + 1.15)), STAGE_CF * face.Position)
 	rig.rim.Brightness = pose[10]
-	rig.wetHost.CFrame = headCF * CFrame.new(0, 3.3, -1.0)
-	rig.wet.Brightness = pose[11] * 0.55 -- a glow on the folds, never a white spot
+	rig.wetHost.CFrame = headCF * WET_AT
+	rig.wet.Brightness = pose[11] * WET_SHARE -- a glow on the folds, never a white spot
 	rig.fill.Color = rig.key.Color
 	rig.fill.Brightness = pose[9] * FILL_SHARE -- never lights the blink of dark or the fade
 
